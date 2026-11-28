@@ -215,6 +215,47 @@ async fn identity_discovery_exposes_only_existence_and_policy_controls_schema() 
     }
 }
 
+/// Public readiness tells a caller with no credential nothing about the
+/// registry: the catalog refuses such a caller, while `/readyz` counts the
+/// graph it cannot see.
+// contract: E6
+#[tokio::test(flavor = "multi_thread")]
+async fn readiness_counts_no_graph_for_a_caller_without_credentials_issue_1551() {
+    let temp = init_loaded_graph().await;
+    let graph = graph_path(temp.path());
+    let state = AppState::open_with_bearer_tokens(
+        graph.to_string_lossy().to_string(),
+        vec![("nobody".into(), "nobody-token".into())],
+    )
+    .await
+    .unwrap();
+    let app = build_app(state);
+    for path in ["/graphs", "/graphs/discovery"] {
+        let request = Request::get(path)
+            .header(HTTP_API_CONTRACT_HEADER, HTTP_API_CONTRACT)
+            .body(Body::empty())
+            .unwrap();
+        let (status, body) = json_response(&app, request).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}: {body}");
+    }
+
+    let (status, ready) =
+        json_response(&app, Request::get("/readyz").body(Body::empty()).unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{ready}");
+    for field in [
+        "served_graph_count",
+        "ready_graph_count",
+        "loading_graph_count",
+        "blocked_graph_count",
+    ] {
+        assert!(
+            ready.get(field).is_none(),
+            "unauthenticated /readyz reveals {field} = {}: {ready}",
+            ready[field]
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn signed_identities_obey_current_policy_and_attribute_writes() {
     let tokens = data_tokens::DataTokens::new();
