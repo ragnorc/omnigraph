@@ -1900,23 +1900,27 @@ fn managed_mcp_client_credentials_renew_without_browser_or_effect_replay() {
         .args(["mcp", "--target", "managed-test"]);
     let mut bridge = Bridge::start(command);
     assert!(bridge.initialize()["result"].is_object());
+    let first = bridge.tool(1, "fast", json!({}));
+    let stderr = bridge.stderr();
     assert_eq!(
-        bridge.tool(1, "fast", json!({}))["result"]["content"][0]["text"],
-        "fast"
+        first["result"]["content"][0]["text"], "fast",
+        "{first}\nstderr:\n{stderr}"
     );
     assert_eq!(
         provider.requests().len(),
         1,
-        "valid credentials remain cached"
+        "valid credentials remain cached; stderr:\n{stderr}"
     );
     std::fs::write(home.join("client-secret"), "rotated:&=+ secret\n").unwrap();
     // No auth expiry margin: 15 seconds leaves room for process startup,
     // TLS, session verification and the first read on a loaded CI worker.
     // Only after proving that first grant was cached do we let it expire.
     std::thread::sleep(Duration::from_secs(16));
+    let second = bridge.tool(2, "fast", json!({}));
+    let stderr = bridge.stderr();
     assert_eq!(
-        bridge.tool(2, "fast", json!({}))["result"]["content"][0]["text"],
-        "fast"
+        second["result"]["content"][0]["text"], "fast",
+        "{second}\nstderr:\n{stderr}"
     );
     assert_eq!(
         provider.requests().len(),
