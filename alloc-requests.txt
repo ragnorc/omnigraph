@@ -1,0 +1,25 @@
+PR #1345, commit 6287ac6b: allocation requests and peak bytes of the graph index dictionary build
+(ids met twice, uuid-shaped, 36 bytes; counted by crate::test_alloc::allocated)
+
+## Size sweep (temporary test at 6287ac6b, removed before commit)
+new = TypeIndexBuilder (this PR), old = IdInterner (layout before #1337)
+SWEEP n=1000 new_requests=35 new_peak=68624 (68/id) old_requests=2019 old_peak=190568 (190/id)
+SWEEP n=10000 new_requests=46 new_peak=1097744 (109/id) old_requests=20026 old_peak=1720372 (172/id)
+SWEEP n=58254 new_requests=53 new_peak=4390928 (75/id) old_requests=116539 old_peak=12189800 (209/id)
+SWEEP n=100000 new_requests=55 new_peak=8781840 (87/id) old_requests=200032 old_peak=14671120 (146/id)
+SWEEP n=116509 new_requests=56 new_peak=8781840 (75/id) old_requests=233051 old_peak=24379496 (209/id)
+SWEEP n=150000 new_requests=58 new_peak=17563664 (117/id) old_requests=300034 old_peak=27525172 (183/id)
+SWEEP n=233017 new_requests=59 new_peak=17563664 (75/id) old_requests=466069 old_peak=48758888 (209/id)
+SWEEP n=1000000 new_requests=65 new_peak=70254608 (70/id) old_requests=2000039 old_peak=195035240 (195/id)
+
+## Before: the committed test body run on IdInterner
+$ cargo dev-test --lib -- graph_index::tests::building_a_dictionary
+thread 'graph_index::tests::building_a_dictionary_holds_each_id_once_issue_1337' panicked at crates/omnigraph/src/graph_index/mod.rs:740:9:
+building 100000 ids made 200035 allocation requests; fewer than 100000 means none per id
+
+## After: at 6287ac6b
+$ cargo dev-test --lib -- graph_index:: operators::text_match
+test engine::operators::text_match::tests::the_charge_taken_for_the_build_covers_its_peak ... ok
+test graph_index::tests::building_a_dictionary_holds_each_id_once_issue_1337 ... ok
+test graph_index::persist::tests::loading_a_dictionary_holds_each_id_once_issue_1337 ... ok
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 629 filtered out; finished in 0.17s
