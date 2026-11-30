@@ -1,0 +1,5 @@
+        PASS [   0.030s] (1/4) omnigraph-cluster operations::tests::a_cancellation_request_is_kept_once_and_only_while_the_operation_has_not_ended_issue_1554
+        PASS [   0.033s] (2/4) omnigraph-cluster operations::tests::a_cancellation_request_survives_every_way_an_operation_ends_issue_1554
+        PASS [   0.204s] (3/4) omnigraph-server::operation_routes a_cancel_is_on_the_record_before_the_run_ends_issue_1554
+        PASS [   3.876s] (4/4) omnigraph-server::operation_routes a_cancel_answered_202_reaches_the_terminal_record_issue_1554
+     Summary [   3.889s] 4 tests run: 4 passed, 5797 skipped

@@ -1,0 +1,47 @@
+    Finished `test` profile [unoptimized] target(s) in 47.81s
+────────────
+ Nextest run ID 6332a427-7afe-4bbf-8469-cac1c9193cab with nextest profile: default
+    Starting 2 tests across 1 binary (7 tests and 51 binaries skipped)
+        FAIL [   0.167s] (1/2) omnigraph-server::operation_routes a_cancel_is_on_the_record_before_the_run_ends_issue_1554
+  stdout ───
+
+    running 1 test
+    test a_cancel_is_on_the_record_before_the_run_ends_issue_1554 ... FAILED
+
+    failures:
+
+    failures:
+        a_cancel_is_on_the_record_before_the_run_ends_issue_1554
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.14s
+
+  stderr ───
+
+    thread 'a_cancel_is_on_the_record_before_the_run_ends_issue_1554' (33758) panicked at crates/omnigraph-server/tests/operation_routes.rs:837:5:
+    {"lookup":"found","operation":{"operation_id":"01JC0000000000000000000001","request_digest":"sha256:61a337456beb100b8491a09ca2cf63f31bf2feaca866701efe2e1bef67587542","graph":"knowledge","schema_identity_domain":"01M8Q9K4491W5WT8M9YJYFK5GZ","settlement_branch":"main","request":{"kind":"optimize"},"principal":"operator","accepted_at":"2026-11-30T22:35:45.774531993Z","state":"running","outcome":{"kind":"optimize"},"timings":{}},"in_progress":true}
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.191s] (2/2) omnigraph-server::operation_routes a_cancel_answered_202_reaches_the_terminal_record_issue_1554
+  stdout ───
+
+    running 1 test
+    test a_cancel_answered_202_reaches_the_terminal_record_issue_1554 ... FAILED
+
+    failures:
+
+    failures:
+        a_cancel_answered_202_reaches_the_terminal_record_issue_1554
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.16s
+
+  stderr ───
+
+    thread 'a_cancel_answered_202_reaches_the_terminal_record_issue_1554' (33753) panicked at crates/omnigraph-server/tests/operation_routes.rs:793:17:
+    {"lookup":"found","operation":{"operation_id":"01JC0000000000000000001554","request_digest":"sha256:36f8f275143710b055e16331ee9e2a7e1c851e7cb4a28ece96963ed324262b87","graph":"knowledge","schema_identity_domain":"01M8Q9K448TDERAHAAN8QH2PWJ","settlement_branch":"main","request":{"kind":"optimize"},"principal":"operator","accepted_at":"2026-11-30T22:35:45.79049043Z","state":"running","outcome":{"kind":"optimize"},"timings":{}},"in_progress":true}
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+     Summary [   0.192s] 2 tests run: 0 passed, 2 failed, 7 skipped
+        FAIL [   0.167s] (1/2) omnigraph-server::operation_routes a_cancel_is_on_the_record_before_the_run_ends_issue_1554
+        FAIL [   0.191s] (2/2) omnigraph-server::operation_routes a_cancel_answered_202_reaches_the_terminal_record_issue_1554
+error: test run failed
