@@ -4,6 +4,8 @@
 mod effective_settings;
 mod fix_coverage;
 mod fix_gq_2;
+mod formal_reference;
+mod formal_witnesses;
 mod law_canonical_forms;
 mod law_engine_reference;
 mod law_index_cost;

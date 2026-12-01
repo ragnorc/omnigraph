@@ -26,6 +26,7 @@ pub mod check;
 mod concurrent;
 mod discovery;
 mod dst_runner;
+pub mod formal;
 mod measure;
 mod trace;
 pub use check::{check_cases, explain};
@@ -56,6 +57,104 @@ const PLAIN_HOST: GqtHost = GqtHost {
     layout: None,
     pass: Pass(0),
 };
+
+/// One read target as the oracles of the core IR read it: its catalog and
+/// its rows.
+struct Exported {
+    catalog: Arc<omnigraph_compiler::catalog::Catalog>,
+    graph: Result<omnigraph_reference::Graph, omnigraph_reference::Refusal>,
+}
+
+/// The target's rows through the engine's export, the narrowest public read
+/// of a whole branch or snapshot, with the schema the target holds: at an
+/// explicit commit the read, and the export, see the current schema as the
+/// commit holds it. A target the export cannot read is input no oracle can
+/// read.
+async fn exported(
+    session: &Session,
+    target: &omnigraph::db::ReadTarget,
+) -> Result<Exported, ReferenceRefusal> {
+    let export = session
+        .db()
+        .export_jsonl_at(target.clone(), &[])
+        .await
+        .map_err(|e| ReferenceRefusal::Input(format!("export failed: {e}")))?;
+    let catalog = omnigraph_gqt_core::read_catalog(session, target)
+        .await
+        .map_err(ReferenceRefusal::Input)?;
+    let graph = omnigraph_reference::Graph::from_export(&catalog, &export);
+    Ok(Exported { catalog, graph })
+}
+
+/// The reference interpreter's refusal as a comparable answer. A defect of
+/// the reference (`Refusal::Internal`) is no answer to compare: the case
+/// fails with it.
+fn reference_refusal(refusal: omnigraph_reference::Refusal) -> Result<ReferenceRefusal, String> {
+    Ok(match refusal {
+        omnigraph_reference::Refusal::Runtime(code, message) => ReferenceRefusal::Runtime {
+            code: code.to_string(),
+            message,
+        },
+        omnigraph_reference::Refusal::Input(message) => ReferenceRefusal::Input(message),
+        omnigraph_reference::Refusal::Unsupported(what) => ReferenceRefusal::Unsupported(what),
+        omnigraph_reference::Refusal::Internal(what) => {
+            return Err(format!("the reference interpreter failed: {what}"));
+        }
+    })
+}
+
+impl Exported {
+    /// The reference interpreter's answer: its rows, and whether their
+    /// order is the read's. The outer error is a defect of the reference.
+    fn reference_answer(
+        &self,
+        read: &omnigraph_compiler::ir::core::CoreRead,
+        params: &omnigraph_compiler::ParamMap,
+    ) -> Result<Result<(Vec<Value>, bool), ReferenceRefusal>, String> {
+        let params = params.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let answer = self.graph.as_ref().map_err(Clone::clone).and_then(|graph| {
+            omnigraph_reference::Interpreter::new(&self.catalog, graph, &params).run(read)
+        });
+        match answer {
+            Ok(answer) => Ok(Ok(answer)),
+            Err(refusal) => reference_refusal(refusal).map(Err),
+        }
+    }
+
+    /// The reference interpreter's rows.
+    fn reference_rows(
+        &self,
+        read: &omnigraph_compiler::ir::core::CoreRead,
+        params: &omnigraph_compiler::ParamMap,
+    ) -> Result<Result<Vec<Value>, ReferenceRefusal>, String> {
+        self.reference_answer(read, params)
+            .map(|answer| answer.map(|(rows, _)| rows))
+    }
+
+    /// The Lean specification's answer, where an oracle is configured
+    /// ([`formal::oracle`]) and the export was read.
+    fn formal_answer(
+        &self,
+        read: &omnigraph_compiler::ir::core::CoreRead,
+        params: &omnigraph_compiler::ParamMap,
+    ) -> Result<Option<formal::FormalAnswer>, String> {
+        let Some(oracle) = formal::oracle()? else {
+            if formal::required() {
+                return Err(format!(
+                    "{} is set and {} names no oracle: build `formal/` and name its \
+                     `.lake/build/bin/gq-oracle`",
+                    formal::REQUIRE_ENV,
+                    formal::ORACLE_ENV
+                ));
+            }
+            return Ok(None);
+        };
+        let Ok(graph) = &self.graph else {
+            return Ok(None);
+        };
+        oracle.answer(&self.catalog, graph, read, params).map(Some)
+    }
+}
 
 impl ExecutionHost for GqtHost {
     type StepGuard = Vec<dst_runner::seams::ArmedSeam>;
@@ -97,44 +196,10 @@ impl ExecutionHost for GqtHost {
         params: &'a omnigraph_compiler::ParamMap,
     ) -> futures::future::BoxFuture<'a, Result<Result<Vec<Value>, ReferenceRefusal>, String>> {
         async move {
-            // The reference reads the target's rows through the engine's
-            // export, the narrowest public read of a whole branch or
-            // snapshot.
-            // A target the export cannot read is input the reference
-            // cannot read.
-            let export = match session.db().export_jsonl_at(target.clone(), &[]).await {
-                Ok(export) => export,
-                Err(e) => return Ok(Err(ReferenceRefusal::Input(format!("export failed: {e}")))),
-            };
-            // At an explicit commit the read, and the export, see the
-            // current schema as the commit holds it.
-            let catalog = match omnigraph_gqt_core::read_catalog(session, target).await {
-                Ok(catalog) => catalog,
-                Err(e) => return Ok(Err(ReferenceRefusal::Input(e))),
-            };
-            let params = params.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-            let answer =
-                omnigraph_reference::Graph::from_export(&catalog, &export).and_then(|graph| {
-                    omnigraph_reference::Interpreter::new(&catalog, &graph, &params)
-                        .run(read)
-                        .map(|(rows, _)| rows)
-                });
-            // A defect of the reference is no answer to compare: the case
-            // fails with it.
-            if let Err(omnigraph_reference::Refusal::Internal(what)) = &answer {
-                return Err(format!("the reference interpreter failed: {what}"));
+            match exported(session, target).await {
+                Ok(snapshot) => snapshot.reference_rows(read, params),
+                Err(refusal) => Ok(Err(refusal)),
             }
-            Ok(answer.map_err(|refusal| match refusal {
-                omnigraph_reference::Refusal::Runtime(code, message) => ReferenceRefusal::Runtime {
-                    code: code.to_string(),
-                    message,
-                },
-                omnigraph_reference::Refusal::Input(message) => ReferenceRefusal::Input(message),
-                omnigraph_reference::Refusal::Unsupported(what) => {
-                    ReferenceRefusal::Unsupported(what)
-                }
-                omnigraph_reference::Refusal::Internal(_) => unreachable!("returned above"),
-            }))
         }
         .boxed()
     }
@@ -614,42 +679,71 @@ pub struct ReferenceJudgment {
     pub engine: String,
     pub reference: String,
     pub verdict: Result<(), String>,
+    /// The Lean specification's judgment of the same read, where an oracle
+    /// is configured ([`formal::ORACLE_ENV`]).
+    pub formal: Option<FormalJudgment>,
 }
 
-/// Runs the read `name` of `source` on `session`'s `main` and on the
-/// reference interpreter over the same branch, judged as the corpus judges
-/// a read step: as ordered rows when `ordered`, as bags otherwise, or as
-/// the same refusal. A compile-time refusal is an error: the read has no
-/// core term, so the law has nothing to compare.
-pub async fn judge_read_against_reference(
+/// The Lean specification's answer for one read, and how it compares with
+/// the reference interpreter's.
+#[derive(Debug)]
+pub struct FormalJudgment {
+    /// The answer, rendered.
+    pub answer: String,
+    /// `None` where the specification does not evaluate the read yet: no
+    /// verdict, never agreement.
+    pub agreement: Option<formal::Agreement>,
+}
+
+/// One read's answers: the engine's, the reference interpreter's with its
+/// order flag, and the Lean specification's where an oracle is configured.
+#[derive(Debug)]
+pub struct Answers {
+    pub engine: Result<Vec<Value>, omnigraph_gqt_core::EngineRefusal>,
+    pub reference: Result<(Vec<Value>, bool), ReferenceRefusal>,
+    pub formal: Option<formal::FormalAnswer>,
+}
+
+/// The read `name` of `source`, checked against `session`'s catalog.
+fn checked_read(
+    session: &Session,
+    source: &str,
+    name: &str,
+) -> Result<omnigraph_compiler::ir::core::CoreRead, String> {
+    use omnigraph_compiler::ir::core::CoreDecl;
+    let catalog = session.catalog();
+    let checked = omnigraph_compiler::query::check::check_source(&catalog, source)
+        .map_err(|d| format!("the source does not parse: {}: {}", d.code, d.message))?;
+    match checked.into_iter().find(|(n, _)| n == name).map(|(_, r)| r) {
+        Some(Ok(checked)) => match checked.core {
+            CoreDecl::Read(read) => Ok(*read),
+            CoreDecl::Write(_) => Err(format!("`{name}` is a write")),
+        },
+        Some(Err(d)) => Err(format!(
+            "the checker refuses `{name}`: {}: {}",
+            d.code, d.message
+        )),
+        None => Err(format!("no declaration `{name}`")),
+    }
+}
+
+/// Runs the read `name` of `source` on `session`'s `main`, on the reference
+/// interpreter and, where an oracle is configured, on the Lean
+/// specification, the last two over one export of the same branch. A
+/// compile-time refusal is an error: the read has no core term, so there is
+/// nothing to compare.
+pub async fn answers(
     session: &Session,
     source: &str,
     name: &str,
     params: &omnigraph_compiler::ParamMap,
-    ordered: bool,
-) -> Result<ReferenceJudgment, String> {
-    use omnigraph_compiler::ir::core::CoreDecl;
-    use omnigraph_gqt_core::{EngineRefusal, judge_reference};
-    let catalog = session.catalog();
-    let checked = omnigraph_compiler::query::check::check_source(&catalog, source)
-        .map_err(|d| format!("the source does not parse: {}: {}", d.code, d.message))?;
-    let read = match checked.into_iter().find(|(n, _)| n == name).map(|(_, r)| r) {
-        Some(Ok(checked)) => match checked.core {
-            CoreDecl::Read(read) => read,
-            CoreDecl::Write(_) => return Err(format!("`{name}` is a write")),
-        },
-        Some(Err(d)) => {
-            return Err(format!(
-                "the checker refuses `{name}`: {}: {}",
-                d.code, d.message
-            ));
-        }
-        None => return Err(format!("no declaration `{name}`")),
-    };
+) -> Result<Answers, String> {
+    use omnigraph_gqt_core::EngineRefusal;
+    let read = checked_read(session, source, name)?;
     let target = omnigraph::db::ReadTarget::branch("main");
     let engine = match session.query(target.clone(), source, name, params).await {
         Ok(result) => match result.to_rust_json() {
-            Ok(Value::Array(rows)) => Ok((rows, ordered)),
+            Ok(Value::Array(rows)) => Ok(rows),
             Ok(other) => return Err(format!("the engine rendered {other}")),
             Err(e) => return Err(format!("the engine's rows did not render: {e}")),
         },
@@ -660,9 +754,81 @@ pub async fn judge_read_against_reference(
             refusal => Err(refusal),
         },
     };
-    let reference = PLAIN_HOST
-        .reference_rows(session, &read, &target, params)
-        .await?;
+    let snapshot = exported(session, &target).await;
+    let reference = match &snapshot {
+        Ok(snapshot) => snapshot.reference_answer(&read, params)?,
+        Err(refusal) => Err(refusal.clone()),
+    };
+    let formal = match &snapshot {
+        Ok(snapshot) => snapshot.formal_answer(&read, params)?,
+        Err(_) => None,
+    };
+    Ok(Answers {
+        engine,
+        reference,
+        formal,
+    })
+}
+
+/// The claims of the Lean witness `name` that do not hold over the Lean
+/// specification's answers for the witness's reads, compiled from `sources`
+/// (each a read's name and GQ text) against `session`'s catalog and run on
+/// its `main`.
+pub async fn failed_witness_claims(
+    session: &Session,
+    name: &str,
+    sources: &[(String, String)],
+) -> Result<Vec<String>, String> {
+    let oracle =
+        formal::oracle()?.ok_or_else(|| format!("{} names no oracle", formal::ORACLE_ENV))?;
+    let reads = sources
+        .iter()
+        .map(|(read, source)| checked_read(session, source, read))
+        .collect::<Result<Vec<_>, _>>()?;
+    let target = omnigraph::db::ReadTarget::branch("main");
+    let snapshot = exported(session, &target)
+        .await
+        .map_err(|refusal| refusal.to_string())?;
+    let graph = snapshot
+        .graph
+        .as_ref()
+        .map_err(|refusal| refusal.to_string())?;
+    oracle.failed_claims(name, &snapshot.catalog, graph, &reads)
+}
+
+/// Runs the read `name` of `source` on `session`'s `main` and on the
+/// reference interpreter over the same branch, judged as the corpus judges
+/// a read step: as ordered rows when `ordered`, as bags otherwise, or as
+/// the same refusal. Where an oracle is configured the Lean specification
+/// answers too, and its answer is compared with the reference's under the
+/// same rule ([`ReferenceJudgment::formal`]).
+pub async fn judge_read_against_reference(
+    session: &Session,
+    source: &str,
+    name: &str,
+    params: &omnigraph_compiler::ParamMap,
+    ordered: bool,
+) -> Result<ReferenceJudgment, String> {
+    use omnigraph_gqt_core::judge_reference;
+    let Answers {
+        engine,
+        reference,
+        formal,
+    } = answers(session, source, name, params).await?;
+    let engine = engine.map(|rows| (rows, ordered));
+    let reference = reference.map(|(rows, _)| rows);
+    let formal = formal.map(|answer| FormalJudgment {
+        answer: answer.render(),
+        agreement: match answer {
+            formal::FormalAnswer::Rows(rows, _) => {
+                Some(formal::compare(&Ok(rows), &reference, ordered))
+            }
+            formal::FormalAnswer::Refused(refusal) => {
+                Some(formal::compare(&Err(refusal), &reference, ordered))
+            }
+            formal::FormalAnswer::Unsupported(_) => None,
+        },
+    });
     let render_engine = match &engine {
         Ok((rows, _)) => Value::Array(rows.clone()).to_string(),
         Err(refusal) => format!("refused: {refusal:?}"),
@@ -675,6 +841,7 @@ pub async fn judge_read_against_reference(
         verdict: judge_reference(&reference, &engine),
         engine: render_engine,
         reference: render_reference,
+        formal,
     })
 }
 

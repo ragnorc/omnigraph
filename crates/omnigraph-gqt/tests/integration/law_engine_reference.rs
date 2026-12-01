@@ -41,6 +41,14 @@
 //! arms swapped with their weights (the fusion is invariant under
 //! permuting its arms).
 //!
+//! Where a Lean oracle is configured (`OMNIGRAPH_FORMAL_ORACLE`, the
+//! executable `formal/` builds), the Lean specification of the core answers
+//! every judged read too, from the compiler's export of the same term, and
+//! its answer must equal the reference's under the same rule. A read the
+//! specification does not evaluate yet (a ranking, a registry row its
+//! executable has no kernel for) is counted apart, never as agreement, and
+//! the law fails when too few reads reach a Lean verdict.
+//!
 //! A failure prints the shrunk read, the schema, the graph and both
 //! answers. Seeds are deterministic; a failing case's seed is written to
 //! `tests/regressions/law_engine_reference.txt`, which every run replays
@@ -171,6 +179,53 @@ async fn judge(
     .await
     .map_err(|e| format!("{label}: {e}\n{}", sample.describe()))?;
     let rows = judgment.engine.starts_with("[{");
+    // The Lean specification's answer against the reference's.
+    if let Some(formal) = &judgment.formal {
+        use omnigraph_gqt::formal::Agreement;
+        use std::sync::atomic::Ordering::Relaxed;
+        let disagreement = match &formal.agreement {
+            None => {
+                FORMAL_UNSUPPORTED.fetch_add(1, Relaxed);
+                if std::env::var_os("OMNIGRAPH_LAW_TRACE").is_some() {
+                    eprintln!("LEAN {}", formal.answer);
+                }
+                None
+            }
+            Some(Agreement::Agrees) => {
+                FORMAL_AGREED.fetch_add(1, Relaxed);
+                None
+            }
+            // Two run-time refusals with different codes agree when the
+            // read can raise each, as they do between the engine and the
+            // reference.
+            Some(Agreement::RefusedOtherwise {
+                formal: lean,
+                reference,
+            }) if raises(&source.to_lowercase(), lean)
+                && raises(&source.to_lowercase(), reference) =>
+            {
+                FORMAL_AGREED.fetch_add(1, Relaxed);
+                None
+            }
+            Some(Agreement::RefusedOtherwise {
+                formal: lean,
+                reference,
+            }) => Some(format!(
+                "Lean refused with {lean}, the reference with {reference}"
+            )),
+            Some(Agreement::Disagrees(why)) => Some(why.clone()),
+        };
+        if let Some(why) = disagreement {
+            return Err(format!(
+                "{label}: the Lean specification and the reference disagree: {why}\n{}\n--- \
+                 judged query\n{source}\n--- lean\n{}\n--- reference\n{}\n--- engine\n{}",
+                sample.describe(),
+                formal.answer,
+                judgment.reference,
+                judgment.engine
+            ));
+        }
+    }
     // A respelled read may write a registry name in another letter case.
     if judgment.verdict.is_err() && refused_in_two_ways(&source.to_lowercase(), &judgment) {
         MIXED_REFUSALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -189,6 +244,46 @@ async fn judge(
 /// Reads both sides refused at run time with different codes, each one the
 /// read's text can raise.
 static MIXED_REFUSALS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Judgments the Lean specification answered as the reference did, and
+/// judgments it does not evaluate yet.
+static FORMAL_AGREED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static FORMAL_UNSUPPORTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The share of judgments, in a hundred, the Lean specification must reach a
+/// verdict on wherever an oracle takes part: below it the law would pass
+/// while judging almost nothing. The generated reads leave it far above
+/// this floor (`formal/README.md` records the measured share).
+const FORMAL_VERDICT_FLOOR: usize = 25;
+
+/// The Lean side of a finished law: its counts printed, and its floor held.
+fn report_formal(law: &str) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (agreed, unsupported) = (
+        FORMAL_AGREED.load(Relaxed),
+        FORMAL_UNSUPPORTED.load(Relaxed),
+    );
+    let judged = agreed + unsupported;
+    if judged == 0 {
+        assert!(
+            !omnigraph_gqt::formal::required(),
+            "{law}: the Lean oracle is required and judged nothing"
+        );
+        eprintln!(
+            "{law}: no Lean oracle took part ({} is unset)",
+            omnigraph_gqt::formal::ORACLE_ENV
+        );
+        return;
+    }
+    eprintln!(
+        "{law}: the Lean specification agreed with the reference on {agreed} of {judged} \
+         judgments and does not evaluate the other {unsupported} yet"
+    );
+    assert!(
+        agreed * 100 >= judged * FORMAL_VERDICT_FLOOR,
+        "{law}: the Lean specification reached a verdict on only {agreed} of {judged} judgments"
+    );
+}
 
 /// Whether the engine and the reference refused at run time with two
 /// different codes the read can each raise. The RFC fixes each row's
@@ -211,42 +306,46 @@ fn refused_in_two_ways(source: &str, judgment: &omnigraph_gqt::ReferenceJudgment
     let (Some(engine), Some(reference)) = (engine, reference) else {
         return false;
     };
-    let markers: &[(&str, &[&str])] = &[
-        (
-            "E1",
-            &[" + ", " - ", " * ", "(-", "abs(", "round(", "sum(", "avg("],
-        ),
-        ("E2", &[" / ", " % "]),
-        (
-            "E3",
-            &[
-                " / ", " + ", " - ", " * ", "(-", "exp(", "power(", "round(", "sqrt(", "ln(",
-                "log10(", "sum(", "avg(",
-            ],
-        ),
-        (
-            "E5",
-            &[
-                "sqrt(",
-                "ln(",
-                "log10(",
-                "left(",
-                "right(",
-                "substring(",
-                "round(",
-                "power(",
-                "percentile(",
-            ],
-        ),
-        ("E6", &["cast("]),
-    ];
-    let raises = |code: &str| {
-        markers
-            .iter()
-            .find(|(c, _)| *c == code)
-            .is_some_and(|(_, m)| m.iter().any(|m| source.contains(m)))
-    };
-    engine != reference && raises(engine) && raises(reference)
+    engine != reference && raises(source, engine) && raises(source, reference)
+}
+
+/// The forms whose evaluation can raise each run-time refusal.
+const REFUSAL_MARKERS: &[(&str, &[&str])] = &[
+    (
+        "E1",
+        &[" + ", " - ", " * ", "(-", "abs(", "round(", "sum(", "avg("],
+    ),
+    ("E2", &[" / ", " % "]),
+    (
+        "E3",
+        &[
+            " / ", " + ", " - ", " * ", "(-", "exp(", "power(", "round(", "sqrt(", "ln(", "log10(",
+            "sum(", "avg(",
+        ],
+    ),
+    (
+        "E5",
+        &[
+            "sqrt(",
+            "ln(",
+            "log10(",
+            "left(",
+            "right(",
+            "substring(",
+            "round(",
+            "power(",
+            "percentile(",
+        ],
+    ),
+    ("E6", &["cast("]),
+];
+
+/// Whether `source` holds a form that can raise the run-time refusal `code`.
+fn raises(source: &str, code: &str) -> bool {
+    REFUSAL_MARKERS
+        .iter()
+        .find(|(c, _)| *c == code)
+        .is_some_and(|(_, m)| m.iter().any(|m| source.contains(m)))
 }
 
 /// The read with `extra` conjoined to its `where` (one is added when it
@@ -479,6 +578,7 @@ fn run_law(cases: u32) {
         nonempty * 5 >= total,
         "only {nonempty} of {total} generated reads returned a row"
     );
+    report_formal("law 1");
 }
 
 /// Generated reads of the placement law (the GQ 3 RFC, section 2): a
@@ -573,6 +673,7 @@ fn run_placement_law(cases: u32) {
     let nonempty = NONEMPTY.load(std::sync::atomic::Ordering::Relaxed);
     let total = TOTAL.load(std::sync::atomic::Ordering::Relaxed);
     eprintln!("{nonempty} of {total} generated placement reads returned a row");
+    report_formal("the placement law");
 }
 
 /// The placement law: a `where`'s conjuncts before the first one that can
