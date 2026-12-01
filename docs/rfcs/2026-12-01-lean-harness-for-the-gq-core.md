@@ -69,9 +69,9 @@ changes multiplicity and nothing else. Each is a statement over every graph.
 
 **An independent reading.** The engine and the reference interpreter are
 compared with each other, so a misreading they share is invisible. On its
-first day the third reading found one: the reference interpreter binds a
+first day the third reading found one: the reference interpreter bound a
 String argument to an `I64` parameter, reading its digits, where the engine
-refuses the input ([Evidence](#evidence-and-tests)).
+refused the input ([Evidence](#evidence-and-tests)).
 
 **A place for the next laws.** Planner rewrites, the monotonicity check of
 recursion (`T70`), and the RFC's open question 18 each need a definition of
@@ -682,79 +682,57 @@ Lean reached a verdict on 11,266 of 17,825 judgments and agreed with the
 reference on every one. The other 6,559 were unsupported: rankings, and
 registry rows the executable has no kernel for.
 
-The binding law, on the same day: 64 declarations against 49 shapes of
-written value make 12,500 cases at the gate, of which the table accepts
-4,426 and refuses 8,074. Of 12,500 verdicts each, the engine's agree with
-the table on 12,372, Lean's on all, and the reference's on 5,454. Where
-every reader binds, 8,512 of 8,596 row sets hold the value the table binds.
-Every disagreement falls in 2,522 cells that `law_binding/known.tsv` names:
-2,436 where the reference accepts what the table refuses, 84 where it binds
-another value, and 2 where the engine refuses an undeclared argument
-(findings 1 and 7). With every value of every shape, 50,000 cases, the
-cells are the same. The engine-versus-reference law at both breadths
-replaced one argument in each of 2,100 generated reads: the table refused
-the arguments of 685, which every reader with no open disagreement there
-refused too, and accepted those of 1,029, which were judged as reads.
+The binding law: 64 declarations against 49 shapes of written value make
+12,500 cases at the gate, of which the table accepts 4,426 and refuses
+8,074. On 2026-12-01, before the engine and the reference interpreter shared
+a binder, the engine's verdicts agreed with the table on 12,372 of 12,500,
+Lean's on all, and the reference's on 5,454; every disagreement fell in
+2,522 cells `law_binding/known.tsv` named (findings 1 and 7). Since both bind
+through the compiler's one binder (`omnigraph_compiler::query::bind`), each
+reader agrees with the table on all 12,500, where every reader binds 8,852
+of 8,852 row sets hold the value the table binds, and `known.tsv` names no
+cell. With every value of every shape, 50,000 cases, the same holds.
 
 **What the harness found.**
 
-1. *The reference interpreter binds arguments its declarations do not
-   accept.* For a parameter declared `I64`, the String `"2"` binds as the
-   integer 2 and the read answers a row; the engine and Lean refuse the
-   input. The first slice found that one case. The binding law finds the
-   whole of it: the reference checks an argument's null, integer range,
-   float finiteness and date spelling, and no kind or form, so it also binds
-   a Bool to a number, a list to a scalar, a scalar to a list, a vector of
-   another length and a fractional float to an integer. That is 2,436 of the
-   table's cells, each named under `reference accepts` in
-   `law_binding/known.tsv`, with
-   `law_binding::an_argument_of_another_kind_is_refused_by_every_reader` as
-   the `hunt:` test that shows one alone. The engine and Lean refuse every
-   one of them. Where it binds an argument the table accepts, it keeps the
-   value as written: an integer for an `F64` parameter stays an integer and
-   a whole float for an integer parameter stays a float, 84 cells under
-   `reference binds another value`. A generated read showed it: `limit
-   $lim` with `$lim: I64` given 2.0 answers on the engine and in Lean, and
-   the reference refuses the limit as no count.
-2. *The reference interpreter's value order is not transitive across
-   integers and floats.* It compares a mixed pair through `f64`, so
-   `2^53 + 1` and `2^53` are both equal to the float `2^53` and unequal to
-   each other. A typed column never mixes the two, so no read observes it;
-   the Lean order keeps the kinds apart and is proved total.
-3. *The reference interpreter's `Fix` is ahead of its specification in one
-   way and behind in two.* It runs a recursion the checker refuses in this
-   release. It ignores the lattice columns, so a `min` recursion would keep
-   every superseded row, and it stops silently at its round limit where the
-   RFC says a round budget overrun is a typed refusal. Lean refuses a
-   recursion over a lattice column as unsupported and leaves both to stage
-   Rec.
-4. *The RFC does not fix the order a float `sum` adds in.* A bag has no
-   order and float addition is not associative, so `sum` and `avg` over
-   floats are a function of the bag only up to rounding. The RFC fixes a
-   summation order for graph algorithms and not for the aggregates. The
-   three readers add in row order and agreed on every generated case.
-5. *The RFC names two run-time refusals without codes.* Section 5 lists a
-   round budget overrun and a write conflict found through rows in the `E`
-   namespace; the implementation's codes are `E1`, `E2`, `E3`, `E5` and
-   `E6`.
+1. *The reference interpreter bound arguments its declarations do not
+   accept, and bound others as another value.* For a parameter declared
+   `I64`, the String `"2"` bound as the integer 2 and the read answered a
+   row; the engine and Lean refused the input. The binding law found the
+   whole of it: 2,436 cells the reference accepted and the table refuses (a
+   Bool for a number, a list for a scalar, a scalar for a list, a vector of
+   another length, a fractional float for an integer), and 84 where it kept
+   an accepted value as written (an integer for `F64`, a whole float for an
+   integer type), which a `limit` showed. Fixed on the GQ 3 branch: the
+   engine and the reference bind through the compiler's one binder.
+2. *The reference interpreter's value order was not transitive across
+   integers and floats.* It compared a mixed pair through `f64`. Fixed on
+   the GQ 3 branch: it compares two values of one type only.
+3. *The reference interpreter's `Fix` was ahead of its specification in one
+   way and behind in two.* It ignored the lattice columns and stopped
+   silently at its round limit. Fixed on the GQ 3 branch: a round budget
+   overrun is `E7` and a lattice `Fix` is unsupported, as in Lean, whose
+   `fixLoop` now refuses a declared budget's overrun with `E7` too.
+4. *The RFC did not fix the order a float `sum` adds in.* Decided on the GQ
+   3 branch: a float sum is the exact sum rounded once to `F64`, and a mean
+   that exact sum divided by the count, rounded once. The Lean
+   specification follows (`GQ/Spec/ExactSum.lean`): its first slice added
+   in row order.
+5. *The RFC named two run-time refusals without codes.* Decided on the GQ 3
+   branch: the round budget overrun is `E7` and the write conflict found
+   through rows the existing `E4`.
 
 6. *The Lean specification's first binder accepted a list for a float
    scalar.* An independent review of the first slice found it by reading
    the code; no law could, since none drew an argument its declaration does
    not accept. Design choice 12 is the fix and the fix of that gap.
-7. *The engine judges two undeclared arguments and ignores every other.* It
-   checks the spelling of every `Date` and `DateTime` literal among the
-   arguments before it looks at the declarations, and that check covers
-   only a `Date` with a time of day and a `DateTime` finer than a
-   millisecond. So an argument no declaration names refuses the read when
-   it is one of those two, and is ignored when it is anything else, a
-   `DateTime` that spells nothing included. Only a caller of the engine API
-   reaches it: the JSON doors give an undeclared name no `Date` or
-   `DateTime`. The table judges no undeclared argument; the two cells are
-   named under `engine refuses` in `law_binding/known.tsv`, with
-   `law_binding::an_undeclared_argument_is_not_judged` as the `hunt:` test.
-   The other consistent rule, that every written `Date` and `DateTime` must
-   spell one, would change the table's row and the engine's check alike.
+7. *The engine judged two kinds of undeclared argument and ignored every
+   other.* It checked the date spelling of every argument before it bound
+   the declarations, so an undeclared `Date` with a time of day or
+   `DateTime` finer than a millisecond refused the read, while any other
+   undeclared argument, a misspelled `DateTime` included, bound. The shared
+   binder kept the check, so the reference did the same. Fixed on the GQ 3
+   branch: the binder judges declared arguments only, as the table does.
 8. *A list of Blobs can be declared as a parameter, and no value is one.*
    The checker accepts `$x: [Blob]`; the engine then binds an empty list or
    a list of nulls and refuses every other argument. The binding table
@@ -767,8 +745,9 @@ refused too, and accepted those of 1,029, which were judged as reads.
    `[DateTime]` never does, while `[Date]` does only where the list itself
    is nullable. The three readers are held to these rows as they stand.
 
-Findings 2 to 5, 8 and 9 change no answer today. None is fixed here but 6:
-the GQ 3 branch and its semantics are not this RFC's to change.
+Findings 8 and 9 change no answer today and stay open. Finding 6 is fixed
+here; findings 1 to 5 and 7 on the GQ 3 branch, whose semantics this RFC
+does not change.
 
 ## Rollout
 
@@ -814,3 +793,6 @@ moves to `partial` when stage 0 merges.
   the reference and Lean to the table on every declaration and every shape
   of argument (design choice 12). Open disagreements are listed by cell and
   cannot grow unseen.
+- 2026-12-01: rebased on the GQ 3 branch's shared binder, exact float sums
+  and `E7`. Every listed disagreement closed, and the Lean specification
+  follows the decided sum, mean and round budget.

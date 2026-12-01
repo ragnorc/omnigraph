@@ -83,6 +83,7 @@ kernel for.
 | `GQ/Spec/Term.lean` | the mirror of `Term`, `IRExpr` and the types they hold |
 | `GQ/Spec/Snapshot.lean` | one snapshot: nodes, edges, type ids, rows |
 | `GQ/Spec/Expr.lean` | scalar expressions: three-valued logic, guards, arithmetic, errors |
+| `GQ/Spec/ExactSum.lean` | a float `sum` and `avg`: the exact total, rounded once |
 | `GQ/Spec/Eval.lean` | the operators and `eval` |
 | `GQ/Spec/Bind.lean` | the binding rule: the written values each declared parameter accepts, as one table |
 | `GQ/Spec/Run.lean` | a read's answer: its arguments bound, its term evaluated |
