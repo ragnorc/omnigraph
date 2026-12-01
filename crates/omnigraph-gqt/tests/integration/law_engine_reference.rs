@@ -596,6 +596,39 @@ fn engine_equals_reference_on_generated_reads() {
     run_law(CASES);
 }
 
+/// Nested results: the generated reads hold records among their return
+/// items and as `collect`'s argument, `collect` over node references, and
+/// blocks with their own `order` and `limit`; the engine must answer each as
+/// the reference does, under every traversal mode and with every index
+/// built.
+fn run_nested_law(cases: u32) {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let mut runner = law_runner(cases, "tests/regressions/law_nested_results.txt");
+    let options = ReadOptions {
+        nested: true,
+        search: false,
+        ..ReadOptions::default()
+    };
+    let result = runner.run(&(choices(64), choices(1024), choices(512)), |(s, g, q)| {
+        let sample = sample(&s, &g, &q, options);
+        rt.block_on(check(&sample)).map_err(TestCaseError::fail)
+    });
+    if let Err(e) = result {
+        panic!("{e}");
+    }
+}
+
+#[test]
+fn engine_equals_reference_on_generated_nested_reads() {
+    run_nested_law(CASES);
+}
+
+#[test]
+#[ignore = "nightly: 2,000 generated nested reads; the gate runs 64"]
+fn engine_equals_reference_on_generated_nested_reads_at_nightly_breadth() {
+    run_nested_law(NIGHTLY);
+}
+
 #[test]
 #[ignore = "nightly: 2,000 generated reads; the gate runs 64"]
 fn engine_equals_reference_on_generated_reads_at_nightly_breadth() {

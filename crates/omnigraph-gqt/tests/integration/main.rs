@@ -7,6 +7,7 @@ mod fix_gq_2;
 mod law_canonical_forms;
 mod law_engine_reference;
 mod law_index_cost;
+mod law_nested_results;
 mod law_refusal_soundness;
 mod law_refusals;
 mod law_scalar_evaluators;

@@ -360,8 +360,34 @@ fn expr(depth: u32) -> BoxedStrategy<Expr> {
         2 => call(depth - 1).prop_map(Expr::Call),
         1 => (agg(), sub()).prop_map(|(func, arg)| Expr::AggDistinct { func, arg: Box::new(arg), fraction: None }),
         1 => block(depth - 1).prop_map(|b| Expr::Block(Box::new(b))),
+        1 => proptest::collection::vec((pick(IDENTS), sub()), 1..3).prop_map(|fields| Expr::Record {
+            fields,
+            at: SourceSpan::default(),
+            field_spans: Vec::new(),
+        }),
     ]
     .boxed()
+}
+
+/// A block's own `order` keys and `limit`, each written about half the time.
+fn block_tail(depth: u32) -> impl Strategy<Value = (Vec<Ordering>, Option<Limit>)> {
+    let ordering = (
+        expr(depth.min(1)),
+        proptest::option::of(any::<bool>()),
+        proptest::option::of(any::<bool>()),
+    )
+        .prop_map(|(expr, descending, nulls_first)| Ordering {
+            expr,
+            descending,
+            nulls_first,
+        });
+    (
+        prop_oneof![1 => Just(Vec::new()), 1 => proptest::collection::vec(ordering, 1..3)],
+        proptest::option::of(prop_oneof![
+            3 => (0u64..100).prop_map(Limit::Literal),
+            1 => pick(VARS).prop_map(Limit::Param),
+        ]),
+    )
 }
 
 fn call(depth: u32) -> BoxedStrategy<Call> {
@@ -421,22 +447,27 @@ fn block(depth: u32) -> BoxedStrategy<Block> {
             agg(),
             proptest::option::of(expr(depth)),
             proptest::option::of(expr(depth)),
-            pattern(depth, 1..3)
+            pattern(depth, 1..3),
+            block_tail(depth),
         )
-            .prop_map(|(f, arg, fraction, pattern)| Block {
+            .prop_map(|(f, arg, fraction, pattern, (order, limit))| Block {
                 func: BlockFunc::Agg(f),
                 // A second argument is written only beside a first.
                 fraction: fraction.filter(|_| arg.is_some()).map(Box::new),
                 arg: arg.map(Box::new),
                 pattern,
                 at: SourceSpan::default(),
+                limit,
+                order,
             }),
-        pattern(depth, 1..3).prop_map(|pattern| Block {
+        (pattern(depth, 1..3), block_tail(depth)).prop_map(|(pattern, (order, limit))| Block {
             func: BlockFunc::Exists,
             arg: None,
             fraction: None,
             pattern,
             at: SourceSpan::default(),
+            limit,
+            order,
         }),
     ]
     .boxed()
@@ -917,6 +948,7 @@ const NOT_GENERATED: &[(&str, &[&str])] = &[
             "call_arg",
             "write_element",
             "call_keyword",
+            "block_tail_start",
         ],
     ),
     (

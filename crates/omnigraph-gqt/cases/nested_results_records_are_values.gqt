@@ -1,0 +1,152 @@
+# issue: none
+# notes: A record `{ name: e, … }` is a value: its fields in written order, each typed and
+# notes: nullable as its expression is, the record itself never null, so a record whose fields
+# notes: are all null is a record of nulls, not a null value, and renders as an object without
+# notes: them. It stands wherever a value does: a return item, a `let`, and an `if` branch, whose
+# notes: two records of one shape join field by field, nullable where either field is. A reference field is the object a
+# notes: returned reference is. Records order, group and compare by the fixed value order, field by
+# notes: field in written order, null last: an `order` key over a record, `return distinct` over a
+# notes: record, a record as a group key, and the tie rule a `limit` with no `order` cuts.
+
+--- runner
+timeout_ms: 10000
+environments:
+  - target: omnigraph-engine
+    storage: local-filesystem
+  - target: omnigraph-server
+    storage: local-filesystem
+
+--- schema
+node Person {
+    handle: String @key
+    name: String
+    age: I32?
+    city: String?
+}
+node Company {
+    slug: String @key
+    name: String
+}
+edge WorksAt: Person -> Company
+
+--- seed
+{"type":"Person","data":{"handle":"ann","name":"Ann","age":30,"city":"Oslo"}}
+{"type":"Person","data":{"handle":"bob","name":"Bob","city":"Rome"}}
+{"type":"Person","data":{"handle":"cyd","name":"Cyd","age":30,"city":"Oslo"}}
+{"type":"Person","data":{"handle":"dan","name":"Dan","age":25}}
+{"type":"Company","data":{"slug":"acme","name":"Acme"}}
+{"edge":"WorksAt","from":"ann","to":"acme"}
+{"edge":"WorksAt","from":"cyd","to":"acme"}
+
+--- query
+query person_records() {
+    match { $p: Person }
+    return { $p.handle, { name: $p.name, age: $p.age, city: $p.city } as card }
+    order { $p.handle }
+}
+
+--- expect ordered
+{"card":{"age":30,"city":"Oslo","name":"Ann"},"p.handle":"ann"}
+{"card":{"city":"Rome","name":"Bob"},"p.handle":"bob"}
+{"card":{"age":30,"city":"Oslo","name":"Cyd"},"p.handle":"cyd"}
+{"card":{"age":25,"name":"Dan"},"p.handle":"dan"}
+
+--- expect shape
+p.handle: String
+card: { name: String, age: I32, city: String }
+
+--- query
+query record_in_let_and_if() {
+    match { $p: Person, let $r = { age: $p.age, city: $p.city } }
+    return { $p.handle, $r, if($p.age is null, { age: $p.age, city: "?" }, $r) as known }
+    order { $p.handle }
+}
+
+--- expect ordered
+{"known":{"age":30,"city":"Oslo"},"p.handle":"ann","r":{"age":30,"city":"Oslo"}}
+{"known":{"city":"?"},"p.handle":"bob","r":{"city":"Rome"}}
+{"known":{"age":30,"city":"Oslo"},"p.handle":"cyd","r":{"age":30,"city":"Oslo"}}
+{"known":{"age":25},"p.handle":"dan","r":{"age":25}}
+
+--- expect shape
+p.handle: String
+r: { age: I32, city: String }
+known: { age: I32, city: String }
+
+--- query
+query record_with_a_reference() {
+    match { $p: Person, $p worksAt $c }
+    return { { who: $p.handle, at: $c } as job }
+    order { $p.handle }
+}
+
+--- expect ordered
+{"job":{"at":{"@id":"acme","name":"Acme","slug":"acme"},"who":"ann"}}
+{"job":{"at":{"@id":"acme","name":"Acme","slug":"acme"},"who":"cyd"}}
+
+--- expect shape
+job: { who: String, at: Company }
+
+--- query
+query records_order_field_by_field() {
+    match { $p: Person }
+    return { $p.handle, { age: $p.age, city: $p.city } as key }
+    order { { age: $p.age, city: $p.city }, $p.handle }
+}
+
+--- expect ordered
+{"key":{"age":25},"p.handle":"dan"}
+{"key":{"age":30,"city":"Oslo"},"p.handle":"ann"}
+{"key":{"age":30,"city":"Oslo"},"p.handle":"cyd"}
+{"key":{"city":"Rome"},"p.handle":"bob"}
+
+--- expect shape
+p.handle: String
+key: { age: I32, city: String }
+
+--- query
+query records_order_descending() {
+    match { $p: Person }
+    return { $p.handle, { age: $p.age, city: $p.city } as key }
+    order { key desc, $p.handle }
+}
+
+--- expect ordered
+{"key":{"city":"Rome"},"p.handle":"bob"}
+{"key":{"age":30,"city":"Oslo"},"p.handle":"ann"}
+{"key":{"age":30,"city":"Oslo"},"p.handle":"cyd"}
+{"key":{"age":25},"p.handle":"dan"}
+
+--- expect shape
+p.handle: String
+key: { age: I32, city: String }
+
+--- query
+query distinct_records() {
+    match { $p: Person }
+    return distinct { { age: $p.age, city: $p.city } as key }
+    limit 2
+}
+
+--- expect unordered
+{"key":{"age":25}}
+{"key":{"age":30,"city":"Oslo"}}
+
+--- expect shape
+key: { age: I32, city: String }
+
+--- query
+query records_as_group_keys() {
+    match { $p: Person }
+    return { { age: $p.age, city: $p.city } as key, count($p) as people }
+    order { key }
+}
+
+--- expect unordered
+{"key":{"age":25},"people":1}
+{"key":{"age":30,"city":"Oslo"},"people":2}
+{"key":{"city":"Rome"},"people":1}
+--- expect shape
+key: { age: I32, city: String }
+people: I64
+

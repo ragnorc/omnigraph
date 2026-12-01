@@ -647,6 +647,11 @@ pub struct ReadOptions {
     /// control characters and non-ASCII text); and `now()` and
     /// `match_terms` over a full-text field beside the other forms.
     pub display: bool,
+    /// Nested results: record values among the return items and as
+    /// `collect`'s argument, `collect` over a node reference, and a block's
+    /// own `order` and `limit`. Off by default, so the other laws' reads
+    /// keep the choices they were generated from.
+    pub nested: bool,
 }
 
 impl Default for ReadOptions {
@@ -660,6 +665,7 @@ impl Default for ReadOptions {
             order_limit: true,
             placement: false,
             display: false,
+            nested: false,
         }
     }
 }
@@ -1715,7 +1721,8 @@ impl ReadGen<'_, '_, '_> {
         } else {
             String::new()
         };
-        let body = format!("{{ {t}{w} }}");
+        let tail = self.block_tail(&inner);
+        let body = format!("{{ {t}{w}{tail} }}");
         let new_node = new.iter().find_map(|v| match v.kind {
             VarKind::Node(t) => Some((v.name.clone(), t)),
             _ => None,
@@ -1792,6 +1799,9 @@ impl ReadGen<'_, '_, '_> {
                 // the read stays a plain projection.
                 items.push(format!("{block} as {alias}"));
                 continue;
+            } else if self.options.nested && self.c.flag(20) {
+                // A record value per row.
+                self.record(scope)
             } else if self.options.search
                 && self.c.flag(5)
                 && let Some(call) = self.lexical_value(scope)
@@ -1851,8 +1861,59 @@ impl ReadGen<'_, '_, '_> {
         } else {
             String::new()
         };
-        let arg = self.any_expr(&inner, 1);
-        Some(format!("(collect({arg}) {{ {t}{w} }})"))
+        let arg = match self.options.nested {
+            true => self.nested_value(&inner),
+            false => self.any_expr(&inner, 1),
+        };
+        let tail = self.block_tail(&inner);
+        Some(format!("(collect({arg}) {{ {t}{w}{tail} }})"))
+    }
+
+    /// A value nested results add, or any expression: a record of one or two
+    /// fields, or a node reference in scope.
+    fn nested_value(&mut self, scope: &[Var]) -> String {
+        match self.c.below(3) {
+            0 => self.record(scope),
+            1 => {
+                let refs: Vec<&Var> = scope
+                    .iter()
+                    .filter(|v| matches!(v.kind, VarKind::Node(_)))
+                    .collect();
+                match refs.is_empty() {
+                    true => self.any_expr(scope, 1),
+                    false => self.c.pick(&refs).name.clone(),
+                }
+            }
+            _ => self.any_expr(scope, 1),
+        }
+    }
+
+    /// `{ f0: e, f1: e }`, one or two fields of any type.
+    fn record(&mut self, scope: &[Var]) -> String {
+        let n = 1 + self.c.below(2);
+        let fields: Vec<String> = (0..n)
+            .map(|i| format!("f{i}: {}", self.any_expr(scope, 0)))
+            .collect();
+        format!("{{ {} }}", fields.join(", "))
+    }
+
+    /// A block's own `order` and `limit`, under `nested`: one key over the
+    /// block's rows in either direction and a cut of zero to three rows,
+    /// each written about half the time.
+    fn block_tail(&mut self, inner: &[Var]) -> String {
+        if !self.options.nested {
+            return String::new();
+        }
+        let mut tail = String::new();
+        if self.c.flag(50) {
+            let key = self.any_expr(inner, 0);
+            let dir = if self.c.flag(50) { " desc" } else { "" };
+            tail.push_str(&format!(" order {{ {key}{dir} }}"));
+        }
+        if self.c.flag(50) {
+            tail.push_str(&format!(" limit {}", self.c.below(4)));
+        }
+        tail
     }
 
     fn aggregate(&mut self, scope: &[Var]) -> String {
@@ -1866,6 +1927,7 @@ impl ReadGen<'_, '_, '_> {
                 let p = *self.c.pick(&["0", "0.25", "0.5", "0.3", "1"]);
                 format!("percentile({}, {p})", self.expr(class, scope, 1))
             }
+            7 if self.options.nested => format!("collect({})", self.nested_value(scope)),
             7 => format!("collect({})", self.any_expr(scope, 1)),
             8 => format!("collect(distinct {})", self.any_expr(scope, 1)),
             0 | 1 => {

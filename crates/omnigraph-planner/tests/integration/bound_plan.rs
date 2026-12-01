@@ -138,6 +138,7 @@ fn saved_plan_version_refuses_both_legacy_and_future_readers() {
                 arg: value_type(ScalarType::String, true),
                 result: value_type(ScalarType::I64, true),
             },
+            order: Vec::new(),
         },
         alias: Some("names".into()),
         column: "names".into(),

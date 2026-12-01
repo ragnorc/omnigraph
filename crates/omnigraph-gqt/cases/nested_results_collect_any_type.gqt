@@ -1,0 +1,157 @@
+# issue: none
+# notes: `collect` gathers any value whole: a record, a node or an edge reference, or a list,
+# notes: each reference the object a returned one is, so a nested reference renders exactly as a
+# notes: top-level column of its type. Elements follow the fixed value order with no `order`:
+# notes: a record field by field, a reference by its identity, a list element by element, a
+# notes: shorter prefix first. A block over no rows is the empty list, never null, and a
+# notes: `collect` in `return` over no rows of a group with no keys is one row with `[]`.
+# notes: Results nest two levels deep: a record holding a `collect` block inside a `collect`
+# notes: block. Flattening a nested result gives the rows of the flat join read, except for the
+# notes: outer rows whose group is empty, which the join drops (law_nested_results).
+
+--- runner
+timeout_ms: 10000
+environments:
+  - target: omnigraph-engine
+    storage: local-filesystem
+  - target: omnigraph-server
+    storage: local-filesystem
+
+--- schema
+node Person {
+    handle: String @key
+    name: String
+    age: I32?
+    tags: [String]?
+}
+edge Knows: Person -> Person {
+    since: I32?
+}
+
+--- seed
+{"type":"Person","data":{"handle":"ann","name":"Ann","age":30,"tags":["a","b"]}}
+{"type":"Person","data":{"handle":"bob","name":"Bob","age":20,"tags":["a"]}}
+{"type":"Person","data":{"handle":"cyd","name":"Cyd","age":40}}
+{"type":"Person","data":{"handle":"dan","name":"Dan","age":25,"tags":[]}}
+{"edge":"Knows","id":"k1","from":"ann","to":"bob","data":{"since":2001}}
+{"edge":"Knows","id":"k2","from":"ann","to":"cyd","data":{}}
+{"edge":"Knows","id":"k3","from":"ann","to":"dan","data":{"since":1999}}
+{"edge":"Knows","id":"k4","from":"bob","to":"cyd","data":{"since":2010}}
+{"edge":"Knows","id":"k5","from":"cyd","to":"bob","data":{}}
+
+--- query
+query friends_as_records() {
+    match { $p: Person }
+    return { $p.handle, collect({ name: $f.name, age: $f.age }) { $f: Person, $p knows $f } as friends }
+    order { $p.handle }
+}
+
+--- expect ordered
+{"friends":[{"age":20,"name":"Bob"},{"age":40,"name":"Cyd"},{"age":25,"name":"Dan"}],"p.handle":"ann"}
+{"friends":[{"age":40,"name":"Cyd"}],"p.handle":"bob"}
+{"friends":[{"age":20,"name":"Bob"}],"p.handle":"cyd"}
+{"friends":[],"p.handle":"dan"}
+
+--- expect shape
+p.handle: String
+friends: [{ name: String, age: I32 }]
+
+--- query
+query friends_as_node_references() {
+    match { $p: Person }
+    return { $p.handle, collect($f) { $f: Person, $p knows $f } as friends }
+    order { $p.handle }
+}
+
+--- expect ordered
+{"friends":[{"@id":"bob","age":20,"handle":"bob","name":"Bob","tags":["a"]},{"@id":"cyd","age":40,"handle":"cyd","name":"Cyd"},{"@id":"dan","age":25,"handle":"dan","name":"Dan","tags":[]}],"p.handle":"ann"}
+{"friends":[{"@id":"cyd","age":40,"handle":"cyd","name":"Cyd"}],"p.handle":"bob"}
+{"friends":[{"@id":"bob","age":20,"handle":"bob","name":"Bob","tags":["a"]}],"p.handle":"cyd"}
+{"friends":[],"p.handle":"dan"}
+
+--- expect shape
+p.handle: String
+friends: [Person]
+
+--- query
+query knows_edges_as_references() {
+    match { $p: Person }
+    return { $p.handle, collect($k) { $f: Person, $p $k:knows $f } as edges }
+    order { $p.handle }
+}
+
+--- expect ordered
+{"edges":[{"@dst":"bob","@id":"k1","@src":"ann","since":2001},{"@dst":"cyd","@id":"k2","@src":"ann"},{"@dst":"dan","@id":"k3","@src":"ann","since":1999}],"p.handle":"ann"}
+{"edges":[{"@dst":"cyd","@id":"k4","@src":"bob","since":2010}],"p.handle":"bob"}
+{"edges":[{"@dst":"bob","@id":"k5","@src":"cyd"}],"p.handle":"cyd"}
+{"edges":[],"p.handle":"dan"}
+
+--- expect shape
+p.handle: String
+edges: [edge Knows]
+
+--- query
+query lists_of_lists() {
+    match { $p: Person }
+    return { $p.handle, collect($f.tags) { $f: Person, $p knows $f } as tag_lists }
+    order { $p.handle }
+}
+
+--- expect ordered
+{"p.handle":"ann","tag_lists":[[],["a"]]}
+{"p.handle":"bob","tag_lists":[]}
+{"p.handle":"cyd","tag_lists":[["a"]]}
+{"p.handle":"dan","tag_lists":[]}
+
+--- expect shape
+p.handle: String
+tag_lists: [[String]]
+
+--- query
+query nested_two_levels() {
+    match { $p: Person }
+    return {
+        $p.handle,
+        collect({ name: $f.name, knows: collect($g.handle) { $g: Person, $f knows $g } }) { $f: Person, $p knows $f } as friends,
+    }
+    order { $p.handle }
+}
+
+--- expect ordered
+{"friends":[{"knows":["cyd"],"name":"Bob"},{"knows":["bob"],"name":"Cyd"},{"knows":[],"name":"Dan"}],"p.handle":"ann"}
+{"friends":[{"knows":["bob"],"name":"Cyd"}],"p.handle":"bob"}
+{"friends":[{"knows":["cyd"],"name":"Bob"}],"p.handle":"cyd"}
+{"friends":[],"p.handle":"dan"}
+
+--- expect shape
+p.handle: String
+friends: [{ name: String, knows: [String] }]
+
+--- query
+query grouped_collect_of_references() {
+    match { $p: Person, $p knows $f }
+    return { $f.handle, collect($p) as known_by }
+    order { $f.handle }
+}
+
+--- expect ordered
+{"f.handle":"bob","known_by":[{"@id":"ann","age":30,"handle":"ann","name":"Ann","tags":["a","b"]},{"@id":"cyd","age":40,"handle":"cyd","name":"Cyd"}]}
+{"f.handle":"cyd","known_by":[{"@id":"ann","age":30,"handle":"ann","name":"Ann","tags":["a","b"]},{"@id":"bob","age":20,"handle":"bob","name":"Bob","tags":["a"]}]}
+{"f.handle":"dan","known_by":[{"@id":"ann","age":30,"handle":"ann","name":"Ann","tags":["a","b"]}]}
+
+--- expect shape
+f.handle: String
+known_by: [Person]
+
+--- query
+query no_rows_is_the_empty_list() {
+    match { $p: Person }
+    where $p.handle = "nobody"
+    return { collect({ h: $p.handle }) as people }
+}
+
+--- expect unordered
+{"people":[]}
+--- expect shape
+people: [{ h: String }]
+

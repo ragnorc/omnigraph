@@ -2266,6 +2266,7 @@ mod result_contract {
                     },
                     result: ty(ScalarType::I64, true),
                 },
+                order: Vec::new(),
             },
             IRExpr::comparison(property(), CompOp::Eq, text()),
             IRExpr::Not(
@@ -2581,6 +2582,25 @@ mod shape_section {
         assert!(refusal("x", &text).contains(placement));
     }
 
+    /// A nested shape line spells a record, a list of records, references
+    /// or lists, and reads back to the type it spells.
+    #[test]
+    fn nested_shape_types_read_back_to_their_spelling() {
+        for text in [
+            "{ name: String, age: I32? }",
+            "[{ name: String, knows: [String] }]",
+            "[Person]",
+            "[edge Knows]",
+            "[[String]]",
+            "{ who: String, at: Company }?",
+        ] {
+            let ty = crate::shape::parse_nested(text).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!(ty.spelling(), text);
+        }
+        assert!(crate::shape::parse_nested("[String]").is_none());
+        assert!(crate::shape::parse_nested("String").is_none());
+    }
+
     #[test]
     fn shape_lines_accept_plain_and_dotted_names_and_every_pg_type_ref() {
         let parsed = lines(
@@ -2590,6 +2610,7 @@ mod shape_section {
             .iter()
             .map(|l| match &l.shape_type {
                 ShapeType::Scalar(t) => format!("{}: {}", l.name, t.display_name()),
+                ShapeType::Nested(t) => format!("{}: {}", l.name, t.spelling()),
                 ShapeType::Node {
                     type_name,
                     nullable,

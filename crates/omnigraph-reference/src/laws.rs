@@ -251,7 +251,7 @@ fn check(it: &Interpreter, t: &Term, env: &Row, children: &[Rel], out: &Rel) -> 
             let (edge, type_name) = match ty {
                 Ty::Node { type_name, .. } => (false, type_name),
                 Ty::Edge { type_name, .. } => (true, type_name),
-                Ty::Value(_) => return v,
+                Ty::Value(_) | Ty::Record { .. } | Ty::List { .. } => return v,
             };
             let size: usize = type_name
                 .split('|')
@@ -512,6 +512,22 @@ fn holds(value: &Value, ty: &Ty) -> bool {
                 (false, v) => element(v),
             }
         }
+        // A record holds its fields' types, each in its place; a list its
+        // element's.
+        Ty::Record { fields, .. } => match value {
+            Value::Record(values) => {
+                values.len() == fields.len()
+                    && fields
+                        .iter()
+                        .zip(values)
+                        .all(|((n, t), (m, v))| n == m && holds(v, t))
+            }
+            _ => false,
+        },
+        Ty::List { element, .. } => match value {
+            Value::List(items) => items.iter().all(|i| holds(i, element)),
+            _ => false,
+        },
     }
 }
 

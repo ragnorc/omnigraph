@@ -207,16 +207,12 @@ fn independent_type_refusals_in_a_block_are_all_reported() {
     );
 }
 
-/// `T86` and `T81` are typing refusals: each is reported beside the other
-/// type refusals of its declaration that it does not depend on.
+/// `T81` is a typing refusal: it is reported beside the other type refusals
+/// of its declaration that it does not depend on. (`T86`'s one construct
+/// left, a read that calls itself, is classified from the whole body, so a
+/// refusal anywhere in that body leaves nothing to classify.)
 #[test]
 fn the_lowering_refusal_and_the_product_rule_stand_beside_other_type_refusals() {
-    let src = r#"query q($h: String) { match { $p: Person, $p knows $q } where $p.hndle = $h return { $p.name, collect($q) as qs } }"#;
-    assert_eq!(
-        codes_at(src),
-        [("T6", "$p.hndle = $h"), ("T86", "collect($q)")]
-            .map(|(c, t)| (c.to_string(), t.to_string())),
-    );
     // The refused binding passes the product rule, which `$b` and `$c`
     // still break; a refused conjunct naming one of them would pass its
     // key-pin check.

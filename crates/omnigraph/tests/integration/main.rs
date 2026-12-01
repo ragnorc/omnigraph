@@ -36,6 +36,7 @@ mod merge_fast_forward;
 mod merge_net_zero;
 mod merge_projection_cache;
 mod merge_truth_table;
+mod nested_result_cost;
 mod ordering;
 mod plan_replay;
 mod point_in_time;

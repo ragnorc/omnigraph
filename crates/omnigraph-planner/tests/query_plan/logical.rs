@@ -84,6 +84,7 @@ fn metadata_count_rewrite_converges() {
                 },
                 result: ExprType::from_prop(&PropType::scalar(ScalarType::I64, true)),
             },
+            order: Vec::new(),
         }],
         vec![],
     );
