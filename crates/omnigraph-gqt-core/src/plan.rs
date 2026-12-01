@@ -864,16 +864,12 @@ fn expression_type(text: &str) -> Option<String> {
     if base == "exact_integer" || base == "[exact_integer]" {
         return Some(text.to_string());
     }
-    // An edge reference, as `count($k)` reads it: `edge` and its selector's
-    // types, `?` where an `optional` introduced it.
-    if let Some(types) = base.strip_prefix("edge ") {
-        return types
-            .split('|')
-            .all(crate::shape::is_type_name)
-            .then(|| text.to_string());
-    }
-    // A node reference an `optional` introduced.
-    if base != text && crate::shape::is_type_name(base) && crate::shape::parse_type(base).is_none()
+    // A reference, as `count($k)` reads it, by the one reference grammar
+    // (`omnigraph_compiler::types::parse_reference_type`): a node type,
+    // several node types or an interface, `edge` and its selector's types,
+    // `?` where an `optional` introduced it. A value type reads first.
+    if crate::shape::parse_type(base).is_none()
+        && omnigraph_compiler::types::parse_reference_type(text).is_some()
     {
         return Some(text.to_string());
     }

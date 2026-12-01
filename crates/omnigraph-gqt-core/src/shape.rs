@@ -122,13 +122,12 @@ pub(crate) fn is_type_name(s: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// A node type name, or `edge` and one or more edge type names joined by
-/// `|`.
+/// A reference column's spelling, the one grammar the compiler spells and
+/// reads ([`omnigraph_compiler::types::parse_reference_type`]): a node type,
+/// several node types joined by `|` or an interface's name, or `edge` and
+/// one or more edge types joined by `|`.
 fn is_reference_type(text: &str) -> bool {
-    match text.strip_prefix("edge ") {
-        Some(types) => types.split('|').all(is_type_name),
-        None => is_type_name(text),
-    }
+    omnigraph_compiler::types::parse_reference_type(text).is_some()
 }
 
 /// The field names of `type_name`'s node object (an edge's for
@@ -370,5 +369,35 @@ fn spell_arrow(data_type: &DataType) -> String {
     match PropType::from_arrow(data_type) {
         Some(prop_type) => spell_pg(&prop_type.scalar, prop_type.list),
         None => format!("{data_type:?}"),
+    }
+}
+
+#[cfg(test)]
+mod reference_spelling_tests {
+    use super::*;
+
+    /// A shape line spells a reference column by the compiler's one
+    /// reference grammar, the forms a later stage adds included: several node
+    /// types joined by `|`, an interface's name, an edge selection.
+    #[test]
+    fn a_shape_line_reads_every_reference_spelling() {
+        let lines = parse_shape_body(&[
+            (1, "p: Person"),
+            (2, "x: Company|Person?"),
+            (3, "n: Named"),
+            (4, "e: edge Knows|Likes"),
+        ])
+        .unwrap();
+        let spelled: Vec<String> = lines.iter().map(spell_shape_line).collect();
+        assert_eq!(
+            spelled,
+            [
+                "p: Person",
+                "x: Company|Person?",
+                "n: Named",
+                "e: edge Knows|Likes"
+            ]
+        );
+        assert!(parse_shape_body(&[(1, "x: Company|person")]).is_err());
     }
 }

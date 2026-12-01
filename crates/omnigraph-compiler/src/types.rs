@@ -558,6 +558,10 @@ impl ExprType {
         DataType::Decimal128(38, 0)
     }
 
+    /// The type as every format that names one spells it: the explain's
+    /// typed tree, a GQT shape line, a result descriptor. A reference
+    /// column's spelling is [`ReferenceType`]'s grammar, which
+    /// [`parse_reference_type`] reads back.
     pub fn spelling(&self) -> String {
         match self {
             Self::Value {
@@ -743,5 +747,99 @@ mod tests {
             PropType::from_param_type_name("DateTime", true),
             Some(PropType::scalar(ScalarType::DateTime, true))
         );
+    }
+}
+
+/// A reference column's type as a format spells it (the GQ 3 RFC, section
+/// 5, "Column types"): the grammar, one for the explain's typed tree, a GQT
+/// shape line and a result descriptor's `reference_type`,
+///
+/// ```text
+/// reference := [ "edge " ] type-name ( "|" type-name )* [ "?" ]
+/// type-name := [ "@" ] UPPER ( ALNUM | "_" )*
+/// ```
+///
+/// A node column of one node type is that type's name (`Person`); an edge
+/// column is `edge` and its type (`edge Knows`), or the types its selection
+/// names joined by `|` (`edge Knows|Likes`). A column whose static type is
+/// several node types is spelled by the same grammar: an interface by its
+/// name, a union by its members joined by `|`, so a later stage that admits
+/// one adds no spelling. `?` marks a column an `optional` made nullable.
+/// The spelling is the declared type's, never the rows'.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferenceType {
+    pub edge: bool,
+    /// The type's name, or its members joined by `|`.
+    pub type_name: String,
+    pub nullable: bool,
+}
+
+/// Read a reference column's spelling ([`ReferenceType`]); `None` for text
+/// the grammar does not produce. A scalar's spelling (`String`) is a type
+/// name too, so a reader tries the value types first.
+pub fn parse_reference_type(text: &str) -> Option<ReferenceType> {
+    let (base, nullable) = match text.strip_suffix('?') {
+        Some(base) => (base, true),
+        None => (text, false),
+    };
+    let (edge, names) = match base.strip_prefix("edge ") {
+        Some(names) => (true, names),
+        None => (false, base),
+    };
+    let type_name = |s: &str| {
+        let mut chars = s.strip_prefix('@').unwrap_or(s).chars();
+        chars.next().is_some_and(|c| c.is_ascii_uppercase())
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    names.split('|').all(type_name).then(|| ReferenceType {
+        edge,
+        type_name: names.to_string(),
+        nullable,
+    })
+}
+
+#[cfg(test)]
+mod reference_type_tests {
+    use super::*;
+
+    /// Every reference spelling reads back, the forms a later stage adds
+    /// included: several node types, an interface, an optional's `?`.
+    #[test]
+    fn a_reference_spelling_reads_back() {
+        for (ty, edge, name, nullable) in [
+            (ExprType::node("Person"), false, "Person", false),
+            (
+                ExprType::Node {
+                    type_name: "Company|Person".into(),
+                    nullable: true,
+                },
+                false,
+                "Company|Person",
+                true,
+            ),
+            (
+                ExprType::Edge {
+                    type_name: "Knows|Likes".into(),
+                    nullable: false,
+                },
+                true,
+                "Knows|Likes",
+                false,
+            ),
+        ] {
+            assert_eq!(
+                parse_reference_type(&ty.spelling()),
+                Some(ReferenceType {
+                    edge,
+                    type_name: name.into(),
+                    nullable,
+                }),
+                "{}",
+                ty.spelling()
+            );
+        }
+        assert_eq!(parse_reference_type("String").map(|r| r.edge), Some(false));
+        assert_eq!(parse_reference_type("[String]"), None);
+        assert_eq!(parse_reference_type("edge knows"), None);
     }
 }
