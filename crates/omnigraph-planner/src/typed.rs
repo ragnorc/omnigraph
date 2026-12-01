@@ -31,6 +31,7 @@ pub(crate) fn expr(root: &IRExpr) -> Value {
                     IRExpr::Literal(_, _) => ("literal", vec![]),
                     // The argument, then `percentile`'s fraction.
                     IRExpr::Aggregate { .. } => ("aggregate", expr.children()),
+                    IRExpr::Record { .. } => ("record", expr.children()),
                     IRExpr::AliasRef(_, _) => ("alias", vec![]),
                     IRExpr::Binary {
                         left, op, right, ..

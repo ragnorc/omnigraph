@@ -27,6 +27,21 @@ pub fn result_schema(catalog: &Catalog, read: &CoreRead) -> Result<SchemaRef> {
 /// edge's object of its members.
 pub fn projection_field(catalog: &Catalog, name: &str, ty: &ExprType) -> Result<Field> {
     let (data_type, nullable) = match ty {
+        // A record or a list holding references: each nested reference is
+        // the object a top-level column of its type is.
+        ExprType::Record { nullable, .. } | ExprType::List { nullable, .. } => {
+            let data_type = ty.to_arrow_with(&|reference| {
+                projection_field(catalog, "item", reference)
+                    .ok()
+                    .map(|field| field.data_type().clone())
+            });
+            (
+                data_type.ok_or_else(|| {
+                    CompilerError::Plan(format!("nested value {} has no Arrow type", ty.spelling()))
+                })?,
+                *nullable,
+            )
+        }
         ExprType::Value { nullable, .. } => (
             ty.to_arrow()
                 .ok_or_else(|| CompilerError::Plan("value has no Arrow type".into()))?,

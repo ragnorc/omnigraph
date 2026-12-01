@@ -672,7 +672,7 @@ fn blob_value(
 
 /// The node or edge type `variable` holds where `term` binds it: a node
 /// type, or an edge type or selector (`A|B`).
-fn binding_in(term: &Term, variable: &str) -> Option<Ty> {
+pub(super) fn binding_in(term: &Term, variable: &str) -> Option<Ty> {
     let reference = |ty: &ExprType| match ty {
         ExprType::Node {
             type_name,
@@ -688,7 +688,10 @@ fn binding_in(term: &Term, variable: &str) -> Option<Ty> {
             type_name: type_name.clone(),
             nullable: *nullable,
         }),
-        ExprType::Value { .. } | ExprType::ExactInteger { .. } => None,
+        ExprType::Value { .. }
+        | ExprType::ExactInteger { .. }
+        | ExprType::Record { .. }
+        | ExprType::List { .. } => None,
     };
     crate::stack::deep(|| match term {
         Term::Unit | Term::RecRef { .. } => None,

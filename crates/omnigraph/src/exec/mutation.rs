@@ -662,6 +662,7 @@ fn first_unbound_param<'a>(expr: &'a IRExpr, params: &ParamMap) -> Option<&'a st
         | IRExpr::Variable(_, _)
         | IRExpr::Literal(_, _)
         | IRExpr::Aggregate { .. }
+        | IRExpr::Record { .. }
         | IRExpr::AliasRef(_, _) => None,
     }
 }

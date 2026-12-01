@@ -53,7 +53,7 @@ mod scan;
 mod score;
 mod shape;
 mod single_hop;
-mod sort;
+pub(super) mod sort;
 mod subquery_aggregate;
 mod target_cut;
 mod text_match;

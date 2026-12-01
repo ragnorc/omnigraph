@@ -66,6 +66,7 @@ impl SExpr {
                 args.iter_mut().for_each(&mut take);
                 options.iter_mut().for_each(|(_, option)| take(option));
             }
+            SKind::Record(fields) => fields.iter_mut().for_each(|(_, value)| take(value)),
             SKind::Lit(_)
             | SKind::Null
             | SKind::Param(_)
@@ -173,6 +174,8 @@ pub enum SKind {
     /// An explicit numeric conversion (comparison casts stay explicit, as
     /// today; arithmetic widening is one too).
     Cast(Box<SExpr>),
+    /// A record value, its fields in written order.
+    Record(Vec<(String, SExpr)>),
 }
 
 impl SExpr {
@@ -208,6 +211,7 @@ impl SExpr {
                         f.row_can_fail(&arg_types, &ty.expr_type())
                     })
             }
+            SKind::Record(fields) => fields.iter().any(|(_, value)| value.can_fail),
             SKind::Lit(_)
             | SKind::Null
             | SKind::Param(_)
@@ -246,6 +250,11 @@ impl SExpr {
                 }
                 for (_, a) in options {
                     a.columns(out);
+                }
+            }
+            SKind::Record(fields) => {
+                for (_, value) in fields {
+                    value.columns(out);
                 }
             }
             SKind::Lit(_) | SKind::Null | SKind::Param(_) => {}
@@ -334,6 +343,13 @@ impl SExpr {
                     args,
                     options,
                 } => call_to_ir(func, args, options, ty),
+                SKind::Record(fields) => IRExpr::Record {
+                    fields: fields
+                        .iter()
+                        .map(|(name, value)| (name.clone(), value.to_ir()))
+                        .collect(),
+                    ty,
+                },
             }
         })
     }

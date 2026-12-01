@@ -165,14 +165,22 @@ impl AggFunc {
                 list: true,
                 nullable: true,
             }),
+            // `collect` over any other value gathers it whole: a record, a
+            // reference or a list (nested results); nulls are skipped, so
+            // every element is a value.
             (
-                Self::Sum
-                | Self::Avg
-                | Self::Min
-                | Self::Max
-                | Self::Collect
-                | Self::Stddev
-                | Self::Percentile,
+                Self::Collect,
+                ExprType::Value { list: true, .. }
+                | ExprType::Node { .. }
+                | ExprType::Edge { .. }
+                | ExprType::Record { .. }
+                | ExprType::List { .. },
+            ) => Some(ExprType::List {
+                element: Box::new(arg.with_nullable(false)),
+                nullable: true,
+            }),
+            (
+                Self::Sum | Self::Avg | Self::Min | Self::Max | Self::Stddev | Self::Percentile,
                 ExprType::Value {
                     scalar: _,
                     list: true,
@@ -180,7 +188,13 @@ impl AggFunc {
                 }
                 | ExprType::Node { .. }
                 | ExprType::Edge { .. }
-                | ExprType::ExactInteger { .. },
+                | ExprType::Record { .. }
+                | ExprType::List { .. },
+            )
+            | (Self::Collect, ExprType::ExactInteger { .. })
+            | (
+                Self::Sum | Self::Avg | Self::Min | Self::Max | Self::Stddev | Self::Percentile,
+                ExprType::ExactInteger { .. },
             ) => None,
         }
     }

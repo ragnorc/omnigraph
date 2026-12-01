@@ -84,7 +84,9 @@ fn bound_of(ty: &crate::ir::core::Ty) -> Option<Bound> {
             type_name.split('|').map(str::to_string).collect(),
         )),
         crate::ir::core::Ty::Node { .. } => Some(Bound::Node),
-        crate::ir::core::Ty::Value(_) => None,
+        crate::ir::core::Ty::Value(_)
+        | crate::ir::core::Ty::Record { .. }
+        | crate::ir::core::Ty::List { .. } => None,
     }
 }
 
@@ -414,6 +416,7 @@ impl Binder<'_> {
                     distinct,
                     arg,
                     fraction,
+                    order,
                     signature,
                 } => IRExpr::Aggregate {
                     func: *func,
@@ -423,7 +426,24 @@ impl Binder<'_> {
                         Some(p) => Some(b(p)?),
                         None => None,
                     },
+                    order: order
+                        .iter()
+                        .map(|key| {
+                            Ok(crate::ir::IROrdering {
+                                expr: self.expr(&key.expr, scope)?,
+                                descending: key.descending,
+                                nulls_first: key.nulls_first,
+                            })
+                        })
+                        .collect::<Result<_>>()?,
                     signature: signature.clone(),
+                },
+                IRExpr::Record { fields, ty } => IRExpr::Record {
+                    fields: fields
+                        .iter()
+                        .map(|(name, value)| Ok((name.clone(), self.expr(value, scope)?)))
+                        .collect::<Result<_>>()?,
+                    ty: ty.clone(),
                 },
                 other => other.clone(),
             })

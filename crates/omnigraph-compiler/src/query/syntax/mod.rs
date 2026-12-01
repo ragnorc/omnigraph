@@ -430,6 +430,13 @@ pub struct Block {
     pub fraction: Option<Box<Expr>>,
     /// The block's elements and its own `where`, inside its braces.
     pub pattern: Pattern,
+    /// The block's own `order` keys, after its `where`: its rows are
+    /// ordered per outer row before its aggregate reads them, and
+    /// `collect`'s elements come in that order.
+    pub order: Vec<Ordering>,
+    /// The block's own `limit`: each outer row's first rows in `order`, the
+    /// tie rule breaking equal keys.
+    pub limit: Option<Limit>,
     /// Where the block was written, from its function word to its closing
     /// brace: where a fix that replaces the whole block writes.
     pub at: SourceSpan,
@@ -498,6 +505,15 @@ pub enum Expr {
         fraction: Option<Box<Expr>>,
     },
     Block(Box<Block>),
+    /// A record value, `{ name: e, … }`: its fields in written order. The
+    /// type checker refuses a field name written twice.
+    Record {
+        fields: Vec<(String, Expr)>,
+        /// Where it was written, and each field from its name to its value's
+        /// end: a refusal of a repeated field points at the field.
+        at: SourceSpan,
+        field_spans: Vec<SourceSpan>,
+    },
     Neg(Box<Expr>),
     Arith {
         op: ArithOp,
@@ -591,6 +607,7 @@ impl Expr {
             | Self::Meta(_)
             | Self::Ident(_)
             | Self::Call(_)
+            | Self::Record { .. }
             | Self::Block(_) => {}
         }
     }
@@ -612,6 +629,15 @@ impl Clone for Expr {
             Self::Meta(f0) => Self::Meta(f0.clone()),
             Self::Ident(f0) => Self::Ident(f0.clone()),
             Self::Call(f0) => Self::Call(f0.clone()),
+            Self::Record {
+                fields,
+                at,
+                field_spans,
+            } => Self::Record {
+                fields: fields.clone(),
+                at: at.clone(),
+                field_spans: field_spans.clone(),
+            },
             Self::AggDistinct {
                 func,
                 arg,
@@ -707,6 +733,7 @@ impl PartialEq for Expr {
                 },
             ) => func1 == func2 && arg1 == arg2 && fraction1 == fraction2,
             (Self::Block(f01), Self::Block(f02)) => f01 == f02,
+            (Self::Record { fields: f1, .. }, Self::Record { fields: f2, .. }) => f1 == f2,
             (Self::Neg(f01), Self::Neg(f02)) => f01 == f02,
             (
                 Self::Arith {
@@ -796,6 +823,9 @@ impl std::fmt::Debug for Expr {
             Self::Meta(f0) => f.debug_tuple("Meta").field(f0).finish(),
             Self::Ident(f0) => f.debug_tuple("Ident").field(f0).finish(),
             Self::Call(f0) => f.debug_tuple("Call").field(f0).finish(),
+            Self::Record { fields, .. } => {
+                f.debug_struct("Record").field("fields", fields).finish()
+            }
             Self::AggDistinct {
                 func,
                 arg,

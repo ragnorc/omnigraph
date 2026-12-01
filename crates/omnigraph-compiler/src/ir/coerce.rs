@@ -37,7 +37,10 @@ fn domain(ty: &ExprType) -> Option<Domain> {
     match ty {
         ExprType::Value { scalar, .. } => Some(Domain::Scalar(*scalar)),
         ExprType::ExactInteger { .. } => Some(Domain::Exact),
-        ExprType::Node { .. } | ExprType::Edge { .. } => None,
+        ExprType::Node { .. }
+        | ExprType::Edge { .. }
+        | ExprType::Record { .. }
+        | ExprType::List { .. } => None,
     }
 }
 

@@ -1314,6 +1314,7 @@ fn typed_expr_to_df_expr(expr: &IRExpr, params: &ParamMap) -> Option<datafusion:
             IRExpr::Nearest { .. }
             | IRExpr::Variable(_, _)
             | IRExpr::Aggregate { .. }
+            | IRExpr::Record { .. }
             | IRExpr::AliasRef(_, _) => None,
             // Arithmetic and registry calls stay in memory: a pushed term would
             // trade the typed refusal of an overflow for the scanner's semantics.

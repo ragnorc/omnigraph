@@ -455,6 +455,21 @@ pub enum ExprType {
     },
     /// Internal exact comparison carrier, never a declared parameter or result.
     ExactInteger { list: bool, nullable: bool },
+    /// A record value, `{ name: e, … }`: its fields in written order
+    /// (nested results). A record a literal builds is never null.
+    Record {
+        fields: Vec<(String, ExprType)>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        nullable: bool,
+    },
+    /// A list whose element is a record, a reference or a list: what
+    /// `collect` gathers of such values. A list of scalars is `Value` with
+    /// `list` set; [`ExprType::list_of`] is the one constructor of both.
+    List {
+        element: Box<ExprType>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        nullable: bool,
+    },
 }
 
 impl ExprType {
@@ -477,7 +492,76 @@ impl ExprType {
             Self::Value { nullable, .. }
             | Self::ExactInteger { nullable, .. }
             | Self::Node { nullable, .. }
-            | Self::Edge { nullable, .. } => *nullable,
+            | Self::Edge { nullable, .. }
+            | Self::Record { nullable, .. }
+            | Self::List { nullable, .. } => *nullable,
+        }
+    }
+
+    /// The list of `element` values: a scalar's list is the `Value` list
+    /// the schema spells, any other element's a `List`.
+    pub fn list_of(element: ExprType, nullable: bool) -> Self {
+        match element {
+            Self::Value {
+                scalar,
+                list: false,
+                ..
+            } => Self::Value {
+                scalar,
+                list: true,
+                nullable,
+            },
+            other => Self::List {
+                element: Box::new(other),
+                nullable,
+            },
+        }
+    }
+
+    /// The element of a list: a scalar list's element nullable, as a list
+    /// element always is; `None` for a value that is no list.
+    pub fn element(&self) -> Option<ExprType> {
+        match self {
+            Self::Value {
+                scalar, list: true, ..
+            } => Some(Self::Value {
+                scalar: *scalar,
+                list: false,
+                nullable: true,
+            }),
+            Self::List { element, .. } => Some(element.as_ref().clone()),
+            _ => None,
+        }
+    }
+
+    /// Whether the value is nested: a record, or a list of anything but
+    /// scalars, which holds records, references or lists.
+    pub fn is_nested(&self) -> bool {
+        matches!(self, Self::Record { .. } | Self::List { .. })
+    }
+
+    /// The same type with its outer nullability set.
+    pub fn with_nullable(&self, value: bool) -> Self {
+        let mut out = self.clone();
+        match &mut out {
+            Self::Value { nullable, .. }
+            | Self::ExactInteger { nullable, .. }
+            | Self::Node { nullable, .. }
+            | Self::Edge { nullable, .. }
+            | Self::Record { nullable, .. }
+            | Self::List { nullable, .. } => *nullable = value,
+        }
+        out
+    }
+
+    /// Every node and edge reference the value holds, nested ones included,
+    /// the value itself when it is one.
+    pub fn references(&self, out: &mut Vec<ExprType>) {
+        match self {
+            Self::Node { .. } | Self::Edge { .. } => out.push(self.clone()),
+            Self::Record { fields, .. } => fields.iter().for_each(|(_, t)| t.references(out)),
+            Self::List { element, .. } => element.references(out),
+            Self::Value { .. } | Self::ExactInteger { .. } => {}
         }
     }
 
@@ -500,7 +584,8 @@ impl ExprType {
     pub fn is_list(&self) -> bool {
         match self {
             Self::Value { list, .. } | Self::ExactInteger { list, .. } => *list,
-            Self::Node { .. } | Self::Edge { .. } => false,
+            Self::List { .. } => true,
+            Self::Node { .. } | Self::Edge { .. } | Self::Record { .. } => false,
         }
     }
 
@@ -538,6 +623,16 @@ impl ExprType {
                     type_name: right, ..
                 },
             ) => left == right,
+            (Self::Record { fields: left, .. }, Self::Record { fields: right, .. }) => {
+                left.len() == right.len()
+                    && left
+                        .iter()
+                        .zip(right)
+                        .all(|((a, x), (b, y))| a == b && x.same_domain(y))
+            }
+            (Self::List { element: left, .. }, Self::List { element: right, .. }) => {
+                left.same_domain(right)
+            }
             _ => false,
         }
     }
@@ -577,11 +672,61 @@ impl ExprType {
                 },
                 if *nullable { "?" } else { "" }
             ),
+            Self::Record { fields, nullable } => format!(
+                "{{ {} }}{}",
+                fields
+                    .iter()
+                    .map(|(name, t)| format!("{name}: {}", t.spelling()))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                if *nullable { "?" } else { "" }
+            ),
+            Self::List { element, nullable } => format!(
+                "[{}]{}",
+                element.spelling(),
+                if *nullable { "?" } else { "" }
+            ),
         }
     }
 
     /// Arrow type for values; node object fields are supplied by the catalog.
     pub fn to_arrow(&self) -> Option<DataType> {
+        self.to_arrow_with(&|_| None)
+    }
+
+    /// The Arrow type, a reference anywhere in it (a record's field, a
+    /// list's element) the object struct `objects` gives for it: a nested
+    /// reference is encoded as a top-level one is. A record's Arrow fields
+    /// are nullable whatever its fields' types say, so two records of one
+    /// type always share one Arrow type (an `if`'s branches, a `union`'s
+    /// arms, a row an `if` did not select); the type keeps each field's.
+    pub fn to_arrow_with(
+        &self,
+        objects: &dyn Fn(&ExprType) -> Option<DataType>,
+    ) -> Option<DataType> {
+        match self {
+            Self::Record { fields, .. } => {
+                let fields = fields
+                    .iter()
+                    .map(|(name, t)| {
+                        Some(arrow_schema::Field::new(
+                            name,
+                            t.to_arrow_with(objects)?,
+                            true,
+                        ))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some(DataType::Struct(fields.into()))
+            }
+            Self::List { element, .. } => Some(DataType::List(std::sync::Arc::new(
+                arrow_schema::Field::new("item", element.to_arrow_with(objects)?, true),
+            ))),
+            Self::Node { .. } | Self::Edge { .. } => objects(self),
+            other => other.flat_arrow(),
+        }
+    }
+
+    fn flat_arrow(&self) -> Option<DataType> {
         match self {
             Self::Value {
                 scalar,
@@ -596,7 +741,7 @@ impl ExprType {
                 }
                 .to_arrow(),
             ),
-            Self::Node { .. } | Self::Edge { .. } => None,
+            Self::Node { .. } | Self::Edge { .. } | Self::Record { .. } | Self::List { .. } => None,
             Self::ExactInteger { list, .. } => Some(if *list {
                 DataType::List(std::sync::Arc::new(arrow_schema::Field::new(
                     "item",

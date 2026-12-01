@@ -190,7 +190,10 @@ view_decl     = { kw_view ~ ident ~ param_list ~ annotation* ~ "{" ~ (read_body 
 // `where`: `return` makes a read, a statement makes a write.
 query_decl = { kw_query ~ ident ~ param_list ~ annotation* ~ (as_commit_clause | as_unattached_clause)? ~ "{" ~ (read_body ~ &"}" | mutation_body ~ &"}" | swapped_read_rec) ~ "}" }
 param_list = { "(" ~ (param_item ~ ("," ~ param_item)*)? ~ ")" }
-param_item = _{ param | param_untyped_rec }
+param_item = _{ param | param_nested_rec | param_untyped_rec }
+// `$r: { name: String }` or `$rs: [{ … }]`: a record-typed parameter, which
+// no client binds; a parameter is a scalar or a list of scalars.
+param_nested_rec = { variable ~ ":" ~ ("[" ~ "{" ~ brace_body ~ "}" ~ "]" | "{" ~ brace_body ~ "}") ~ "?"? ~ ("=" ~ (!("," | ")") ~ ANY)*)? }
 // Section 7 writes `type_ref_or_kind` and `literal`, which it does not
 // define; the parameter kinds are a later change, so the type is `type_ref`
 // and the default a literal.
@@ -230,12 +233,18 @@ limit_neg_rec = { kw_limit ~ "-" ~ integer }
 swapped_read_rec = { return_clause ~ match_clause ~ where_clause? ~ read_tail* }
 // The elements, then a `where` written inside the braces, recognised to
 // print the fix that moves it after them.
-match_clause = { kw_match ~ "{" ~ elements ~ inner_where_rec? ~ "}" }
-elements = { element ~ (("," | missing_comma_rec) ~ !kw_where ~ element)* ~ ","? }
+match_clause = { kw_match ~ "{" ~ elements ~ inner_where_rec? ~ match_tail_rec? ~ "}" }
+// `order` or `limit` inside the match braces: they follow `return`.
+match_tail_rec = { (order_clause | limit_neg_rec | limit_clause)+ }
+elements = { element ~ (("," | missing_comma_rec) ~ !(kw_where | block_tail_start) ~ element)* ~ ","? }
+// Where a block's own `order` or `limit` opens after its elements.
+block_tail_start = _{ kw_order ~ "{" | kw_limit ~ ("-" | integer | variable) }
 where_clause = { kw_where ~ expr }
 inner_where_rec = { kw_where ~ expr }
-// A block's or an `optional`'s braces: its elements and its own `where`.
-block_body = { elements ~ where_clause? }
+// A block's or an `optional`'s braces: its elements, its own `where`, and
+// a block's own `order` and `limit`, which order and cut its rows per outer
+// row before its aggregate reads them (an `optional`'s are refused).
+block_body = { elements ~ where_clause? ~ (order_clause | limit_neg_rec | limit_clause)* }
 match_nobrace_rec = { kw_match ~ !"{" ~ (!(kw_return | kw_where | stmt_keyword) ~ element ~ ","?)+ }
 retrieve_rec = { fw_retrieve ~ "{" ~ brace_body ~ "}" }
 return_clause = { kw_return ~ kw_distinct? ~ "{" ~ projection ~ (("," | missing_comma_rec) ~ projection)* ~ ","? ~ "}" }
@@ -266,7 +275,7 @@ having_rec = { fw_having ~ ("{" ~ brace_body ~ "}" | expr) }
 // Elements: the forms that produce rows, then the recognizers. A predicate
 // is never an element: a filter, `not { }`, a binding's braces and the
 // foreign forms are recognised here only to be refused with a fix.
-element = { arrow_traversal | cypher_pattern | list_to_rows | prefix_rec | with_rec | call_block_rec | match_prefix_rec | let_clause | from_clause | from_paren_rec | negation_rec | optional_block | optional_rec | blockless_rec | binding_brace_filter | binding_braces_rec | binding_paren_rec | binding | binding_lower_rec | traversal | star_range_rec | filter_rec | stray_braces_rec }
+element = { arrow_traversal | cypher_pattern | list_to_rows | prefix_rec | with_rec | call_block_rec | match_prefix_rec | let_clause | from_clause | from_paren_rec | negation_rec | optional_block | optional_rec | blockless_rec | binding_brace_filter | binding_braces_rec | binding_paren_rec | binding | binding_lower_rec | traversal | star_range_rec | stray_braces_rec | filter_rec }
 let_clause     = { kw_let ~ variable ~ "=" ~ (inline_read | expr) }
 // `from` is the element when the next token is `{`, `$` or a call; `as`
 // names a ranking's score.
@@ -427,7 +436,20 @@ unary_minus = { "-" }
 // and the builder refuses it there with the foreign-word table's fix; it is
 // admitted only as a whole `order` key and inside the `where_stmt` predicate,
 // so the accepted texts are section 7's.
-operand    = { "(" ~ expr ~ ")" | block_value | agg_distinct | count_star_rec | case_expr | keyword_call_rec | literal | value_list | type_prop_rec | call | prop_method_rec | prop_chain_rec | prop_star_rec | prop_access | meta_field | variable | reserved_property | bare_name_rec }
+operand    = { "(" ~ expr ~ ")" | record | block_value | agg_distinct | count_star_rec | case_expr | keyword_call_rec | comprehension_rec | literal | value_list | type_prop_rec | call | prop_method_rec | prop_chain_rec | prop_star_rec | index_rec | map_projection_rec | prop_access | meta_field | variable | reserved_property | bare_name_rec }
+// A record value, `{ name: e, … }`: a brace that opens a value with a
+// field name and a colon. A block opens with its function's word and an
+// inline read with `match`, so the two never meet.
+record       = { "{" ~ &(ident ~ ":" ~ !":") ~ record_field ~ (("," | missing_comma_rec) ~ record_field)* ~ ","? ~ "}" }
+record_field = { ident ~ ":" ~ expr }
+// `$p { .name, .age }` (Cypher's map projection) or `$p { name, friends {
+// name } }` (GraphQL's nested selection): a record is written `{ name:
+// $p.name }`, a nested list `collect(…) { … }`.
+map_projection_rec = { variable ~ "{" ~ brace_body ~ "}" }
+// `$x.tags[0]`, `$l[1..2]`: a list is tested with `in`, never indexed.
+index_rec = { (prop_access | variable) ~ "[" ~ (!"]" ~ ANY)* ~ "]" }
+// `[x in $l | x.name]`, `[$x in $l where … | …]`: a list comprehension.
+comprehension_rec = { "[" ~ (variable | ident) ~ kw_in ~ (!"]" ~ ANY)* ~ "]" }
 // A block is an operand and nothing else: its elements and its own `where`
 // inside its braces.
 block_value = { (agg_name ~ ("(" ~ expr ~ ("," ~ expr)? ~ ")")? | kw_exists) ~ "{" ~ block_body ~ "}" }

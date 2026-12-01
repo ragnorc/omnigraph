@@ -91,6 +91,8 @@ pub enum Value {
         type_order: u64,
         id: String,
     },
+    /// A record, `{ name: e, … }`: its fields in written order.
+    Record(Vec<(String, Value)>),
 }
 
 impl Value {
@@ -164,6 +166,7 @@ fn kind(v: &Value) -> Option<u8> {
         Value::Str(_) => 3,
         Value::List(_) => 4,
         Value::Ref { .. } => 5,
+        Value::Record(_) => 6,
         Value::Null => return None,
     })
 }
@@ -238,6 +241,17 @@ fn cmp_values(a: &Value, b: &Value) -> Ordering {
                 ..
             },
         ) => (e1, t1, i1).cmp(&(e2, t2, i2)),
+        // A record field by field, in written order: one record type names
+        // the same fields in the same order.
+        (Record(x), Record(y)) => {
+            for ((_, p), (_, q)) in x.iter().zip(y) {
+                let o = cmp_values(p, q);
+                if o != Ordering::Equal {
+                    return o;
+                }
+            }
+            x.len().cmp(&y.len())
+        }
         _ => panic!("internal error: the value order compared {a:?} with {b:?}, of two types"),
     }
 }
@@ -510,6 +524,7 @@ impl<'a> Interpreter<'a> {
                     (Ty::Edge { type_name, .. }, Value::Ref { .. }) => {
                         self.edge_object(&value, type_name)
                     }
+                    (Ty::Record { .. } | Ty::List { .. }, _) => self.json_typed(&value, ty),
                     _ => self.json_as(&value, f32_column),
                 };
                 out.insert(name.clone(), json);
@@ -567,6 +582,34 @@ impl<'a> Interpreter<'a> {
         Json::Object(obj)
     }
 
+    /// A nested value as JSON by its type: a record's fields and a list's
+    /// elements each rendered as a column of their type is, a reference the
+    /// object a returned one is, a null field left out of its record as a
+    /// null cell is left out of its row.
+    fn json_typed(&self, v: &Value, ty: &Ty) -> Json {
+        match (ty, v) {
+            (_, Value::Null) => Json::Null,
+            (Ty::Record { fields, .. }, Value::Record(values)) => {
+                let mut obj = Map::new();
+                for ((name, field), (_, value)) in fields.iter().zip(values) {
+                    if *value != Value::Null {
+                        obj.insert(name.clone(), self.json_typed(value, field));
+                    }
+                }
+                Json::Object(obj)
+            }
+            (Ty::List { element, .. }, Value::List(items)) => {
+                Json::Array(items.iter().map(|i| self.json_typed(i, element)).collect())
+            }
+            (Ty::Edge { type_name, .. }, Value::Ref { .. }) => self.edge_object(v, type_name),
+            (Ty::Value(p), _) => self.json_as(
+                v,
+                matches!(p.scalar, ScalarType::F32 | ScalarType::Vector(_)),
+            ),
+            _ => self.json(v),
+        }
+    }
+
     /// A value as JSON; an `F32` column's numbers at their shortest `F32`
     /// spelling, as the engine renders them.
     fn json_as(&self, v: &Value, f32_column: bool) -> Json {
@@ -595,6 +638,13 @@ impl<'a> Interpreter<'a> {
             Value::Float(f) => serde_json::Number::from_f64(*f).map_or(Json::Null, Json::Number),
             Value::Str(s) => Json::String(s.clone()),
             Value::List(items) => Json::Array(items.iter().map(|i| self.json(i)).collect()),
+            Value::Record(fields) => Json::Object(
+                fields
+                    .iter()
+                    .filter(|(_, v)| *v != Value::Null)
+                    .map(|(n, v)| (n.clone(), self.json(v)))
+                    .collect(),
+            ),
             Value::Ref {
                 edge,
                 type_name,
@@ -698,7 +748,9 @@ impl<'a> Interpreter<'a> {
                     let (edge, type_name) = match ty {
                         Ty::Node { type_name, .. } => (false, type_name),
                         Ty::Edge { type_name, .. } => (true, type_name),
-                        Ty::Value(_) => return unsupported("a scan of a value column"),
+                        Ty::Value(_) | Ty::Record { .. } | Ty::List { .. } => {
+                            return unsupported("a scan of a value column");
+                        }
                     };
                     let mut rows = Vec::new();
                     for t in type_name.split('|') {
@@ -1292,6 +1344,34 @@ impl<'a> Interpreter<'a> {
         let Some(arg) = &agg.arg else {
             return Ok(Value::Int(rows.len() as i128));
         };
+        // `collect`'s elements in its keys' order, the value order breaking
+        // their ties: a block's own `order`.
+        if agg.func == AggFunc::Collect && !agg.order.is_empty() {
+            let mut entries: Vec<(Vec<Value>, Value)> = Vec::new();
+            for row in rows {
+                let v = self.expr(arg, row, env)?;
+                if v == Value::Null {
+                    continue;
+                }
+                let keys = agg
+                    .order
+                    .iter()
+                    .map(|k| self.expr(&k.expr, row, env))
+                    .collect::<R<Vec<_>>>()?;
+                entries.push((keys, v));
+            }
+            one_type("an aggregate's values", entries.iter().map(|(_, v)| v))?;
+            entries.sort_by(|(ka, a), (kb, b)| {
+                for ((x, y), key) in ka.iter().zip(kb).zip(&agg.order) {
+                    let o = cmp_key(x, y, key.descending, key.places_nulls_first());
+                    if o != Ordering::Equal {
+                        return o;
+                    }
+                }
+                cmp_values(a, b)
+            });
+            return Ok(Value::List(entries.into_iter().map(|(_, v)| v).collect()));
+        }
         let mut values = Vec::new();
         for row in rows {
             let v = self.expr(arg, row, env)?;
@@ -1592,6 +1672,12 @@ impl<'a> Interpreter<'a> {
                 ),
                 IRExpr::Param(p, _) => self.params.get(p).cloned().unwrap_or(Value::Null),
                 IRExpr::Variable(v, _) | IRExpr::AliasRef(v, _) => column(v).unwrap_or(Value::Null),
+                IRExpr::Record { fields, .. } => Value::Record(
+                    fields
+                        .iter()
+                        .map(|(name, value)| Ok((name.clone(), self.expr(value, row, env)?)))
+                        .collect::<R<Vec<_>>>()?,
+                ),
                 IRExpr::PropAccess {
                     variable, property, ..
                 } => {
@@ -2039,6 +2125,12 @@ fn identical(a: &Value, b: &Value) -> bool {
         (Value::Float(x), Value::Float(y)) => x.total_cmp(y) == Ordering::Equal,
         (Value::List(x), Value::List(y)) => {
             x.len() == y.len() && x.iter().zip(y).all(|(p, q)| identical(p, q))
+        }
+        (Value::Record(x), Value::Record(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .zip(y)
+                    .all(|((n, p), (m, q))| n == m && identical(p, q))
         }
         _ => a == b,
     }

@@ -108,6 +108,58 @@ impl TypeOrder {
     }
 }
 
+/// The sort columns that order `values` under the fixed value order (the GQ
+/// 3 RFC, section 2), `descending` reversing it and `nulls_first` placing a
+/// null value of the key. A list compares element by element, a prefix
+/// first, and a record field by field; a null element or field follows every
+/// value whatever the key's placement, which moves only a null list or
+/// record: Arrow places nested nulls where the key's go, so a nested key is
+/// ordered by its nullness first and then by its value at the order's own
+/// placement.
+pub(crate) fn value_order_columns(
+    values: arrow_array::ArrayRef,
+    descending: bool,
+    nulls_first: bool,
+) -> Result<Vec<SortColumn>> {
+    use arrow_schema::DataType;
+    let nested = matches!(
+        values.data_type(),
+        DataType::List(_)
+            | DataType::LargeList(_)
+            | DataType::FixedSizeList(_, _)
+            | DataType::Struct(_)
+    );
+    if !nested {
+        return Ok(vec![SortColumn {
+            values,
+            options: Some(SortOptions {
+                descending,
+                nulls_first,
+            }),
+        }]);
+    }
+    let absent =
+        datafusion::arrow::compute::is_null(values.as_ref()).map_err(OmniError::arrow_internal)?;
+    Ok(vec![
+        // `true` (null) after `false` ascending: nulls first sorts it
+        // descending.
+        SortColumn {
+            values: Arc::new(absent),
+            options: Some(SortOptions {
+                descending: nulls_first,
+                nulls_first: false,
+            }),
+        },
+        SortColumn {
+            values,
+            options: Some(SortOptions {
+                descending,
+                nulls_first: omnigraph_compiler::ir::IROrdering::fixed_nulls_first(descending),
+            }),
+        },
+    ])
+}
+
 pub(crate) struct SortExec {
     input: Arc<dyn ExecutionPlan>,
     keys: Vec<SortKey>,
@@ -293,15 +345,11 @@ fn sorted(
             Some(types) => types.identity(values).map_err(external)?,
             None => vec![Arc::clone(values)],
         };
-        let options = Some(SortOptions {
-            descending: key.descending,
-            nulls_first: key.nulls_first,
-        });
-        columns.extend(
-            values
-                .into_iter()
-                .map(|values| SortColumn { values, options }),
-        );
+        for values in values {
+            columns.extend(
+                value_order_columns(values, key.descending, key.nulls_first).map_err(external)?,
+            );
+        }
     }
     memory.entries::<u32>(batch.num_rows())?;
     let indices = if columns.is_empty() {

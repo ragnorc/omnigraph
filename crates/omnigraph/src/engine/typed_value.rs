@@ -262,9 +262,13 @@ pub(super) fn check_array_type_of(
     ty: &ExprType,
     name: impl FnOnce() -> String,
 ) -> Result<()> {
-    let expected = ty
-        .to_arrow()
-        .ok_or_else(|| OmniError::manifest_internal("value has no Arrow type"))?;
+    // A nested value holding references is typed by the catalog's objects,
+    // which the caller that built it checked; its nullness is checked here.
+    let expected = match ty.to_arrow() {
+        Some(expected) => expected,
+        None if ty.is_nested() => array.data_type().clone(),
+        None => return Err(OmniError::manifest_internal("value has no Arrow type")),
+    };
     if array.data_type() != &expected || !ty.nullable() && array.null_count() != 0 {
         return Err(OmniError::manifest_internal(format!(
             "column '{}' violates compiler type {}: Arrow {:?}, {} nulls",
@@ -453,6 +457,27 @@ pub(super) fn check_scan_leaves(
 
 /// Replayed values must fit every stored leaf that consumes them, even when a
 /// pushed predicate or an empty scan would otherwise avoid array construction.
+/// The Arrow type of a nested value `ty` (a record or a list), each
+/// reference it holds the object a returned column of its type is.
+pub(super) fn nested_arrow(catalog: &Catalog, ty: &ExprType) -> Option<DataType> {
+    ty.to_arrow_with(&|reference| match reference {
+        ExprType::Node { type_name, .. } => {
+            let node = catalog.query_node_type(type_name)?;
+            let fields: Vec<arrow_schema::Field> = node
+                .node_object_members()
+                .map(|(member, field)| {
+                    arrow_schema::Field::new(member, field.data_type().clone(), field.is_nullable())
+                })
+                .collect();
+            Some(DataType::Struct(fields.into()))
+        }
+        ExprType::Edge { type_name, .. } => {
+            catalog.edge_object_fields(type_name).map(DataType::Struct)
+        }
+        _ => None,
+    })
+}
+
 pub(super) fn validate_plan_values(
     plan: &PhysicalPlan,
     params: &ParamMap,
@@ -598,8 +623,18 @@ pub(super) fn validate_plan_values(
                 // columns of its `values` binding, typed as computed.
                 PhysicalNode::Correlate { read, .. } => {
                     for projection in read.group.iter().flatten().chain(&read.columns) {
-                        if let (Some(data_type), ExprType::Value { nullable, .. }) =
-                            (projection.ty.to_arrow(), &projection.ty)
+                        let data_type = match &projection.ty {
+                            ExprType::Record { .. } | ExprType::List { .. } => {
+                                nested_arrow(catalog, &projection.ty)
+                            }
+                            other => other.to_arrow(),
+                        };
+                        if let (
+                            Some(data_type),
+                            ExprType::Value { nullable, .. }
+                            | ExprType::Record { nullable, .. }
+                            | ExprType::List { nullable, .. },
+                        ) = (data_type, &projection.ty)
                         {
                             // A union's arms share one `values` binding: a
                             // column is nullable when any arm's is.
@@ -806,9 +841,19 @@ pub(super) fn validate_plan_values(
                 } => {
                     let (data_type, nullable) = property_type(variable, property)?;
                     let optional = optional_names.contains(variable.as_str());
-                    if ty.to_arrow().as_ref() != Some(&data_type)
-                        || !matches!(ty, ExprType::Value { nullable: stored, .. }
-                            if *stored == nullable || optional && *stored)
+                    let declared = if ty.is_nested() {
+                        nested_arrow(catalog, ty)
+                    } else {
+                        ty.to_arrow()
+                    };
+                    let stored = ty.nullable();
+                    if declared.as_ref() != Some(&data_type)
+                        || !(matches!(
+                            ty,
+                            ExprType::Value { .. }
+                                | ExprType::Record { .. }
+                                | ExprType::List { .. }
+                        ) && (stored == nullable || optional && stored))
                     {
                         return Err(OmniError::manifest_internal(format!(
                             "property {variable}.{property} leaf type {} disagrees with its catalog owner ({data_type}, nullable={nullable})",
@@ -854,10 +899,15 @@ pub(super) fn validate_plan_values(
                     distinct: _,
                     arg,
                     fraction,
+                    order,
                     signature: _,
                 } => {
                     pending.push(arg);
                     pending.extend(fraction.as_deref());
+                    pending.extend(order.iter().map(|k| &k.expr));
+                }
+                IRExpr::Record { fields, ty: _ } => {
+                    pending.extend(fields.iter().map(|(_, value)| value));
                 }
                 IRExpr::Not(arg, _)
                 | IRExpr::Cast { expr: arg, ty: _ }

@@ -93,6 +93,23 @@ impl ProjectionContext {
     ) -> Result<Field> {
         use omnigraph_compiler::types::ExprType;
         match ty {
+            // A record or a list: each reference it holds is the object a
+            // top-level column of its type is.
+            ExprType::Record { nullable, .. } | ExprType::List { nullable, .. } => {
+                let data_type = ty
+                    .to_arrow_with(&|reference| {
+                        self.declared_field("item", reference)
+                            .ok()
+                            .map(|field| field.data_type().clone())
+                    })
+                    .ok_or_else(|| {
+                        OmniError::manifest_internal(format!(
+                            "nested value {} has no Arrow type",
+                            ty.spelling()
+                        ))
+                    })?;
+                Ok(Field::new(name, data_type, *nullable))
+            }
             ExprType::Value { nullable, .. } => Ok(Field::new(
                 name,
                 ty.to_arrow()
@@ -360,6 +377,7 @@ fn evaluate_boolean(
         | IRExpr::Param(_, _)
         | IRExpr::Literal(_, _)
         | IRExpr::Aggregate { .. }
+        | IRExpr::Record { .. }
         | IRExpr::AliasRef(_, _)
         | IRExpr::Cast { .. }
         | IRExpr::Neg { .. }
@@ -558,6 +576,13 @@ pub(super) fn evaluate_expr(
                 typed_literal_to_array(lit, ty, batch.num_rows())?
             }
             IRExpr::AliasRef(name, _) => alias_column(batch, name)?,
+            IRExpr::Record { fields, .. } => {
+                let arrays = fields
+                    .iter()
+                    .map(|(_, value)| evaluate_expr(batch, value, params))
+                    .collect::<Result<Vec<_>>>()?;
+                record_array(fields, arrays, batch.num_rows())?
+            }
             IRExpr::Nearest { .. } | IRExpr::Variable(_, _) | IRExpr::Aggregate { .. } => {
                 return Err(OmniError::manifest(format!(
                     "unsupported expression in filter: {expr}"
@@ -567,6 +592,28 @@ pub(super) fn evaluate_expr(
         super::typed_value::check_array_type_of(&values, expr.ty(), || expr.to_string())?;
         Ok(values)
     })
+}
+
+/// A record's column: one member per field, in written order, each typed as
+/// its value is; a record is never null, its fields may be.
+fn record_array(
+    fields: &[(String, IRExpr)],
+    arrays: Vec<ArrayRef>,
+    rows: usize,
+) -> Result<ArrayRef> {
+    // Every member is nullable in Arrow, as `ExprType::to_arrow_with`
+    // declares it: the type keeps each field's nullability.
+    let members: Vec<Field> = fields
+        .iter()
+        .zip(&arrays)
+        .map(|((name, _), array)| Field::new(name, array.data_type().clone(), true))
+        .collect();
+    if members.is_empty() {
+        return Ok(Arc::new(StructArray::new_empty_fields(rows, None)));
+    }
+    let record = StructArray::try_new(Fields::from(members), arrays, None)
+        .map_err(OmniError::arrow_internal)?;
+    Ok(Arc::new(record))
 }
 
 /// `expr` evaluated on the rows `selected` keeps alone, null on the others;
@@ -715,6 +762,18 @@ pub(super) fn evaluate_projection(
         IRExpr::Literal(lit, ty) => {
             let arr = typed_literal_to_array(lit, ty, wide_batch.num_rows())?;
             Ok(("literal".to_string(), arr))
+        }
+        // A record's fields are projected as return items are, so a
+        // reference among them is the object a returned one is.
+        IRExpr::Record { fields, .. } => {
+            let arrays = fields
+                .iter()
+                .map(|(_, value)| Ok(evaluate_projection(wide_batch, value, params, ctx)?.1))
+                .collect::<Result<Vec<_>>>()?;
+            Ok((
+                expr.to_string(),
+                record_array(fields, arrays, wide_batch.num_rows())?,
+            ))
         }
         IRExpr::Param(name, ty) => {
             let lit = params

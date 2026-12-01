@@ -71,6 +71,10 @@ impl From<CompilerError> for E {
 
 type R<T> = Result<T, E>;
 
+/// `Ctx::block_scope_arg`'s answer: the block's term, the outer names
+/// it reads, its aggregate's argument, and its own `order` keys.
+type BlockScope = (Term, Vec<String>, Option<SExpr>, Vec<IROrdering>);
+
 fn err(code: QueryCode, message: impl Into<String>) -> E {
     E::D(QueryDiagnostic::typecheck(code, message))
 }
@@ -552,6 +556,38 @@ impl AtSpan for QueryDiagnostic {
 /// An infix `contains` or `starts_with`, refused here because the
 /// left operand's type picks the fix: over a list the test is `in`, over a
 /// String the registry call.
+/// `T94`: a record that names `name` twice, refused at the later field with
+/// the fix that renames it to the first `<name>_<n>` the record does not
+/// name.
+fn repeated_field(
+    name: &str,
+    fields: &[(String, Expr)],
+    at: Option<&SourceSpan>,
+) -> QueryDiagnostic {
+    let fresh = (2..)
+        .map(|n| format!("{name}_{n}"))
+        .find(|candidate| fields.iter().all(|(n, _)| n != candidate))
+        .unwrap_or_default();
+    let mut diagnostic = QueryDiagnostic::typecheck(
+        T94,
+        format!("the record names the field `{name}` twice; each field is named once"),
+    )
+    .with_fix(format!("{fresh}: …"));
+    if let Some(at) = at {
+        diagnostic = diagnostic.with_suggestion(Suggestion {
+            applicability: Applicability::NeedsReview,
+            edits: vec![TextEdit {
+                start: at.start,
+                end: at.start + name.len(),
+                replacement: fresh,
+            }],
+        });
+        diagnostic.position = Some(at.position);
+        diagnostic.end = Some(at.end_position);
+    }
+    diagnostic
+}
+
 fn infix_string(op: InfixStringOp, at: &SourceSpan, list: bool) -> QueryDiagnostic {
     let (left, right) = (&at.operands[0], &at.operands[1]);
     let replacement = if list && op == InfixStringOp::Contains {
@@ -3021,6 +3057,7 @@ impl Ctx<'_> {
             distinct,
             arg: Some(a.to_ir()),
             fraction,
+            order: Vec::new(),
             ty,
         }))
     }
@@ -3518,7 +3555,7 @@ impl Ctx<'_> {
                 Some(Ty::Edge { .. }) => {
                     bindings.insert(end.clone(), BoundVariable::Edge);
                 }
-                Some(Ty::Value(_)) | None => {}
+                Some(Ty::Value(_) | Ty::Record { .. } | Ty::List { .. }) | None => {}
             }
         }
         let catalogue = match &t.selector {
@@ -3975,11 +4012,104 @@ impl Ctx<'_> {
     /// outer column) and its free variables.
     /// A block's inner scope, with its aggregate argument typed against the
     /// block's own bindings.
-    fn block_scope_arg(
+    /// A block's own `order` keys and `limit`, typed over its rows: a key is
+    /// an expression of its elements, never a bare name, which a block has
+    /// no return to alias. Kept out of [`Self::block_scope_arg`] so the
+    /// frame of the recursion through blocks stays small.
+    #[inline(never)]
+    fn block_tail(
+        &mut self,
+        sc: &Scope,
+        inner: &mut Scope,
+        block: &Block,
+    ) -> R<(Vec<IROrdering>, Option<Count>)> {
+        let mut order = Vec::new();
+        for o in &block.order {
+            let key = match &o.expr {
+                Expr::Ident(name) => Err(err_fix(
+                    T42,
+                    format!(
+                        "a block's order key reads its rows; the bare name `{name}` names no return item in a block"
+                    ),
+                    "order { $x.<property> }",
+                )),
+                // The argument typed before may have placed blocks of its
+                // own; a key that adds one is refused.
+                e => {
+                    let before = inner.block_buf.len();
+                    self.expr(inner, e, At::Value).and_then(|k| {
+                        if inner.block_buf.len() > before {
+                            Err(err(
+                                T42,
+                                "a block cannot be an order key; bind it with `let`",
+                            ))
+                        } else {
+                            Ok(k)
+                        }
+                    })
+                }
+            };
+            if let Some(k) = self.guard(inner.recover, key)? {
+                order.push(IROrdering {
+                    expr: k.to_ir(),
+                    descending: o.descending.unwrap_or(false),
+                    nulls_first: o.nulls_first,
+                });
+            }
+        }
+        let limit = match &block.limit {
+            None => None,
+            Some(Limit::Literal(n)) => Some(Count::Literal(*n)),
+            Some(Limit::Param(p)) => {
+                let k = match sc.params.get(p) {
+                    None => Err(err(T6, format!("`limit ${p}` names no parameter"))),
+                    Some(t) if t.list || !is_integer(t.scalar) => Err(err(
+                        T7,
+                        format!(
+                            "`limit ${p}` needs an integer parameter, got {}",
+                            t.display_name()
+                        ),
+                    )),
+                    Some(_) => Ok(Count::Param(p.clone())),
+                };
+                self.guard(inner.recover, k)?
+            }
+        };
+        Ok((order, limit))
+    }
+
+    /// A record value: each field typed in written order, a field named
+    /// twice refused (`T94`). Kept out of [`Self::expr`] so the frame of the
+    /// expression recursion stays small.
+    #[inline(never)]
+    fn record(
         &mut self,
         sc: &mut Scope,
-        block: &Block,
-    ) -> R<(Term, Vec<String>, Option<SExpr>)> {
+        fields: &[(String, Expr)],
+        field_spans: &[SourceSpan],
+        at: At,
+    ) -> R<SExpr> {
+        let mut typed: Vec<(String, SExpr)> = Vec::with_capacity(fields.len());
+        for (i, (name, value)) in fields.iter().enumerate() {
+            if typed.iter().any(|(n, _)| n == name) {
+                return Err(E::D(repeated_field(name, fields, field_spans.get(i))));
+            }
+            let v = self.expr(sc, value, at)?;
+            typed.push((name.clone(), v));
+        }
+        let ty = Ty::Record {
+            fields: typed
+                .iter()
+                .map(|(n, v)| (n.clone(), v.ty.clone()))
+                .collect(),
+            nullable: false,
+        };
+        Ok(SExpr::new(SKind::Record(typed), ty))
+    }
+
+    /// A block's term, the outer names it reads, its aggregate's argument and
+    /// its own `order` keys.
+    fn block_scope_arg(&mut self, sc: &mut Scope, block: &Block) -> R<BlockScope> {
         let (pattern, arg) = (&block.pattern, block.arg.as_deref());
         let outer: Vec<Col> = match &sc.block_visible {
             Some(before) => sc
@@ -4003,8 +4133,14 @@ impl Ctx<'_> {
             }
             None => None,
         };
+        let (order, limit) = self.block_tail(sc, &mut inner, block)?;
         // A block holding a refusal is of the error type.
-        if self.refusals.len() > mark || inner.refused || (block.arg.is_some() && arg.is_none()) {
+        if self.refusals.len() > mark
+            || inner.refused
+            || (block.arg.is_some() && arg.is_none())
+            || order.len() < block.order.len()
+            || (block.limit.is_some() && limit.is_none())
+        {
             return Err(E::Recorded);
         }
         // A block in the argument correlates on the block's own rows: it
@@ -4025,11 +4161,25 @@ impl Ctx<'_> {
             );
         }
         let free = inner.free.clone();
-        let term = self.finish(&mut inner)?.unwrap_or(Term::Unit);
+        let mut term = self.finish(&mut inner)?.unwrap_or(Term::Unit);
+        // A block's `order` and `limit` order and cut its rows per outer row
+        // before its aggregate reads them: `Group(Cut(Order(p, keys), k))`.
+        if !order.is_empty() {
+            term = Term::Order {
+                input: term.boxed(),
+                keys: order.clone(),
+            };
+        }
+        if let Some(k) = limit {
+            term = Term::Cut {
+                input: term.boxed(),
+                k,
+            };
+        }
         for f in &free {
             sc.col(f);
         }
-        Ok((term, free, arg))
+        Ok((term, free, arg, order))
     }
 
     // -----------------------------------------------------------------------
@@ -5834,6 +5984,13 @@ impl Ctx<'_> {
                     t.display_name()
                 ),
             )),
+            other => Err(err(
+                T6,
+                format!(
+                    "`${var}` is {}; only a node or edge reference has properties, and a record's fields are the values it was built from",
+                    other.display()
+                ),
+            )),
         }
     }
 
@@ -5864,7 +6021,9 @@ impl Ctx<'_> {
             if let Some(c) = sc.local(v).or_else(|| sc.outer_col(v)) {
                 let what = match c.ty {
                     Ty::Node { .. } | Ty::Edge { .. } => "a binding",
-                    Ty::Value(_) => "a value bound by `let` or a block",
+                    Ty::Value(_) | Ty::Record { .. } | Ty::List { .. } => {
+                        "a value bound by `let` or a block"
+                    }
                 };
                 return Err(refuse(
                     T7,
@@ -5999,6 +6158,11 @@ impl Ctx<'_> {
                     )));
                 }
                 Expr::Literal(Literal::Null) => return Err(untyped_null_refusal()),
+                Expr::Record {
+                    fields,
+                    field_spans,
+                    ..
+                } => self.record(sc, fields, field_spans, sub)?,
                 e if is_untyped_list(e) => return Err(untyped_list_refusal()),
                 Expr::Literal(l) => SExpr::new(SKind::Lit(l.clone()), Ty::Value(literal_type(l)?)),
                 Expr::List {
@@ -6059,7 +6223,7 @@ impl Ctx<'_> {
                         let admitted = match &ty {
                             Ty::Node { .. } => field == "id",
                             Ty::Edge { .. } => matches!(field, "id" | "src" | "dst" | "type"),
-                            Ty::Value(_) => false,
+                            Ty::Value(_) | Ty::Record { .. } | Ty::List { .. } => false,
                         };
                         if !admitted {
                             let fields = match &ty {
@@ -6067,7 +6231,9 @@ impl Ctx<'_> {
                                 Ty::Edge { .. } => {
                                     "its meta-fields are `@id`, `@src`, `@dst` and `@type`"
                                 }
-                                Ty::Value(_) => "a value has no meta-fields",
+                                Ty::Value(_) | Ty::Record { .. } | Ty::List { .. } => {
+                                    "a value has no meta-fields"
+                                }
                             };
                             return Err(err(
                                 T6,
@@ -6126,7 +6292,7 @@ impl Ctx<'_> {
                     ));
                 }
                 Expr::Block(b) => {
-                    let (term, free, arg) = self.block_scope_arg(sc, b)?;
+                    let (term, free, arg, order) = self.block_scope_arg(sc, b)?;
                     if free.is_empty() {
                         return Err(err(
                             T39,
@@ -6160,6 +6326,14 @@ impl Ctx<'_> {
                                         distinct: false,
                                         arg: Some(arg.to_ir()),
                                         fraction,
+                                        // `collect`'s elements come in the
+                                        // block's order; no other aggregate's
+                                        // value depends on one.
+                                        order: if f == AggFunc::Collect {
+                                            order
+                                        } else {
+                                            Vec::new()
+                                        },
                                         ty,
                                     }
                                 }
@@ -6417,6 +6591,18 @@ impl Ctx<'_> {
                             )
                         }
                         Ty::Edge { .. } => return Err(err(T7, "`in` reads a list, not an edge")),
+                        // Membership compares a needle with each element by
+                        // `=`, which a record or a reference in a list does
+                        // not have.
+                        Ty::Record { .. } | Ty::List { .. } => {
+                            return Err(err(
+                                T7,
+                                format!(
+                                    "`in` tests membership in a list of scalars; the right side is {}",
+                                    l.ty.display()
+                                ),
+                            ));
+                        }
                     }
                 }
                 Expr::IsNull { expr, negated } => {
@@ -8204,6 +8390,7 @@ fn count_rows() -> Agg {
         distinct: false,
         arg: None,
         fraction: None,
+        order: Vec::new(),
         ty: Ty::scalar(ScalarType::I64, false),
     }
 }
@@ -8256,14 +8443,17 @@ fn agg_type(func: AggFunc, arg: &Ty) -> R<Ty> {
             T24,
             format!("a Blob is not a read value, so {func} cannot take it"),
         )),
-        // A list of references waits for stage Path, which admits reference
-        // elements in a `List`; a property of the reference is the lowered
-        // form.
-        (AggFunc::Collect, Ty::Node { .. } | Ty::Edge { .. }) => Err(err(
-            T86,
-            "`collect` of a reference: this release does not support a list of references yet; collect one of its properties",
-        )),
-        (AggFunc::Collect, Ty::Value(t)) if t.list || !t.scalar.is_list_element() => Err(err(
+        // `collect` gathers any value whole (nested results): a record, a
+        // reference, encoded as a top-level one is, or a list; its elements
+        // are never null, since it skips nulls.
+        (
+            AggFunc::Collect,
+            Ty::Node { .. } | Ty::Edge { .. } | Ty::Record { .. } | Ty::List { .. },
+        ) => Ok(Ty::list_of(arg.with_nullable(false), true)),
+        (AggFunc::Collect, Ty::Value(t)) if t.list => {
+            Ok(Ty::list_of(arg.with_nullable(false), true))
+        }
+        (AggFunc::Collect, Ty::Value(t)) if !t.scalar.is_list_element() => Err(err(
             T8,
             format!(
                 "collect gathers values a list can hold, got {}",
@@ -8279,6 +8469,13 @@ fn agg_type(func: AggFunc, arg: &Ty) -> R<Ty> {
         (_, Ty::Node { .. } | Ty::Edge { .. }) => Err(err(
             T8,
             format!("{func} cannot take a reference bare; access one of its properties"),
+        )),
+        (_, Ty::Record { .. } | Ty::List { .. }) => Err(err(
+            T8,
+            format!(
+                "{func} takes a scalar, got {}; `collect` gathers records and lists",
+                arg.display()
+            ),
         )),
         (AggFunc::Sum | AggFunc::Avg | AggFunc::Stddev | AggFunc::Percentile, Ty::Value(t))
             if t.list || !t.scalar.is_numeric() =>
@@ -9234,6 +9431,8 @@ fn aggregate_filter_fix(catalog: &Catalog, pattern: &Pattern, in_write: bool) ->
             elements: moved,
             ..Pattern::default()
         },
+        order: Vec::new(),
+        limit: None,
         at: SourceSpan::default(),
     }));
     let rewritten = replace_call(filter, call, &block);
@@ -9583,7 +9782,7 @@ fn optional_move(
             Ty::Edge { .. } => {
                 known.insert(c.name, BoundVariable::Edge);
             }
-            Ty::Value(_) => {}
+            Ty::Value(_) | Ty::Record { .. } | Ty::List { .. } => {}
         }
     }
     // The names the moved triples introduce, each with the `optional` it
@@ -10037,6 +10236,9 @@ fn block_vars(e: &Expr, out: &mut Vec<String>) {
             for a in b.arg.iter().chain(&b.fraction) {
                 expr_vars(a, out);
             }
+            for o in &b.order {
+                expr_vars(&o.expr, out);
+            }
         }
         other => for_each_child(other, &mut |child| block_vars(child, out)),
     })
@@ -10184,6 +10386,7 @@ fn for_each_child(e: &Expr, f: &mut dyn FnMut(&Expr)) {
             f(list);
         }
         Expr::List { elements, .. } => elements.iter().for_each(f),
+        Expr::Record { fields, .. } => fields.iter().for_each(|(_, value)| f(value)),
     }
 }
 
@@ -10357,6 +10560,9 @@ fn expr_vars(e: &Expr, out: &mut Vec<String>) {
             for a in b.arg.iter().chain(&b.fraction) {
                 expr_vars(a, out);
             }
+            for o in &b.order {
+                expr_vars(&o.expr, out);
+            }
         }
         Expr::Arith { left, right, .. }
         | Expr::Compare { left, right, .. }
@@ -10371,6 +10577,7 @@ fn expr_vars(e: &Expr, out: &mut Vec<String>) {
             expr_vars(list, out);
         }
         Expr::List { elements, .. } => elements.iter().for_each(|e| expr_vars(e, out)),
+        Expr::Record { fields, .. } => fields.iter().for_each(|(_, e)| expr_vars(e, out)),
     })
 }
 

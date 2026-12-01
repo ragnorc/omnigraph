@@ -168,9 +168,16 @@ pub fn read_body(body: &ReadBody) -> String {
         })
         .collect();
     let _ = write!(out, "{{ {} }}", items.join(", "));
-    if !body.order.is_empty() {
-        let keys: Vec<String> = body
-            .order
+    out.push_str(&tail(&body.order, body.limit.as_ref()));
+    out
+}
+
+/// ` order { … } limit n`, each part only when written: a read's tail and a
+/// block's.
+pub(crate) fn tail(order: &[Ordering], limit: Option<&Limit>) -> String {
+    let mut out = String::new();
+    if !order.is_empty() {
+        let keys: Vec<String> = order
             .iter()
             .map(|o| {
                 let key = match o.descending {
@@ -187,7 +194,7 @@ pub fn read_body(body: &ReadBody) -> String {
             .collect();
         let _ = write!(out, " order {{ {} }}", keys.join(", "));
     }
-    match &body.limit {
+    match limit {
         None => {}
         Some(Limit::Literal(n)) => {
             let _ = write!(out, " limit {n}");
@@ -294,7 +301,12 @@ pub(crate) fn block(b: &Block) -> String {
             format!("{}({}, {})", agg(f), expr(a), expr(p))
         }
     };
-    format!("{head} {}", braced(&b.pattern))
+    if b.order.is_empty() && b.limit.is_none() {
+        return format!("{head} {}", braced(&b.pattern));
+    }
+    let inner = braced(&b.pattern);
+    let open = &inner[..inner.len() - 2];
+    format!("{head} {open}{} }}", tail(&b.order, b.limit.as_ref()))
 }
 
 /// The scalar a block equals when its pattern binds nothing of its own and
@@ -452,6 +464,14 @@ pub fn expr(e: &Expr) -> String {
             fraction: Some(p),
         } => format!("{}(distinct {}, {})", agg(*func), expr(arg), expr(p)),
         Expr::Block(b) => block(b),
+        Expr::Record { fields, .. } => format!(
+            "{{ {} }}",
+            fields
+                .iter()
+                .map(|(name, value)| format!("{name}: {}", expr(value)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         Expr::Neg(inner) => format!("-{}", at(inner, Prec::Unary)),
         Expr::Arith { op, left, right } => {
             let own = prec(e);

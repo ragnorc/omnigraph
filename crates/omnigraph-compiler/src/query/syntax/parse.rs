@@ -31,7 +31,7 @@ use super::*;
 use super::{QueryParser, Rule};
 use crate::query::codes::{
     Q001, Q002, Q004, Q005, Q007, Q008, Q009, Q010, Q011, Q012, Q013, Q014, Q015, Q016, Q017, Q018,
-    Q019, Q020, Q021, T83,
+    Q019, Q020, Q021, Q022, Q023, T83,
 };
 use crate::query::diagnostic::{
     Applicability, LineIndex, Position, QueryCode, QueryDiagnostic, Suggestion, TextEdit,
@@ -1183,7 +1183,7 @@ fn collect_ctx(pair: &Pair<Rule>) -> Ctx {
     let mut ctx = Ctx::default();
     for p in pair.clone().into_inner().flatten() {
         match p.as_rule() {
-            Rule::param | Rule::param_untyped_rec => {
+            Rule::param | Rule::param_untyped_rec | Rule::param_nested_rec => {
                 if let Some(v) = p.clone().into_inner().next() {
                     ctx.params.push(v.as_str()[1..].to_string());
                 }
@@ -1312,6 +1312,18 @@ fn decl(pair: Pair<Rule>) -> R<Decl> {
 
 fn param(pair: Pair<Rule>) -> R<Param> {
     let input = input_of(&pair);
+    if pair.as_rule() == Rule::param_nested_rec {
+        return Err(refusal_note(
+            input,
+            Q023,
+            format!(
+                "the parameter `{}` is typed as a record; a parameter is a scalar or a list of scalars, and a record is built in the read from them",
+                pair.clone().into_inner().next().map_or("", |v| v.as_str())
+            ),
+            span_of(&pair),
+            "$name: String, $age: I32, then { name: $name, age: $age }",
+        ));
+    }
     if pair.as_rule() == Rule::param_untyped_rec {
         let (s, e) = span_of(&pair);
         return Err(refusal(
@@ -3485,6 +3497,15 @@ fn element_span(p: &Pair<Rule>) -> SourceSpan {
 fn match_pattern(m: &Pair<Rule>, w: Option<&Pair<Rule>>) -> R<Pattern> {
     let input = input_of(m);
     let list = child(m, Rule::elements).expect("grammar: match holds its elements");
+    if let Some(tail) = child(m, Rule::match_tail_rec) {
+        return Err(refusal_note(
+            input,
+            Q020,
+            "`order` and `limit` follow `return`, not the `match` braces",
+            span_of(&tail),
+            "match { … } return { … } order { … } limit <n>",
+        ));
+    }
     let mut pieces = Pieces::default();
     let own = pieces.collect(&list);
     if let Some(inner) = child(m, Rule::inner_where_rec) {
@@ -3524,6 +3545,152 @@ fn match_pattern(m: &Pair<Rule>, w: Option<&Pair<Rule>>) -> R<Pattern> {
 }
 
 /// A block's or an `optional`'s braces: its elements and its own `where`.
+/// A block's own `order` and `limit`, after its `where`: each at most once,
+/// `order` first.
+fn block_tail(body: &Pair<Rule>) -> R<(Vec<Ordering>, Option<Limit>)> {
+    let input = input_of(body);
+    let mut order = Vec::new();
+    let mut ordered = false;
+    let mut limit = None;
+    for section in body.clone().into_inner() {
+        let span = span_of(&section);
+        match section.as_rule() {
+            Rule::order_clause => {
+                missing_commas(&section, "order keys")?;
+                if limit.is_some() {
+                    return Err(refusal_note(
+                        input,
+                        Q020,
+                        "a block's `order` comes before its `limit`",
+                        span,
+                        "order { … } limit <n>",
+                    ));
+                }
+                if ordered {
+                    return Err(refusal_note(
+                        input,
+                        Q020,
+                        "a block has one `order`; list every key in it",
+                        span,
+                        "order { <key>, <key> }",
+                    ));
+                }
+                ordered = true;
+                for o in section.into_inner() {
+                    if o.as_rule() == Rule::ordering {
+                        order.push(ordering(o)?);
+                    }
+                }
+            }
+            Rule::limit_clause => {
+                if limit.is_some() {
+                    return Err(refusal_note(
+                        input,
+                        Q020,
+                        "a block has one `limit`",
+                        span,
+                        "limit <n>",
+                    ));
+                }
+                let value = section
+                    .clone()
+                    .into_inner()
+                    .find(|p| p.as_rule() != Rule::kw_limit)
+                    .unwrap();
+                limit = Some(match value.as_rule() {
+                    Rule::variable => Limit::Param(value.as_str()[1..].to_string()),
+                    _ => Limit::Literal(value.as_str().parse::<u64>().map_err(|e| {
+                        Refusal::from(diagnostic_at(Q005, format!("invalid limit: {e}"), &value))
+                    })?),
+                });
+            }
+            Rule::limit_neg_rec => {
+                return Err(refusal_note(
+                    input,
+                    Q020,
+                    "a limit is a non-negative integer or a parameter",
+                    span,
+                    "limit <n>",
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok((order, limit))
+}
+
+/// `$p { .name, .age }`, Cypher's map projection, refused with the record
+/// it spells as the fix; any other braces after a variable (GraphQL's nested
+/// selection, `$p { name, friends { name } }`) with the record and `collect`
+/// block form as the note.
+fn map_projection(input: &str, rec: &Pair<Rule>) -> Refusal {
+    let span = span_of(rec);
+    let mut parts = rec.clone().into_inner();
+    let variable = parts.next().unwrap().as_str().to_string();
+    let body = parts
+        .next()
+        .map(|b| b.as_str().to_string())
+        .unwrap_or_default();
+    let mut items = Vec::new();
+    let (mut depth, mut start) = (0i32, 0usize);
+    for (i, ch) in body.char_indices() {
+        match ch {
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                items.push(body[start..i].trim().to_string());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    items.push(body[start..].trim().to_string());
+    items.retain(|item| !item.is_empty());
+    let is_ident = |w: &str| {
+        w.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+            && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    let fields: Option<Vec<String>> = (!items.is_empty())
+        .then(|| {
+            items
+                .iter()
+                .map(|item| match item.strip_prefix('.') {
+                    Some(name) if is_ident(name.trim()) => {
+                        let name = name.trim();
+                        Some(format!("{name}: {variable}.{name}"))
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+        .flatten();
+    match fields {
+        Some(fields) => refusal(
+            input,
+            Q014,
+            format!(
+                "`{variable} {{ .name }}` is Cypher's map projection; GQ writes the record `{{ name: {variable}.name }}`"
+            ),
+            span,
+            vec![edit(span.0, span.1, format!("{{ {} }}", fields.join(", ")))],
+            MACHINE,
+        ),
+        None => refusal_note(
+            input,
+            Q014,
+            format!(
+                "braces after `{variable}` select nothing in GQ: a record is written `{{ name: {variable}.name }}`, and a nested list is a `collect` block over the rows that hold it"
+            ),
+            span,
+            format!(
+                "{{ name: {variable}.name, items: collect({{ name: $x.name }}) {{ $x: <Type>, {variable} <edge> $x }} }}"
+            ),
+        ),
+    }
+}
+
 fn block_pattern(body: &Pair<Rule>) -> R<Pattern> {
     let list = child(body, Rule::elements).expect("grammar: a block holds its elements");
     let w = child(body, Rule::where_clause);
@@ -3752,6 +3919,16 @@ fn element(pair: Pair<Rule>, before: &[Pair<Rule>]) -> R<Element> {
             }
             Rule::optional_block => {
                 let body = child(&c, Rule::block_body).unwrap();
+                let (order, limit) = block_tail(&body)?;
+                if !order.is_empty() || limit.is_some() {
+                    return Err(refusal_note(
+                        input,
+                        Q020,
+                        "an `optional` has no `order` or `limit`: it keeps every match of each outer row; draw ordered, cut rows with `from` over an inline read",
+                        span,
+                        "from { match { … } return { … } order { … } limit <n> }",
+                    ));
+                }
                 Ok(Element::Optional(block_pattern(&body)?))
             }
             Rule::binding => {
@@ -4822,13 +4999,18 @@ fn operand(pair: Pair<Rule>) -> R<Expr> {
                 let mut arg = None;
                 let mut fraction = None;
                 let mut pattern = Pattern::default();
+                let mut order = Vec::new();
+                let mut limit = None;
                 for part in inner.into_inner() {
                     match part.as_rule() {
                         Rule::agg_name => func = Some(BlockFunc::Agg(agg_func(part.as_str()))),
                         Rule::kw_exists => func = Some(BlockFunc::Exists),
                         Rule::expr if arg.is_none() => arg = Some(Box::new(expr(part)?)),
                         Rule::expr => fraction = Some(Box::new(expr(part)?)),
-                        Rule::block_body => pattern = block_pattern(&part)?,
+                        Rule::block_body => {
+                            pattern = block_pattern(&part)?;
+                            (order, limit) = block_tail(&part)?;
+                        }
                         _ => {}
                     }
                 }
@@ -4837,9 +5019,46 @@ fn operand(pair: Pair<Rule>) -> R<Expr> {
                     arg,
                     fraction,
                     pattern,
+                    order,
+                    limit,
                     at,
                 })))
             }
+            Rule::record => {
+                missing_commas(&inner, "record fields")?;
+                let at = source_span(&inner);
+                let mut fields = Vec::new();
+                let mut field_spans = Vec::new();
+                for field in inner.into_inner() {
+                    if field.as_rule() == Rule::record_field {
+                        let mut parts = field.clone().into_inner();
+                        let name = parts.next().unwrap().as_str().to_string();
+                        let value = expr(parts.next().unwrap())?;
+                        field_spans.push(source_span(&field));
+                        fields.push((name, value));
+                    }
+                }
+                Ok(Expr::Record {
+                    fields,
+                    at,
+                    field_spans,
+                })
+            }
+            Rule::map_projection_rec => Err(map_projection(input, &inner)),
+            Rule::index_rec => Err(refusal_note(
+                input,
+                Q022,
+                "a list is not indexed or sliced: it is tested with `in`, and a block with `order` and `limit` gathers the elements wanted",
+                span,
+                "<value> in <list>, or collect(<value>) { … order { … } limit <n> }",
+            )),
+            Rule::comprehension_rec => Err(refusal_note(
+                input,
+                Q022,
+                "a list is not mapped or filtered element by element: gather the values wanted from their rows with a `collect` block",
+                span,
+                "collect(<value>) { <elements> where <predicate> }",
+            )),
             Rule::agg_distinct => {
                 let mut parts = inner.into_inner();
                 let func = agg_func(parts.next().unwrap().as_str());

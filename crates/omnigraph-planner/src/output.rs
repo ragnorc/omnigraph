@@ -24,17 +24,27 @@ fn object_name(ty: &ExprType) -> Option<String> {
     match ty {
         ExprType::Node { type_name, .. } => Some(type_name.clone()),
         ExprType::Edge { type_name, .. } => Some(format!("edge {type_name}")),
-        ExprType::Value { .. } | ExprType::ExactInteger { .. } => None,
+        ExprType::Value { .. }
+        | ExprType::ExactInteger { .. }
+        | ExprType::Record { .. }
+        | ExprType::List { .. } => None,
     }
 }
 
+/// One declaration per node or edge type a result column holds, at the top
+/// or nested in a record or a list: a nested reference is the object a
+/// top-level column of its type is.
 pub(crate) fn node_object_types(
     returns: &[IRProjection],
     source: &dyn PlanSource,
 ) -> Result<Vec<NodeObjectType>, PlanError> {
-    let objects: BTreeMap<String, &ExprType> = returns
+    let mut references = Vec::new();
+    for projection in returns {
+        projection.ty.references(&mut references);
+    }
+    let objects: BTreeMap<String, &ExprType> = references
         .iter()
-        .filter_map(|projection| Some((object_name(&projection.ty)?, &projection.ty)))
+        .filter_map(|ty| Some((object_name(ty)?, ty)))
         .collect();
     objects
         .into_iter()
@@ -42,7 +52,10 @@ pub(crate) fn node_object_types(
             let fields = match ty {
                 ExprType::Edge { type_name, .. } => source.edge_object_fields(type_name)?,
                 ExprType::Node { type_name, .. } => source.node_type(type_name)?.object_fields,
-                ExprType::Value { .. } | ExprType::ExactInteger { .. } => {
+                ExprType::Value { .. }
+                | ExprType::ExactInteger { .. }
+                | ExprType::Record { .. }
+                | ExprType::List { .. } => {
                     return Err(PlanError::Internal(format!(
                         "result object `{name}` is not a reference"
                     )));
@@ -104,6 +117,24 @@ pub(crate) fn return_schema(
                 })?;
                 used.insert(*name);
                 (DataType::Struct((*fields).clone()), *nullable)
+            }
+            // A record or a list: each reference it holds is the object its
+            // type's declaration gives, as a top-level column's is.
+            ExprType::Record { nullable, .. } | ExprType::List { nullable, .. } => {
+                let mut nested = Vec::new();
+                projection.ty.references(&mut nested);
+                for reference in &nested {
+                    let name = object_name(reference).unwrap_or_default();
+                    let (name, _) = objects.get_key_value(name.as_str()).ok_or_else(|| {
+                        PlanError::Internal(format!("missing result object declaration `{name}`"))
+                    })?;
+                    used.insert(*name);
+                }
+                let data_type = projection.ty.to_arrow_with(&|reference| {
+                    let name = object_name(reference)?;
+                    objects.get(name.as_str()).map(|fields| DataType::Struct((*fields).clone()))
+                });
+                (data_type.ok_or_else(|| PlanError::Internal(format!("invalid result type {}", projection.ty.spelling())))?, *nullable)
             }
         };
         Ok(Field::new(&projection.column, data_type, nullable))
