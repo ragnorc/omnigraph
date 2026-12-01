@@ -1,0 +1,27 @@
+    Finished `test` profile [unoptimized] target(s) in 7m 57s
+     Running tests/failpoints.rs (/src/omnigraph/target/debug/deps/failpoints-dc44540f8e4f2b13)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+
+     Running tests/failpoints.rs (/src/omnigraph/target/debug/deps/failpoints-2eb3b28db3e11d6d)
+
+running 1 test
+test a_write_whose_staged_file_cleanup_collected_is_refused_issue_1619 ... FAILED
+
+failures:
+
+---- a_write_whose_staged_file_cleanup_collected_is_refused_issue_1619 stdout ----
+
+thread 'a_write_whose_staged_file_cleanup_collected_is_refused_issue_1619' (28921) panicked at crates/omnigraph/tests/failpoints.rs:11942:10:
+a write whose staged file cleanup collected must refuse, not publish: MutationResult { affected_nodes: 1, affected_edges: 0 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_write_whose_staged_file_cleanup_collected_is_refused_issue_1619
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 201 filtered out; finished in 0.13s
+
+error: test failed, to rerun pass `-p omnigraph-engine --test failpoints`
