@@ -8,7 +8,7 @@ authors:
   - Ragnor Comerford (@ragnorc)
 created: 2026-12-01
 updated: 2026-12-01
-discussion: null
+discussion: "https://github.com/ragnorc/omnigraph/pull/3"
 supersedes: []
 superseded_by: []
 blocked_on:
