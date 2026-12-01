@@ -1,0 +1,49 @@
+$ omnigraph version --json | jq .cpu_budget   (OMNIGRAPH_CPU_THREADS=4)
+{
+ "cpu_threads": 4,
+ "pools": [
+  {
+   "pool": "tokio_workers",
+   "threads": 4,
+   "source": "budget"
+  },
+  {
+   "pool": "lance_cpu",
+   "threads": 2,
+   "source": "budget"
+  },
+  {
+   "pool": "lance_io",
+   "threads": 8,
+   "source": "budget"
+  },
+  {
+   "pool": "rayon",
+   "threads": 4,
+   "source": "budget"
+  },
+  {
+   "pool": "scan_partitions",
+   "threads": 2,
+   "source": "budget"
+  },
+  {
+   "pool": "maintenance_concurrency",
+   "threads": 4,
+   "source": "budget"
+  },
+  {
+   "pool": "load_concurrency",
+   "threads": 4,
+   "source": "budget"
+  }
+ ]
+}
+
+$ LANCE_IO_THREADS=eight omnigraph version --json
+Error: LANCE_IO_THREADS: must be an integer of at least 0, got `eight`
+exit=1
+
+$ OMNIGRAPH_CPU_THREADS=2 RAYON_NUM_THREADS=16 omnigraph version --json
+Error: RAYON_NUM_THREADS: 16 exceeds 2, the size `cpu_threads=2` gives this pool; unset it, lower it, or raise `cpu_threads`
+exit=1

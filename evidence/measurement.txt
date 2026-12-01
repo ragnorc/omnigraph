@@ -1,0 +1,26 @@
+# 1,500,000-row Doc table, unindexed 'contains' full scan, debug build, 32-core host
+# unbudgeted == cpu_threads=0 == today's behaviour
+## one process
+unbudgeted                   procs=1 exit={0} wall=  1.79s cpu=   2.75s avg_cores= 1.53 peak_threads_total=44 (44/proc)
+   result: 111111
+cpu_threads=4                procs=1 exit={0} wall=  0.71s cpu=   1.07s avg_cores= 1.50 peak_threads_total=15 (15/proc)
+   result: 111111
+unbudgeted                   procs=1 exit={0} wall=  0.86s cpu=   1.34s avg_cores= 1.56 peak_threads_total=41 (41/proc)
+   result: 111111
+cpu_threads=4                procs=1 exit={0} wall=  0.71s cpu=   0.91s avg_cores= 1.28 peak_threads_total=20 (20/proc)
+   result: 111111
+cpu_threads=1                procs=1 exit={0} wall=  0.63s cpu=   0.68s avg_cores= 1.08 peak_threads_total=7 (7/proc)
+   result: 111111
+## 12 concurrent processes (each its own budget)
+unbudgeted                   procs=12 exit={0} wall=  1.08s cpu=  17.86s avg_cores=16.60 peak_threads_total=498 (42/proc)
+   result: 111111
+cpu_threads=4 (each)         procs=12 exit={0} wall=  1.10s cpu=  17.48s avg_cores=15.94 peak_threads_total=164 (14/proc)
+   result: 111111
+cpu_threads=2 (each)         procs=12 exit={0} wall=  1.09s cpu=  16.88s avg_cores=15.51 peak_threads_total=124 (10/proc)
+   result: 111111
+unbudgeted                   procs=12 exit={0} wall=  1.05s cpu=  16.90s avg_cores=16.14 peak_threads_total=513 (43/proc)
+   result: 111111
+cpu_threads=4 (each)         procs=12 exit={0} wall=  1.02s cpu=  16.11s avg_cores=15.81 peak_threads_total=160 (13/proc)
+   result: 111111
+cpu_threads=2 (each)         procs=12 exit={0} wall=  1.00s cpu= 108.43s avg_cores=108.00 peak_threads_total=122 (10/proc)
+   result: 111111

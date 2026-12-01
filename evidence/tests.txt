@@ -1,0 +1,45 @@
+$ cargo test -p omnigraph-engine --lib cpu_budget
+test cpu_budget::tests::no_budget_sets_nothing_and_keeps_library_defaults ... ok
+test cpu_budget::tests::cpu_threads_derives_every_pool ... ok
+test cpu_budget::tests::an_invalid_pool_variable_is_refused_with_its_name_never_a_panic ... ok
+test cpu_budget::tests::a_budget_sets_every_variable_pool_and_no_other ... ok
+test cpu_budget::tests::every_pool_has_exactly_one_row ... ok
+test cpu_budget::tests::a_pool_variable_may_lower_a_pool_but_never_raise_it_above_the_budget ... ok
+test cpu_budget::tests::the_runtime_is_built_from_the_derived_worker_count ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 605 filtered out; finished in 0.00s
+
+$ cargo test -p omnigraph-server --test integration -- cpu_budget openapi
+test cpu_budget::the_readiness_report_carries_every_pool_issue_1608 ... ok
+test cpu_budget::a_bad_pool_value_refuses_startup_naming_it_issue_1608 ... ok
+test result: ok. 109 passed; 0 failed; 0 ignored; 0 measured; 192 filtered out; finished in 12.89s
+
+$ cargo test -p omnigraph-cli --test integration -- cpu_budget version
+test crossversion_upgrade::canonical_export_rows_preserves_identity_across_envelopes ... ok
+test crossversion_upgrade::current_binary_refuses_and_rebuilds_a_genuine_v3_graph ... ok
+test crossversion_upgrade::current_v10_refuses_and_rebuilds_genuine_v09_graph_end_to_end ... ok
+test crossversion_upgrade::current_v10_refuses_and_rebuilds_genuine_v4_and_v4_refuses_v10 ... ok
+test crossversion_upgrade::current_v10_refuses_and_rebuilds_genuine_v5_and_v5_refuses_v10 ... ok
+test crossversion_upgrade::current_v10_refuses_and_rebuilds_genuine_v6_and_v6_refuses_v10 ... ok
+test crossversion_upgrade::genuine_lance11_storage_upgrade_round_trip ... ok
+test crossversion_upgrade::genuine_v0_10_0_to_stamp_8_storage_upgrade_preserves_history ... ok
+test crossversion_upgrade::genuine_v0_10_0_to_stamp_9_by_default_storage_upgrade_preserves_history ... ok
+test crossversion_upgrade::genuine_v0_11_0_storage_upgrade_after_predecessor_cleanup ... ok
+test crossversion_upgrade::genuine_v0_11_0_storage_upgrade_preserves_history ... ok
+test crossversion_upgrade::genuine_v13_storage_upgrade_preserves_history ... ok
+test cli_data::short_version_flag_prints_current_cli_version ... ok
+test cli_data::long_version_flag_prints_current_cli_version ... ok
+test cli_schema_config::cpu_budget_sizes_the_cli_runtime_and_is_reported_issue_1608 ... ok
+test cli_schema_config::cpu_budget_refuses_bad_values_without_panicking_issue_1608 ... ok
+test cli_schema_config::version_command_prints_cli_version_http_contract_and_storage_formats_issue_977 ... ok
+test cli_cluster::cluster_apply_uses_explicit_actor_with_version1_operator_home ... ok
+test cli_data::target_list_and_inspect_have_the_same_versioned_binding ... ok
+test cli_data::snapshot_json_returns_graph_version_and_datasets ... ok
+test crossversion_upgrade::storage_upgrade_refuses_cluster_path_aliases ... ok
+test crossversion_upgrade::storage_upgrade_current_binary_reports_already_current_on_a_fresh_graph ... ok
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 384 filtered out; finished in 1.03s
+
+$ cargo test -p omnigraph-compiler --lib settings
+test settings::tests::cpu_threads_row_is_a_process_integer_where_zero_is_no_budget ... ok
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 484 filtered out; finished in 0.01s
+
+$ cargo clippy ... -D warnings: exit 0
