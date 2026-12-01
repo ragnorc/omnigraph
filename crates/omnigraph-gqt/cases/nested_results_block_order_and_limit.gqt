@@ -1,0 +1,141 @@
+# issue: none
+# notes: A block's own `order` and `limit`, after its `where`, order and cut its rows per outer
+# notes: row before its aggregate reads them, for every block aggregate: `collect`'s elements
+# notes: come in the block's order with the fixed value order breaking ties, and `count`, `sum`,
+# notes: `avg`, `min`, `max` and `exists` read only the rows the cut keeps. Ties on the keys are
+# notes: broken by the tie rule (Dan and Fay are both 25; the cut keeps Dan, the lesser identity),
+# notes: so the cut is deterministic, and `desc` puts a null key first, as a read's `order` does. A key's `nulls first` and `nulls
+# notes: last` place its nulls as in a read's `order`. The limit is a literal or a parameter.
+# notes: A block with its own `order` or `limit` compared in `where` is read as a value.
+
+--- runner
+timeout_ms: 10000
+environments:
+  - target: omnigraph-engine
+    storage: local-filesystem
+  - target: omnigraph-server
+    storage: local-filesystem
+
+--- schema
+node Person {
+    handle: String @key
+    name: String
+    age: I32?
+}
+edge Knows: Person -> Person
+
+--- seed
+{"type":"Person","data":{"handle":"ann","name":"Ann","age":30}}
+{"type":"Person","data":{"handle":"bob","name":"Bob","age":20}}
+{"type":"Person","data":{"handle":"cyd","name":"Cyd","age":40}}
+{"type":"Person","data":{"handle":"dan","name":"Dan","age":25}}
+{"type":"Person","data":{"handle":"eve","name":"Eve"}}
+{"type":"Person","data":{"handle":"fay","name":"Fay","age":25}}
+{"edge":"Knows","from":"ann","to":"bob"}
+{"edge":"Knows","from":"ann","to":"cyd"}
+{"edge":"Knows","from":"ann","to":"dan"}
+{"edge":"Knows","from":"ann","to":"eve"}
+{"edge":"Knows","from":"ann","to":"fay"}
+{"edge":"Knows","from":"bob","to":"cyd"}
+{"edge":"Knows","from":"bob","to":"eve"}
+
+--- query
+query oldest_two_friends() {
+    match { $p: Person }
+    return { $p.handle, collect({ name: $f.name, age: $f.age }) { $f: Person, $p knows $f order { $f.age desc } limit 2 } as oldest }
+    order { $p.handle }
+}
+
+--- expect ordered
+{"oldest":[{"name":"Eve"},{"age":40,"name":"Cyd"}],"p.handle":"ann"}
+{"oldest":[{"name":"Eve"},{"age":40,"name":"Cyd"}],"p.handle":"bob"}
+{"oldest":[],"p.handle":"cyd"}
+{"oldest":[],"p.handle":"dan"}
+{"oldest":[],"p.handle":"eve"}
+{"oldest":[],"p.handle":"fay"}
+
+--- expect shape
+p.handle: String
+oldest: [{ name: String, age: I32 }]
+
+--- query
+query friends_in_age_order_nulls_first() {
+    match { $p: Person }
+    return { $p.handle, collect($f.handle) { $f: Person, $p knows $f order { $f.age nulls first } } as by_age }
+    order { $p.handle }
+}
+
+--- expect ordered
+{"by_age":["eve","bob","dan","fay","cyd"],"p.handle":"ann"}
+{"by_age":["eve","cyd"],"p.handle":"bob"}
+{"by_age":[],"p.handle":"cyd"}
+{"by_age":[],"p.handle":"dan"}
+{"by_age":[],"p.handle":"eve"}
+{"by_age":[],"p.handle":"fay"}
+
+--- expect shape
+p.handle: String
+by_age: [String]
+
+--- query
+query ties_break_by_the_value_order() {
+    match { $p: Person }
+    where $p.handle = "ann"
+    return { collect($f.name) { $f: Person, $p knows $f where $f.age is not null order { $f.age } limit 2 } as youngest }
+}
+
+--- expect unordered
+{"youngest":["Bob","Dan"]}
+
+--- expect shape
+youngest: [String]
+
+--- query
+query every_aggregate_reads_the_cut($k: I64) {
+    match { $p: Person }
+    return {
+        $p.handle,
+        count { $f: Person, $p knows $f limit $k } as n,
+        sum($f.age) { $f: Person, $p knows $f order { $f.age desc } limit $k } as top_sum,
+        avg($f.age) { $f: Person, $p knows $f order { $f.age desc } limit $k } as top_avg,
+        min($f.age) { $f: Person, $p knows $f order { $f.age desc } limit $k } as top_min,
+        max($f.age) { $f: Person, $p knows $f order { $f.age } limit $k } as low_max,
+        exists { $f: Person, $p knows $f limit 0 } as none,
+    }
+    order { $p.handle }
+}
+
+--- params
+{"k": 2}
+
+--- expect ordered
+{"low_max":25,"n":2,"none":false,"p.handle":"ann","top_avg":40,"top_min":40,"top_sum":40}
+{"low_max":40,"n":2,"none":false,"p.handle":"bob","top_avg":40,"top_min":40,"top_sum":40}
+{"n":0,"none":false,"p.handle":"cyd"}
+{"n":0,"none":false,"p.handle":"dan"}
+{"n":0,"none":false,"p.handle":"eve"}
+{"n":0,"none":false,"p.handle":"fay"}
+
+--- expect shape
+p.handle: String
+n: I64
+top_sum: F64?
+top_avg: F64?
+top_min: I32?
+low_max: I32?
+none: Bool
+
+--- query
+query a_cut_block_in_where() {
+    match { $p: Person }
+    where count { $f: Person, $p knows $f order { $f.age } limit 3 } >= 2
+    return { $p.handle }
+}
+
+--- expect unordered
+{"p.handle":"ann"}
+{"p.handle":"bob"}
+
+--- expect shape
+p.handle: String
+

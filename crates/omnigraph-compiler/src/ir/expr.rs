@@ -147,6 +147,7 @@ fn contains_aggregate_or_search(expr: &IRExpr) -> bool {
             | IRExpr::Cast { expr: arg, .. } => pending.push(arg),
             IRExpr::Binary { left, right, .. } => pending.extend([left.as_ref(), right.as_ref()]),
             IRExpr::Call { args, .. } => pending.extend(args),
+            IRExpr::Record { fields, .. } => pending.extend(fields.iter().map(|(_, v)| v)),
             IRExpr::PropAccess { .. }
             | IRExpr::Variable(_, _)
             | IRExpr::Param(_, _)
@@ -333,6 +334,7 @@ impl IRExpr {
             | Self::AliasRef(_, ty)
             | Self::Not(_, ty)
             | Self::Neg { ty, .. }
+            | Self::Record { ty, .. }
             | Self::Call { ty, .. } => ty,
             Self::Aggregate { signature, .. } => &signature.result,
         }
@@ -399,17 +401,41 @@ impl IRExpr {
                     distinct,
                     arg,
                     fraction,
+                    order,
                     signature,
-                } => Self::Aggregate {
-                    func: *func,
-                    distinct: *distinct,
-                    arg: b(arg)?,
-                    fraction: match fraction {
+                } => {
+                    let arg = b(arg)?;
+                    let fraction = match fraction {
                         Some(p) => Some(b(p)?),
                         None => None,
-                    },
-                    signature: signature.clone(),
-                },
+                    };
+                    let mut keys = Vec::with_capacity(order.len());
+                    for key in order {
+                        keys.push(IROrdering {
+                            expr: f(&key.expr)?,
+                            descending: key.descending,
+                            nulls_first: key.nulls_first,
+                        });
+                    }
+                    Self::Aggregate {
+                        func: *func,
+                        distinct: *distinct,
+                        arg,
+                        fraction,
+                        order: keys,
+                        signature: signature.clone(),
+                    }
+                }
+                Self::Record { fields, ty } => {
+                    let mut mapped = Vec::with_capacity(fields.len());
+                    for (name, value) in fields {
+                        mapped.push((name.clone(), f(value)?));
+                    }
+                    Self::Record {
+                        fields: mapped,
+                        ty: ty.clone(),
+                    }
+                }
                 Self::Binary {
                     left,
                     op,
@@ -456,16 +482,52 @@ impl IRExpr {
             | Self::Literal(_, _)
             | Self::AliasRef(_, _) => Vec::new(),
             Self::Nearest { query, .. } => vec![query],
-            Self::Aggregate { arg, fraction, .. } => std::iter::once(arg)
+            Self::Aggregate {
+                arg,
+                fraction,
+                order,
+                ..
+            } => std::iter::once(arg)
                 .chain(fraction.as_ref())
                 .map(|b| &**b)
+                .chain(order.iter().map(|k| &k.expr))
                 .collect(),
+            Self::Record { fields, .. } => fields.iter().map(|(_, v)| v).collect(),
             Self::Not(arg, _)
             | Self::IsNull { expr: arg, .. }
             | Self::Neg { expr: arg, .. }
             | Self::Cast { expr: arg, .. } => vec![arg],
             Self::Binary { left, right, .. } => vec![left, right],
             Self::Call { args, .. } => args.iter().collect(),
+        }
+    }
+
+    /// The direct children, mutably, in [`IRExpr::children`]'s order: the
+    /// one walk an in-place rewrite of some nodes falls back on.
+    pub fn children_mut(&mut self) -> Vec<&mut Self> {
+        match self {
+            Self::PropAccess { .. }
+            | Self::Variable(_, _)
+            | Self::Param(_, _)
+            | Self::Literal(_, _)
+            | Self::AliasRef(_, _) => Vec::new(),
+            Self::Nearest { query, .. } => vec![query],
+            Self::Aggregate {
+                arg,
+                fraction,
+                order,
+                ..
+            } => std::iter::once(&mut **arg)
+                .chain(fraction.as_deref_mut())
+                .chain(order.iter_mut().map(|k| &mut k.expr))
+                .collect(),
+            Self::Record { fields, .. } => fields.iter_mut().map(|(_, v)| v).collect(),
+            Self::Not(arg, _)
+            | Self::IsNull { expr: arg, .. }
+            | Self::Neg { expr: arg, .. }
+            | Self::Cast { expr: arg, .. } => vec![arg],
+            Self::Binary { left, right, .. } => vec![left, right],
+            Self::Call { args, .. } => args.iter_mut().collect(),
         }
     }
 
@@ -513,10 +575,17 @@ impl IRExpr {
                 | Self::Literal(_, _)
                 | Self::AliasRef(_, _) => {}
                 Self::Nearest { query, .. } => pending.push(query),
-                Self::Aggregate { arg, fraction, .. } => {
+                Self::Aggregate {
+                    arg,
+                    fraction,
+                    order,
+                    ..
+                } => {
                     pending.push(arg);
                     pending.extend(fraction.as_deref());
+                    pending.extend(order.iter().map(|k| &k.expr));
                 }
+                Self::Record { fields, .. } => pending.extend(fields.iter().map(|(_, v)| v)),
                 Self::Not(arg, _)
                 | Self::IsNull { expr: arg, .. }
                 | Self::Neg { expr: arg, .. }
@@ -559,10 +628,17 @@ impl IRExpr {
                 | Self::Literal(_, _)
                 | Self::AliasRef(_, _) => {}
                 Self::Nearest { query, .. } => pending.push(query),
-                Self::Aggregate { arg, fraction, .. } => {
+                Self::Aggregate {
+                    arg,
+                    fraction,
+                    order,
+                    ..
+                } => {
                     pending.push(arg);
                     pending.extend(fraction.as_deref());
+                    pending.extend(order.iter().map(|k| &k.expr));
                 }
+                Self::Record { fields, .. } => pending.extend(fields.iter().map(|(_, v)| v)),
                 Self::Not(arg, _)
                 | Self::IsNull { expr: arg, .. }
                 | Self::Cast { expr: arg, .. } => pending.push(arg),
@@ -593,9 +669,18 @@ impl IRExpr {
                     pending.push(query);
                 }
                 Self::Param(_, _) | Self::Literal(_, _) => {}
-                Self::Aggregate { arg, fraction, .. } => {
+                Self::Aggregate {
+                    arg,
+                    fraction,
+                    order,
+                    ..
+                } => {
+                    pending.extend(order.iter().rev().map(|k| &k.expr));
                     pending.extend(fraction.as_deref());
                     pending.push(arg);
+                }
+                Self::Record { fields, .. } => {
+                    pending.extend(fields.iter().rev().map(|(_, v)| v));
                 }
                 Self::Not(arg, _)
                 | Self::IsNull { expr: arg, .. }
@@ -633,6 +718,7 @@ impl IRExpr {
             | Self::AliasRef(_, ty) => Some(ty),
             Self::Nearest { .. }
             | Self::Aggregate { .. }
+            | Self::Record { .. }
             | Self::Binary { .. }
             | Self::Not(_, _)
             | Self::IsNull { .. }
@@ -661,11 +747,27 @@ impl IRExpr {
                     distinct: _,
                     arg,
                     fraction,
+                    order,
                     signature,
                 } => {
                     check_aggregate_types(*func, arg, signature)?;
                     check_aggregate_fraction(*func, fraction.as_deref())?;
+                    if !order.is_empty() && *func != AggFunc::Collect {
+                        return Err(bad("only collect orders its elements"));
+                    }
                     pending.push(arg);
+                    pending.extend(order.iter().map(|k| &k.expr));
+                }
+                Self::Record { fields, ty } => {
+                    let expected = ExprType::Record {
+                        fields: fields
+                            .iter()
+                            .map(|(n, v)| (n.clone(), v.ty().clone()))
+                            .collect(),
+                        nullable: false,
+                    };
+                    expect(ty, expected)?;
+                    pending.extend(fields.iter().map(|(_, v)| v));
                 }
                 Self::Nearest { query, ty, .. } => {
                     expect(ty, scalar_type(ScalarType::F32, false))?;
@@ -780,6 +882,12 @@ impl IRExpr {
                     }
                     pending.push(inner);
                 }
+                // A property read may be a correlated read's value column,
+                // which a nested value (a block's record or list) can be.
+                Self::PropAccess {
+                    ty: ExprType::Record { .. } | ExprType::List { .. },
+                    ..
+                } => {}
                 Self::PropAccess { ty, .. } | Self::Param(_, ty) | Self::Literal(_, ty) => {
                     if !matches!(ty, ExprType::Value { .. }) {
                         return Err(bad("value leaf carries an internal or node type"));
@@ -959,8 +1067,36 @@ impl std::fmt::Display for IRExpr {
                     distinct: false,
                     arg,
                     fraction: None,
+                    order,
                     ..
-                } => write!(f, "{func}({arg})"),
+                } if order.is_empty() => write!(f, "{func}({arg})"),
+                IRExpr::Aggregate {
+                    func, arg, order, ..
+                } => {
+                    write!(f, "{func}({arg} order by ")?;
+                    for (i, key) in order.iter().enumerate() {
+                        if i > 0 {
+                            f.write_str(", ")?;
+                        }
+                        write!(
+                            f,
+                            "{}{}",
+                            key.expr,
+                            if key.descending { " desc" } else { "" }
+                        )?;
+                    }
+                    f.write_str(")")
+                }
+                IRExpr::Record { fields, .. } => {
+                    f.write_str("{ ")?;
+                    for (i, (name, value)) in fields.iter().enumerate() {
+                        if i > 0 {
+                            f.write_str(", ")?;
+                        }
+                        write!(f, "{name}: {value}")?;
+                    }
+                    f.write_str(" }")
+                }
                 IRExpr::AliasRef(alias, _) => f.write_str(alias),
                 IRExpr::Neg { expr, .. } => {
                     f.write_str("-")?;
@@ -1099,6 +1235,7 @@ mod render_tests {
                 arg: arg_type,
                 result: ExprType::from_prop(&PropType::scalar(crate::types::ScalarType::F64, true)),
             },
+            order: Vec::new(),
         };
         assert!(expression.check_types().is_ok());
         let IRExpr::Aggregate { arg, .. } = &mut expression else {
@@ -1134,6 +1271,7 @@ mod render_tests {
                 },
                 result: ExprType::from_prop(&PropType::scalar(crate::types::ScalarType::I64, true)),
             },
+            order: Vec::new(),
         };
         assert!(
             expression
@@ -1280,6 +1418,7 @@ mod render_tests {
                 },
                 result: ExprType::from_prop(&PropType::scalar(crate::types::ScalarType::I64, true)),
             },
+            order: Vec::new(),
         };
         assert_eq!(count.to_string(), "count($f)");
         for (expression, expected) in [
@@ -1697,6 +1836,9 @@ fn same_value_type(left: &ExprType, right: &ExprType) -> bool {
                 ..
             },
         ) => a == b && la == lb,
+        // A record or a list of one shape: its fields and elements are of
+        // one value type, nullability apart.
+        (ExprType::Record { .. } | ExprType::List { .. }, _) => left.same_domain(right),
         _ => false,
     }
 }
@@ -1906,7 +2048,17 @@ pub enum IRExpr {
         distinct: bool,
         arg: Box<IRExpr>,
         fraction: Option<Box<IRExpr>>,
+        /// `collect`'s element order: a block's own `order` keys over its
+        /// rows, the fixed value order breaking their ties; empty for the
+        /// value order alone, and for every other aggregate.
+        order: Vec<IROrdering>,
         signature: AggSignature,
+    },
+    /// A record value, `{ name: e, … }`: one field per expression, in
+    /// written order, the record itself never null.
+    Record {
+        fields: Vec<(String, IRExpr)>,
+        ty: ExprType,
     },
     AliasRef(String, ExprType),
     Binary {
@@ -1969,13 +2121,19 @@ impl Clone for IRExpr {
                 distinct,
                 arg,
                 fraction,
+                order,
                 signature,
             } => Self::Aggregate {
                 func: *func,
                 distinct: *distinct,
                 arg: arg.clone(),
                 fraction: fraction.clone(),
+                order: order.clone(),
                 signature: signature.clone(),
+            },
+            Self::Record { fields, ty } => Self::Record {
+                fields: fields.clone(),
+                ty: ty.clone(),
             },
             Self::AliasRef(name, ty) => Self::AliasRef(name.clone(), ty.clone()),
             Self::Binary {
@@ -2051,6 +2209,7 @@ impl PartialEq for IRExpr {
                     distinct: d1,
                     arg: a1,
                     fraction: p1,
+                    order: o1,
                     signature: s1,
                 },
                 Self::Aggregate {
@@ -2058,9 +2217,13 @@ impl PartialEq for IRExpr {
                     distinct: d2,
                     arg: a2,
                     fraction: p2,
+                    order: o2,
                     signature: s2,
                 },
-            ) => f1 == f2 && d1 == d2 && a1 == a2 && p1 == p2 && s1 == s2,
+            ) => f1 == f2 && d1 == d2 && a1 == a2 && p1 == p2 && o1 == o2 && s1 == s2,
+            (Self::Record { fields: f1, ty: t1 }, Self::Record { fields: f2, ty: t2 }) => {
+                f1 == f2 && t1 == t2
+            }
             (
                 Self::Binary {
                     left: l1,
@@ -2149,13 +2312,24 @@ impl std::hash::Hash for IRExpr {
                     distinct,
                     arg,
                     fraction,
+                    order,
                     signature,
                 } => {
                     func.hash(state);
                     distinct.hash(state);
                     arg.hash(state);
                     fraction.hash(state);
+                    order.len().hash(state);
+                    for key in order {
+                        key.expr.hash(state);
+                        key.descending.hash(state);
+                        key.nulls_first.hash(state);
+                    }
                     signature.hash(state);
+                }
+                Self::Record { fields, ty } => {
+                    fields.hash(state);
+                    ty.hash(state);
                 }
                 Self::Binary {
                     left,
@@ -2224,6 +2398,7 @@ impl std::fmt::Debug for IRExpr {
                 distinct,
                 arg,
                 fraction,
+                order,
                 signature,
             } => f
                 .debug_struct("Aggregate")
@@ -2231,7 +2406,13 @@ impl std::fmt::Debug for IRExpr {
                 .field("distinct", distinct)
                 .field("arg", arg)
                 .field("fraction", fraction)
+                .field("order", order)
                 .field("signature", signature)
+                .finish(),
+            Self::Record { fields, ty } => f
+                .debug_struct("Record")
+                .field("fields", fields)
+                .field("ty", ty)
                 .finish(),
             Self::AliasRef(name, ty) => f.debug_tuple("AliasRef").field(name).field(ty).finish(),
             Self::Binary {
@@ -2762,6 +2943,7 @@ mod block_type_tests {
                 arg: value(ScalarType::I64, false),
                 result: value(ScalarType::I64, true),
             },
+            order: Vec::new(),
         };
         assert!(forged.check_types().is_err());
         let mut forged = base.clone();
@@ -2852,11 +3034,20 @@ impl IRExpr {
             Self::Aggregate {
                 arg: child,
                 fraction,
+                order,
                 ..
             } => {
                 out.push(Self::take(child));
                 if let Some(p) = fraction {
                     out.push(Self::take(p));
+                }
+                for key in order {
+                    out.push(Self::take(&mut key.expr));
+                }
+            }
+            Self::Record { fields, .. } => {
+                for (_, value) in fields {
+                    out.push(Self::take(value));
                 }
             }
             Self::Nearest { query: child, .. }

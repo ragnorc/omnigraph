@@ -249,10 +249,9 @@ fn params_of_expr(expr: &IRExpr, out: &mut BTreeSet<String>) {
             out.insert(name.clone());
         }
         IRExpr::Nearest { query, .. } => params_of_expr(query, out),
-        IRExpr::Aggregate { arg, fraction, .. } => {
-            params_of_expr(arg, out);
-            if let Some(p) = fraction {
-                params_of_expr(p, out);
+        IRExpr::Aggregate { .. } | IRExpr::Record { .. } => {
+            for child in expr.children() {
+                params_of_expr(child, out);
             }
         }
         IRExpr::Binary { left, right, .. } => {

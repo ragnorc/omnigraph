@@ -2018,6 +2018,7 @@ impl<'a> Shaper<'a> {
             distinct: agg.distinct,
             arg: Box::new(arg.clone()),
             fraction: agg.fraction.clone().map(Box::new),
+            order: agg.order.clone(),
             signature: AggSignature {
                 arg: arg.ty().clone(),
                 result,
@@ -3494,7 +3495,10 @@ impl<'a> Shaper<'a> {
         let mut renames: HashMap<String, String> = HashMap::new();
         let mut columns = Vec::with_capacity(items.len());
         for (column, item) in items {
-            let mut expr = item.clone();
+            // An item read through a `let` of the read's own facts (a
+            // block's value column, which a block's `order` or `limit`
+            // draws as a read of its own) reads that column.
+            let mut expr = read_lets(item.clone());
             resolve(&mut expr, &rows);
             if let IRExpr::Variable(variable, _) = &expr
                 && is_reference(&expr)
@@ -4056,8 +4060,11 @@ impl<'a> Shaper<'a> {
         // not a running scalar a semi-join folds.
         let comparisons: Option<Vec<(CompOp, IRExpr)>> = groups
             .iter()
-            .map(|(_, column, agg, _, _)| {
-                if agg.func.holds_values() {
+            .map(|(input, column, agg, _, _)| {
+                // A block with its own `order` or `limit` cuts its rows per
+                // outer row first: it is read as a value too.
+                if agg.func.holds_values() || matches!(input, Term::Order { .. } | Term::Cut { .. })
+                {
                     return None;
                 }
                 block_comparison(pred, column).filter(|(_, right)| {
@@ -4082,7 +4089,7 @@ impl<'a> Shaper<'a> {
             return Ok(());
         };
         for ((inner, _, agg, env, _), (op, right)) in groups.into_iter().zip(comparisons) {
-            let (inner_facts, agg) = self.block_inner(inner, agg)?;
+            let (inner_facts, agg) = self.block_inner(inner, agg, 0)?;
             let left = match &agg.arg {
                 // Counting a node binding counts its rows.
                 None => BlockAggregateExpr::count_rows(),
@@ -4116,14 +4123,39 @@ impl<'a> Shaper<'a> {
 
     /// A block's pattern facts, its `let` values read in, and its aggregate
     /// over them.
-    fn block_inner(&self, inner: &Term, agg: &Agg) -> Result<(Facts, Agg), ShapeError> {
-        let mut inner_facts = Facts::default();
-        self.facts(inner, &mut inner_facts)?;
+    fn block_inner(
+        &self,
+        inner: &Term,
+        agg: &Agg,
+        inlined: usize,
+    ) -> Result<(Facts, Agg), ShapeError> {
+        let mut inner_facts = Facts {
+            inlined,
+            ..Facts::default()
+        };
+        if matches!(inner, Term::Order { .. } | Term::Cut { .. }) {
+            // A block's own `order` and `limit`: its rows ordered and cut per
+            // outer row, drawn as a read of their own that exposes the
+            // columns its aggregate reads, before the aggregate groups them.
+            let mut pattern = inner;
+            while let Term::Order { input, .. } | Term::Cut { input, .. } = pattern {
+                pattern = input;
+            }
+            let outer: HashSet<String> = env_columns(pattern).into_iter().collect();
+            let exprs = agg.arg.iter().chain(agg.order.iter().map(|k| &k.expr));
+            let items = read_items(exprs, pattern, &outer);
+            self.correlate_read(inner, &items, &[], &mut inner_facts)?;
+        } else {
+            self.facts(inner, &mut inner_facts)?;
+        }
         let inner_lets = std::mem::take(&mut inner_facts.lets);
         inner_facts.resolve(&inner_lets);
         let mut agg = agg.clone();
         if let Some(arg) = &mut agg.arg {
             resolve(arg, &inner_lets);
+        }
+        for key in &mut agg.order {
+            resolve(&mut key.expr, &inner_lets);
         }
         // A full-text call the aggregate reads is a column of the block's
         // rows, computed after its pattern.
@@ -4174,6 +4206,9 @@ impl<'a> Shaper<'a> {
                 | IRExpr::Neg { expr: inner, .. }
                 | IRExpr::IsNull { expr: inner, .. } => self.lexical_columns(inner, lets),
                 IRExpr::Aggregate { arg, .. } => self.lexical_columns(arg, lets),
+                IRExpr::Record { fields, .. } => fields
+                    .iter_mut()
+                    .for_each(|(_, value)| self.lexical_columns(value, lets)),
                 IRExpr::Call { args, .. } => args
                     .iter_mut()
                     .for_each(|arg| self.lexical_columns(arg, lets)),
@@ -4202,8 +4237,7 @@ impl<'a> Shaper<'a> {
         facts: &mut Facts,
     ) -> Result<CorrelateFact, ShapeError> {
         let outer: HashSet<String> = env_columns(inner).into_iter().collect();
-        let (mut inner_facts, agg) = self.block_inner(inner, agg)?;
-        inner_facts.inlined = facts.inlined;
+        let (mut inner_facts, agg) = self.block_inner(inner, agg, facts.inlined)?;
         let mut hidden: Vec<String> = inner_facts
             .names()
             .into_iter()
@@ -4249,9 +4283,18 @@ impl<'a> Shaper<'a> {
             (agg.func, agg.distinct, arg, agg.fraction.clone())
         };
         rename_expr(&mut arg, &rename);
+        let mut order = if counts_rows {
+            Vec::new()
+        } else {
+            agg.order.clone()
+        };
+        for key in &mut order {
+            rename_expr(&mut key.expr, &rename);
+        }
         let aggregate = IRExpr::Aggregate {
             func,
             distinct,
+            order,
             fraction: fraction.map(Box::new),
             signature: AggSignature {
                 arg: arg.ty().clone(),
@@ -4953,7 +4996,7 @@ fn holds_lexical_call(expr: &IRExpr) -> bool {
             | IRExpr::Cast { expr: inner, .. }
             | IRExpr::Neg { expr: inner, .. }
             | IRExpr::IsNull { expr: inner, .. } => pending.push(inner),
-            IRExpr::Aggregate { arg, .. } => pending.push(arg),
+            IRExpr::Aggregate { .. } | IRExpr::Record { .. } => pending.extend(expr.children()),
             IRExpr::Call { args, .. } => pending.extend(args),
             // The predicates themselves were taken above.
             IRExpr::PropAccess { .. }
@@ -4985,7 +5028,10 @@ fn reference_identity(variable: &str, ty: &ExprType, id: &str) -> Option<Vec<IRE
             Some(vec![property(EDGE_TYPE_META), property(id)])
         }
         ExprType::Edge { .. } => Some(vec![property(id)]),
-        ExprType::Value { .. } | ExprType::ExactInteger { .. } => None,
+        ExprType::Value { .. }
+        | ExprType::ExactInteger { .. }
+        | ExprType::Record { .. }
+        | ExprType::List { .. } => None,
     }
 }
 
@@ -5209,7 +5255,7 @@ fn nullable_result(agg: &Agg) -> ExprType {
             list,
             nullable: true,
         },
-        other => other,
+        other => other.with_nullable(true),
     }
 }
 
@@ -5408,8 +5454,10 @@ fn reference_null_tests(expr: &mut IRExpr, id: &str, optional: &HashSet<String>)
         let recurse = |e: &mut IRExpr| reference_null_tests(e, id, optional);
         match expr {
             IRExpr::Nearest { query, .. } => recurse(query),
-            IRExpr::Aggregate { arg, .. }
-            | IRExpr::Not(arg, _)
+            IRExpr::Aggregate { .. } | IRExpr::Record { .. } => {
+                expr.children_mut().into_iter().for_each(recurse)
+            }
+            IRExpr::Not(arg, _)
             | IRExpr::IsNull { expr: arg, .. }
             | IRExpr::Neg { expr: arg, .. }
             | IRExpr::Cast { expr: arg, .. } => recurse(arg),
@@ -5429,6 +5477,45 @@ fn reference_null_tests(expr: &mut IRExpr, id: &str, optional: &HashSet<String>)
 
 /// A named expression: a returned item, or a parameter and its argument.
 type Item = (String, IRExpr);
+
+/// The columns of `pattern` that `exprs` read, each once in first-read
+/// order, as the items of a read that exposes them: a reference under its
+/// name (the binding `pattern` makes), a value column as itself. A column
+/// of the enclosing row is not the read's own and is left out.
+fn read_items<'e>(
+    exprs: impl Iterator<Item = &'e IRExpr>,
+    pattern: &Term,
+    outer: &HashSet<String>,
+) -> Vec<Item> {
+    let mut items: Vec<Item> = Vec::new();
+    for expr in exprs {
+        expr.visit_leaves(|leaf| {
+            let item = match leaf {
+                IRExpr::Variable(name, ty) => {
+                    Some((name.clone(), IRExpr::Variable(name.clone(), ty.clone())))
+                }
+                IRExpr::AliasRef(name, ty) => {
+                    Some((name.clone(), IRExpr::AliasRef(name.clone(), ty.clone())))
+                }
+                IRExpr::PropAccess { variable, .. } => super::write::binding_in(pattern, variable)
+                    .map(|ty| {
+                        (
+                            variable.clone(),
+                            IRExpr::Variable(variable.clone(), ty.expr_type()),
+                        )
+                    }),
+                _ => None,
+            };
+            if let Some((name, item)) = item
+                && !outer.contains(&name)
+                && !items.iter().any(|(n, _)| *n == name)
+            {
+                items.push((name, item));
+            }
+        });
+    }
+    items
+}
 
 /// An inline read's parts: its pattern, its returned items and the
 /// arguments its parameters are bound to, none for a read written inline; a
@@ -5479,11 +5566,8 @@ fn bind_params(expr: &mut IRExpr, bindings: &[(String, IRExpr)]) {
         match expr {
             IRExpr::Nearest { query, .. } => recurse(query),
             // `percentile`'s fraction may be the called read's parameter.
-            IRExpr::Aggregate { arg, fraction, .. } => {
-                recurse(arg);
-                if let Some(p) = fraction {
-                    recurse(p);
-                }
+            IRExpr::Aggregate { .. } | IRExpr::Record { .. } => {
+                expr.children_mut().into_iter().for_each(recurse)
             }
             IRExpr::Not(arg, _)
             | IRExpr::IsNull { expr: arg, .. }
@@ -5518,8 +5602,11 @@ fn resolve(expr: &mut IRExpr, lets: &HashMap<String, IRExpr>) {
                 }
             }
             IRExpr::Nearest { query, .. } => resolve(query, lets),
-            IRExpr::Aggregate { arg, .. }
-            | IRExpr::Not(arg, _)
+            IRExpr::Aggregate { .. } | IRExpr::Record { .. } => expr
+                .children_mut()
+                .into_iter()
+                .for_each(|c| resolve(c, lets)),
+            IRExpr::Not(arg, _)
             | IRExpr::IsNull { expr: arg, .. }
             | IRExpr::Neg { expr: arg, .. }
             | IRExpr::Cast { expr: arg, .. } => resolve(arg, lets),
@@ -5551,8 +5638,11 @@ fn rename_expr(expr: &mut IRExpr, rename: &impl Fn(&mut String)) {
             rename(variable);
             rename_expr(query, rename);
         }
-        IRExpr::Aggregate { arg, .. }
-        | IRExpr::Not(arg, _)
+        IRExpr::Aggregate { .. } | IRExpr::Record { .. } => expr
+            .children_mut()
+            .into_iter()
+            .for_each(|c| rename_expr(c, rename)),
+        IRExpr::Not(arg, _)
         | IRExpr::IsNull { expr: arg, .. }
         | IRExpr::Neg { expr: arg, .. }
         | IRExpr::Cast { expr: arg, .. } => rename_expr(arg, rename),

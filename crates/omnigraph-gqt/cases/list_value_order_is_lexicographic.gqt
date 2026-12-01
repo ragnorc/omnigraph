@@ -1,0 +1,168 @@
+# issue: none
+# notes: The fixed value order over a list is lexicographic: element by element under the value
+# notes: order, a list that is a prefix of another before it (the empty list first), and a null
+# notes: element after every value, so `["a"]` < `["a", "c"]` < `["a", null]` < `["b"]`, and integers
+# notes: compare as numbers (`[9]` before `[10]`). A null list follows every list. The order holds
+# notes: wherever lists are ordered or compared: an `order` key in either direction, where `desc`
+# notes: reverses the whole order and a key's `nulls first` moves only a null list, never a null
+# notes: element; `return distinct` and a group key, where two equal lists are one value; and the
+# notes: tie rule, which a `limit` with no `order` cuts (group and distinct rows take `expect unordered`,
+# notes: so the `limit` shows which rows the order keeps). A record or a list of records, which nested
+# notes: results add, will order by the same rule, field by field.
+
+--- runner
+timeout_ms: 10000
+environments:
+  - target: omnigraph-engine
+    storage: local-filesystem
+  - target: omnigraph-server
+    storage: local-filesystem
+
+--- schema
+node Doc {
+    slug: String @key
+    tags: [String]?
+    ranks: [I32]?
+}
+
+--- seed
+{"type":"Doc","data":{"slug":"a","tags":["b"],"ranks":[10]}}
+{"type":"Doc","data":{"slug":"b","tags":["a","c"],"ranks":[9,1]}}
+{"type":"Doc","data":{"slug":"c","tags":["a"],"ranks":[9]}}
+{"type":"Doc","data":{"slug":"d","tags":[],"ranks":[-1,5]}}
+{"type":"Doc","data":{"slug":"e"}}
+{"type":"Doc","data":{"slug":"f","tags":["a","c"],"ranks":[]}}
+{"type":"Doc","data":{"slug":"g","tags":["a",null],"ranks":[9,null]}}
+
+--- query
+query tags_ascending() {
+    match { $d: Doc }
+    return { $d.slug, $d.tags }
+    order { $d.tags, $d.slug }
+}
+
+--- expect ordered
+{"d.slug":"d","d.tags":[]}
+{"d.slug":"c","d.tags":["a"]}
+{"d.slug":"b","d.tags":["a","c"]}
+{"d.slug":"f","d.tags":["a","c"]}
+{"d.slug":"g","d.tags":["a",null]}
+{"d.slug":"a","d.tags":["b"]}
+{"d.slug":"e"}
+
+--- expect shape
+d.slug: String
+d.tags: [String]?
+
+--- query
+query tags_descending() {
+    match { $d: Doc }
+    return { $d.slug, $d.tags }
+    order { $d.tags desc, $d.slug }
+}
+
+--- expect ordered
+{"d.slug":"e"}
+{"d.slug":"a","d.tags":["b"]}
+{"d.slug":"g","d.tags":["a",null]}
+{"d.slug":"b","d.tags":["a","c"]}
+{"d.slug":"f","d.tags":["a","c"]}
+{"d.slug":"c","d.tags":["a"]}
+{"d.slug":"d","d.tags":[]}
+
+--- expect shape
+d.slug: String
+d.tags: [String]?
+
+--- query
+query tags_nulls_first() {
+    match { $d: Doc }
+    return { $d.slug, $d.tags }
+    order { $d.tags nulls first, $d.slug }
+}
+
+--- expect ordered
+{"d.slug":"e"}
+{"d.slug":"d","d.tags":[]}
+{"d.slug":"c","d.tags":["a"]}
+{"d.slug":"b","d.tags":["a","c"]}
+{"d.slug":"f","d.tags":["a","c"]}
+{"d.slug":"g","d.tags":["a",null]}
+{"d.slug":"a","d.tags":["b"]}
+
+--- expect shape
+d.slug: String
+d.tags: [String]?
+
+--- query
+query tags_descending_nulls_last() {
+    match { $d: Doc }
+    return { $d.slug, $d.tags }
+    order { $d.tags desc nulls last, $d.slug }
+}
+
+--- expect ordered
+{"d.slug":"a","d.tags":["b"]}
+{"d.slug":"g","d.tags":["a",null]}
+{"d.slug":"b","d.tags":["a","c"]}
+{"d.slug":"f","d.tags":["a","c"]}
+{"d.slug":"c","d.tags":["a"]}
+{"d.slug":"d","d.tags":[]}
+{"d.slug":"e"}
+
+--- expect shape
+d.slug: String
+d.tags: [String]?
+
+--- query
+query ranks_ascending() {
+    match { $d: Doc }
+    return { $d.slug, $d.ranks }
+    order { $d.ranks }
+}
+
+--- expect ordered
+{"d.slug":"f","d.ranks":[]}
+{"d.slug":"d","d.ranks":[-1,5]}
+{"d.slug":"c","d.ranks":[9]}
+{"d.slug":"b","d.ranks":[9,1]}
+{"d.slug":"g","d.ranks":[9,null]}
+{"d.slug":"a","d.ranks":[10]}
+{"d.slug":"e"}
+
+--- expect shape
+d.slug: String
+d.ranks: [I32]?
+
+--- query
+query distinct_tags_cut_by_the_tie_rule() {
+    match { $d: Doc }
+    return distinct { $d.tags }
+    limit 4
+}
+
+--- expect unordered
+{"d.tags":[]}
+{"d.tags":["a"]}
+{"d.tags":["a","c"]}
+{"d.tags":["a",null]}
+
+--- expect shape
+d.tags: [String]?
+
+--- query
+query tags_as_a_group_key() {
+    match { $d: Doc }
+    return { $d.tags, count($d) as docs }
+    order { $d.tags desc }
+    limit 3
+}
+
+--- expect unordered
+{"docs":1}
+{"d.tags":["b"],"docs":1}
+{"d.tags":["a",null],"docs":1}
+
+--- expect shape
+d.tags: [String]?
+docs: I64

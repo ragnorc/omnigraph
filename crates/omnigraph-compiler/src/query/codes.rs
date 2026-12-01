@@ -41,6 +41,10 @@ codes! {
     Q019 = "a call named by a keyword or a reserved word, or `from` over a parenthesized relation";
     Q020 = "a read body's parts are missing, misplaced or unbraced";
     Q021 = "an annotation's named argument is written `name: value`; the fix is `name = value`";
+    // Nested results (the GQ 3 RFC, Designs for later stages): a list is a
+    // value built with `collect` and tested with `in`, never taken apart.
+    Q022 = "a list indexed, sliced, mapped or filtered element by element; a list is built with collect and tested with in";
+    Q023 = "a parameter typed as a record or a list of records; a parameter is a scalar or a list of scalars";
 
     // Typechecker.
     T1 = "unknown node type";
@@ -128,6 +132,8 @@ codes! {
     // identity, which `update` does not change.
     T92 = "`upsert` or `replace` on a type with no `@key`; the fix is `insert`";
     T93 = "an `update` assigns a key property or an edge endpoint";
+    // Nested results: a record's fields are named once each.
+    T94 = "a record names one field twice; the fix renames the later";
 
     // Planner. P001 and P005 are withdrawn: a ranking roots its traversal at
     // the binding it ranks, and `rrf` arms that rank two bindings are T75.

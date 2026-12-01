@@ -164,7 +164,9 @@ fn collect_term_reads_node(term: &Term, reads: &mut BTreeSet<QueryGraphFact>) {
                     });
                 }
             }
-            crate::ir::core::Ty::Value(_) => {}
+            crate::ir::core::Ty::Value(_)
+            | crate::ir::core::Ty::Record { .. }
+            | crate::ir::core::Ty::List { .. } => {}
         },
         Term::Expand {
             src_type,

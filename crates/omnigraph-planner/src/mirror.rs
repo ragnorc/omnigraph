@@ -1825,7 +1825,16 @@ pub enum ExprMirror {
         /// plan without one reads as it was written.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fraction: Option<Box<ExprMirror>>,
+        /// `collect`'s element order; absent for the value order alone and
+        /// every other aggregate, so a plan without one reads as written.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        order: Vec<OrderingMirror>,
         signature: AggSignature,
+    },
+    /// A record value, its fields in written order.
+    Record {
+        fields: Vec<(String, ExprMirror)>,
+        ty: ExprType,
     },
     AliasRef {
         alias: String,
@@ -1908,13 +1917,22 @@ impl From<&IRExpr> for ExprMirror {
                 distinct,
                 arg,
                 fraction,
+                order,
                 signature,
             } => Self::Aggregate {
                 func: AggFuncMirror::from(*func),
                 distinct: *distinct,
                 arg: boxed(arg),
                 fraction: fraction.as_deref().map(boxed),
+                order: order.iter().map(OrderingMirror::from).collect(),
                 signature: signature.clone(),
+            },
+            IRExpr::Record { fields, ty } => Self::Record {
+                fields: fields
+                    .iter()
+                    .map(|(name, value)| (name.clone(), ExprMirror::from(value)))
+                    .collect(),
+                ty: ty.clone(),
             },
             IRExpr::AliasRef(alias, ty) => Self::AliasRef {
                 alias: alias.clone(),
@@ -1988,13 +2006,22 @@ impl From<ExprMirror> for IRExpr {
                 distinct,
                 arg,
                 fraction,
+                order,
                 signature,
             } => Self::Aggregate {
                 func: AggFunc::from(func),
                 distinct,
                 arg: unboxed(*arg),
                 fraction: fraction.map(|p| unboxed(*p)),
+                order: order.into_iter().map(IROrdering::from).collect(),
                 signature,
+            },
+            ExprMirror::Record { fields, ty } => Self::Record {
+                fields: fields
+                    .into_iter()
+                    .map(|(name, value)| (name, IRExpr::from(value)))
+                    .collect(),
+                ty,
             },
             ExprMirror::AliasRef { alias, ty } => Self::AliasRef(alias, ty),
             ExprMirror::Binary {

@@ -1354,6 +1354,28 @@ query q() { match { $p: Person } return { $p.name } }"#,
         ),
     },
     Row {
+        code: "Q014",
+        shape: "Cypher's map projection, a record's other spelling",
+        schema: CHECKED,
+        source: r#"query q() { match { $p: Person } return { $p { .name, .age } } }"#,
+        message: r#"`$p { .name }` is Cypher's map projection"#,
+        fix: Some(r#"{ name: $p.name, age: $p.age }"#),
+        intended: Some(
+            r#"query q() { match { $p: Person } return { { name: $p.name, age: $p.age } } }"#,
+        ),
+    },
+    Row {
+        code: "Q014",
+        shape: "GraphQL's nested selection braces",
+        schema: CHECKED,
+        source: r#"query q() { match { $p: Person } return { $p { name, friends { name } } } }"#,
+        message: r#"braces after `$p` select nothing in GQ"#,
+        fix: Some(
+            r#"{ name: $p.name, items: collect({ name: $x.name }) { $x: <Type>, $p <edge> $x } }"#,
+        ),
+        intended: None,
+    },
+    Row {
         code: "Q015",
         shape: "offset is a later stage",
         schema: COMMON,
@@ -1825,6 +1847,24 @@ query q() { match { $p: Person } return { $p.name } }"#,
         ),
     },
     Row {
+        code: "Q020",
+        shape: "order and limit on an optional",
+        schema: CHECKED,
+        source: r#"query q() { match { $p: Person, optional { $f: Person, $p knows $f order { $f.age } limit 1 } } return { $p.name } }"#,
+        message: r#"an `optional` has no `order` or `limit`"#,
+        fix: Some(r#"from { match { … } return { … } order { … } limit <n> }"#),
+        intended: None,
+    },
+    Row {
+        code: "Q020",
+        shape: "order inside the match braces",
+        schema: CHECKED,
+        source: r#"query q() { match { $p: Person order { $p.age } } return { $p.name } }"#,
+        message: r#"`order` and `limit` follow `return`"#,
+        fix: Some(r#"match { … } return { … } order { … } limit <n>"#),
+        intended: None,
+    },
+    Row {
         code: "Q021",
         shape: "annotation argument with colon",
         schema: COMMON,
@@ -1846,6 +1886,33 @@ query q() { match { $p: Person } return { $p.name } }"#,
         intended: Some(
             "query q() @budget(plan = 1000) { match { $p: Person } return { $p.name } }",
         ),
+    },
+    Row {
+        code: "Q022",
+        shape: "a list indexed",
+        schema: CHECKED,
+        source: r#"query q() { match { $d: Doc } return { $d.tags[0] as first } }"#,
+        message: r#"a list is not indexed or sliced"#,
+        fix: Some(r#"<value> in <list>, or collect(<value>) { … order { … } limit <n> }"#),
+        intended: None,
+    },
+    Row {
+        code: "Q022",
+        shape: "a list comprehension",
+        schema: CHECKED,
+        source: r#"query q() { match { $d: Doc } return { [t in $d.tags | upper(t)] as tags } }"#,
+        message: r#"a list is not mapped or filtered element by element"#,
+        fix: Some(r#"collect(<value>) { <elements> where <predicate> }"#),
+        intended: None,
+    },
+    Row {
+        code: "Q023",
+        shape: "a record-typed parameter",
+        schema: CHECKED,
+        source: r#"query q($r: { name: String }) { match { $p: Person } return { $p.name } }"#,
+        message: r#"the parameter `$r` is typed as a record"#,
+        fix: Some(r#"$name: String, $age: I32, then { name: $name, age: $age }"#),
+        intended: None,
     },
     Row {
         code: "T1",
@@ -2094,7 +2161,7 @@ query q() { match { $p: Person } return { $p.name } }"#,
     },
     Row {
         code: "T8",
-        shape: "collect of a reference (3)",
+        shape: "collect of a vector",
         schema: COLLECTED,
         source: r#"query embeddings() {
     match { $p: Person }
@@ -2835,30 +2902,6 @@ query people_2() { match { $p: Person } return { $p.handle } }"#,
     },
     Row {
         code: "T86",
-        shape: "collect of a reference",
-        schema: COLLECTED,
-        source: r#"query friends() {
-    match { $p: Person, $p knows $f }
-    return { $p.handle as handle, collect($f) as friends }
-}"#,
-        message: "",
-        fix: None,
-        intended: None,
-    },
-    Row {
-        code: "T86",
-        shape: "collect of a reference (2)",
-        schema: COLLECTED,
-        source: r#"query friend_edges() {
-    match { $p: Person, $p $k:knows $f }
-    return { $p.handle as handle, collect($k) as edges }
-}"#,
-        message: "",
-        fix: None,
-        intended: None,
-    },
-    Row {
-        code: "T86",
         shape: "unlowered read does not run",
         schema: COMMON,
         source: r#"query reachable($from: String) {
@@ -2996,5 +3039,16 @@ query people_2() { match { $p: Person } return { $p.handle } }"#,
             "delete the edge and insert it with its new endpoints, or leave `@dst` out of the `set`",
         ),
         intended: None,
+    },
+    Row {
+        code: "T94",
+        shape: "a record naming a field twice",
+        schema: CHECKED,
+        source: r#"query q() { match { $p: Person } return { { name: $p.name, name: $p.handle } as card } }"#,
+        message: r#"the record names the field `name` twice"#,
+        fix: Some(r#"name_2: …"#),
+        intended: Some(
+            r#"query q() { match { $p: Person } return { { name: $p.name, name_2: $p.handle } as card } }"#,
+        ),
     },
 ];

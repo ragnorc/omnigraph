@@ -525,15 +525,13 @@ fn ordered_cut(
             }
             expr => vec![evaluate_expr(rows, expr, &read.params)?],
         };
-        let options = Some(SortOptions {
-            descending: key.descending,
-            nulls_first: key.places_nulls_first(),
-        });
-        keys.extend(
-            values
-                .into_iter()
-                .map(|values| SortColumn { values, options }),
-        );
+        for values in values {
+            keys.extend(super::sort::value_order_columns(
+                values,
+                key.descending,
+                key.places_nulls_first(),
+            )?);
+        }
     }
     for (name, is_type) in &read.tiebreak {
         let values = column(rows, name)?;
@@ -543,15 +541,18 @@ fn ordered_cut(
             vec![values]
         };
         // The tie rule falls back on the fixed value order.
-        let options = Some(SortOptions {
-            descending: false,
-            nulls_first: IROrdering::fixed_nulls_first(false),
-        });
-        keys.extend(
-            values
-                .into_iter()
-                .map(|values| SortColumn { values, options }),
-        );
+        for values in values {
+            keys.extend(super::sort::value_order_columns(
+                values,
+                false,
+                IROrdering::fixed_nulls_first(false),
+            )?);
+        }
+    }
+    // A cut with no window keeps each partition's first rows: a bounded
+    // selection per partition, never a sort of every inner row.
+    if read.window.is_none() && (read.limit.is_some() || limits.is_some()) {
+        return partition_top_k(rows, tag, &keys, limits, read.limit);
     }
     let sorted = if keys.is_empty() {
         UInt32Array::from_iter_values(0..rows.num_rows() as u32)
@@ -625,6 +626,66 @@ fn ordered_cut(
         }
     }
     Ok(UInt32Array::from(kept))
+}
+
+/// Each partition's first `limit` rows (`limits` per partition, else
+/// `limit`) under `keys`, the partition's own tag column first among them
+/// when correlated: partitions ascending, each in its order. A partition
+/// holds at most twice its limit before it is sorted and cut back, so the
+/// selection costs `n log k` and holds `2k` rows per partition.
+fn partition_top_k(
+    rows: &RecordBatch,
+    tag: Option<&str>,
+    keys: &[SortColumn],
+    limits: Option<&[usize]>,
+    limit: Option<usize>,
+) -> Result<UInt32Array> {
+    let own = if tag.is_some() { &keys[1..] } else { keys };
+    let comparator = if own.is_empty() {
+        None
+    } else {
+        Some(
+            arrow_ord::sort::LexicographicalComparator::try_new(own)
+                .map_err(OmniError::arrow_internal)?,
+        )
+    };
+    let order = |a: &u32, b: &u32| match &comparator {
+        Some(c) => c.compare(*a as usize, *b as usize).then(a.cmp(b)),
+        None => a.cmp(b),
+    };
+    let tags = match tag {
+        Some(tag) => Some(column(rows, tag)?),
+        None => None,
+    };
+    let tags = tags
+        .as_ref()
+        .and_then(|tags| tags.as_any().downcast_ref::<UInt32Array>());
+    let mut partitions: std::collections::BTreeMap<u32, Vec<u32>> =
+        std::collections::BTreeMap::new();
+    let cap = |partition: u32| match limits {
+        Some(limits) => limits.get(partition as usize).copied().unwrap_or(0),
+        None => limit.unwrap_or(usize::MAX),
+    };
+    for row in 0..rows.num_rows() as u32 {
+        let partition = tags.map_or(0, |tags| tags.value(row as usize));
+        let k = cap(partition);
+        if k == 0 {
+            continue;
+        }
+        let kept = partitions.entry(partition).or_default();
+        kept.push(row);
+        if kept.len() >= k.saturating_mul(2) {
+            kept.sort_by(order);
+            kept.truncate(k);
+        }
+    }
+    let mut out = Vec::new();
+    for (partition, mut kept) in partitions {
+        kept.sort_by(order);
+        kept.truncate(cap(partition));
+        out.extend(kept);
+    }
+    Ok(UInt32Array::from(out))
 }
 
 /// One row with no column: what a constant computed over no outer row is

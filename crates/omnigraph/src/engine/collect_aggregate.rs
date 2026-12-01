@@ -27,7 +27,7 @@
 use std::sync::Arc;
 
 use arrow_array::{Array, ArrayRef, ListArray, UInt32Array};
-use arrow_schema::{DataType, Field, FieldRef, SortOptions};
+use arrow_schema::{DataType, Field, FieldRef};
 use datafusion::arrow::buffer::OffsetBuffer;
 use datafusion::common::{DataFusionError, Result, ScalarValue};
 use datafusion::logical_expr::function::{AccumulatorArgs, StateFieldsArgs};
@@ -66,16 +66,39 @@ pub(super) struct CollectUdaf {
     /// reports, and `collect`'s declared result.
     list: DataType,
     finish: Finish,
+    /// `collect`'s order keys, each `(descending, nulls_first)`: the
+    /// aggregate's arguments after its value, which order its elements
+    /// before the value order does. Empty for the value order alone.
+    keys: Vec<(bool, bool)>,
+    /// The Arrow type of each key argument.
+    key_types: Vec<DataType>,
 }
 
 impl CollectUdaf {
     /// `collect` over an argument of type `element`, returning `result`, a
-    /// `List` whose items are `element`.
+    /// `List` whose items are `element`, its elements in the value order.
+    #[cfg(test)]
     pub(super) fn new(element: DataType, result: DataType) -> Self {
+        Self::ordered(element, result, Vec::new())
+    }
+
+    /// `collect` whose elements come in the order of `keys`, each a key's
+    /// Arrow type, direction and null placement, the value order breaking
+    /// their ties: a block's own `order`.
+    pub(super) fn ordered(
+        element: DataType,
+        result: DataType,
+        keys: Vec<(DataType, bool, bool)>,
+    ) -> Self {
+        let key_types: Vec<DataType> = keys.iter().map(|(t, _, _)| t.clone()).collect();
+        let mut arguments = vec![element];
+        arguments.extend(key_types.iter().cloned());
         Self {
-            signature: Signature::exact(vec![element], Volatility::Immutable),
+            signature: Signature::exact(arguments, Volatility::Immutable),
             list: result,
             finish: Finish::List,
+            keys: keys.into_iter().map(|(_, d, n)| (d, n)).collect(),
+            key_types,
         }
     }
 
@@ -86,6 +109,8 @@ impl CollectUdaf {
             signature: Signature::exact(vec![element.clone()], Volatility::Immutable),
             list: DataType::List(Arc::new(Field::new("item", element, true))),
             finish,
+            keys: Vec::new(),
+            key_types: Vec::new(),
         }
     }
 
@@ -122,11 +147,19 @@ impl AggregateUDFImpl for CollectUdaf {
     }
 
     fn state_fields(&self, args: StateFieldsArgs) -> Result<Vec<FieldRef>> {
-        Ok(vec![Arc::new(Field::new(
+        let mut fields = vec![Arc::new(Field::new(
             format!("{}[values]", args.name),
             self.list.clone(),
             true,
-        ))])
+        ))];
+        for (i, key) in self.key_types.iter().enumerate() {
+            fields.push(Arc::new(Field::new(
+                format!("{}[key{i}]", args.name),
+                DataType::List(Arc::new(Field::new("item", key.clone(), true))),
+                true,
+            )));
+        }
+        Ok(fields)
     }
 
     fn accumulator(&self, args: AccumulatorArgs) -> Result<Box<dyn Accumulator>> {
@@ -134,6 +167,7 @@ impl AggregateUDFImpl for CollectUdaf {
             item: self.item()?,
             distinct: args.is_distinct,
             finish: self.finish,
+            keys: self.keys.clone(),
             pieces: Vec::new(),
         }))
     }
@@ -144,44 +178,55 @@ struct CollectAccumulator {
     item: FieldRef,
     distinct: bool,
     finish: Finish,
-    /// The non-null values seen so far, each piece an owned copy, so its
+    /// Each order key's `(descending, nulls_first)`.
+    keys: Vec<(bool, bool)>,
+    /// The non-null values seen so far with their keys' values, each piece
+    /// the value column then one column per key, an owned copy, so its
     /// memory is exactly what the accumulator holds.
-    pieces: Vec<ArrayRef>,
+    pieces: Vec<Vec<ArrayRef>>,
 }
 
 impl CollectAccumulator {
-    /// Keep the non-null values of `values` as an owned copy.
-    fn absorb(&mut self, values: &ArrayRef) -> Result<()> {
-        let present = datafusion::arrow::compute::is_not_null(values.as_ref())?;
-        let kept = arrow_select::filter::filter(values.as_ref(), &present)?;
-        if !kept.is_empty() {
-            self.pieces.push(kept);
+    /// Keep the rows of `columns` (the value, then each key) whose value is
+    /// not null, as an owned copy.
+    fn absorb(&mut self, columns: &[ArrayRef]) -> Result<()> {
+        let present = datafusion::arrow::compute::is_not_null(columns[0].as_ref())?;
+        if present.true_count() == 0 {
+            return Ok(());
         }
+        let kept = columns
+            .iter()
+            .map(|c| Ok(arrow_select::filter::filter(c.as_ref(), &present)?))
+            .collect::<Result<Vec<_>>>()?;
+        self.pieces.push(kept);
         if self.pieces.len() > PIECES_BEFORE_FOLD {
             self.fold()?;
         }
         Ok(())
     }
 
-    /// Fold the pieces into one array in the fixed value order, without
-    /// repeats under `distinct`.
+    /// Fold the pieces into one set of columns in the element order (the
+    /// keys, then the fixed value order), without repeats under `distinct`.
     fn fold(&mut self) -> Result<()> {
-        let values = match self.pieces.as_slice() {
+        let width = 1 + self.keys.len();
+        let columns: Vec<ArrayRef> = match self.pieces.as_slice() {
             [] => return Ok(()),
-            [one] => Arc::clone(one),
-            many => {
-                let parts: Vec<&dyn Array> = many.iter().map(|p| p.as_ref()).collect();
-                arrow_select::concat::concat(&parts)?
-            }
+            [one] => one.clone(),
+            many => (0..width)
+                .map(|i| {
+                    let parts: Vec<&dyn Array> = many.iter().map(|p| p[i].as_ref()).collect();
+                    Ok(arrow_select::concat::concat(&parts)?)
+                })
+                .collect::<Result<Vec<_>>>()?,
         };
-        self.pieces = vec![ordered(&values, self.distinct)?];
+        self.pieces = vec![ordered(&columns, &self.keys, self.distinct)?];
         Ok(())
     }
 
     fn list(&mut self) -> Result<ScalarValue> {
         self.fold()?;
         let values = match self.pieces.first() {
-            Some(values) => Arc::clone(values),
+            Some(columns) => Arc::clone(&columns[0]),
             None => arrow_array::new_empty_array(self.item.data_type()),
         };
         let list = ListArray::try_new(
@@ -197,10 +242,10 @@ impl CollectAccumulator {
     /// nearest `F64`.
     fn sorted_f64(&mut self) -> Result<Vec<f64>> {
         self.fold()?;
-        let Some(values) = self.pieces.first() else {
+        let Some(columns) = self.pieces.first() else {
             return Ok(Vec::new());
         };
-        let floats = arrow_cast::cast::cast(values.as_ref(), &DataType::Float64)?;
+        let floats = arrow_cast::cast::cast(columns[0].as_ref(), &DataType::Float64)?;
         let floats = floats
             .as_any()
             .downcast_ref::<arrow_array::Float64Array>()
@@ -258,30 +303,56 @@ fn interpolated_percentile(values: &[f64], p: f64) -> Option<f64> {
     Some(lower + (upper - lower) * fraction)
 }
 
-/// `values` sorted in the fixed value order (the total order on floats, so
-/// `-0.0` before `0.0`), with repeats dropped when `distinct`: two values are
-/// one when the order ties them.
-fn ordered(values: &ArrayRef, distinct: bool) -> Result<ArrayRef> {
-    let options = SortOptions {
+/// `columns` (the values, then each key) sorted by the keys and then the
+/// fixed value order (the total order on floats, so `-0.0` before `0.0`; a
+/// list or record element by element, field by field), with repeats of a
+/// value dropped when `distinct`: two values are one when the order ties
+/// them.
+fn ordered(columns: &[ArrayRef], keys: &[(bool, bool)], distinct: bool) -> Result<Vec<ArrayRef>> {
+    let sort = |values: &ArrayRef, descending: bool, nulls_first: bool| {
+        crate::engine::operators::sort::value_order_columns(
+            Arc::clone(values),
+            descending,
+            nulls_first,
+        )
+        .map_err(|e| DataFusionError::External(Box::new(e)))
+    };
+    let mut sort_columns = Vec::new();
+    for (column, (descending, nulls_first)) in columns[1..].iter().zip(keys) {
+        sort_columns.extend(sort(column, *descending, *nulls_first)?);
+    }
+    let value_order = sort(
+        &columns[0],
+        false,
+        omnigraph_compiler::ir::IROrdering::fixed_nulls_first(false),
+    )?;
+    sort_columns.extend(value_order.iter().cloned());
+    let order = arrow_ord::sort::lexsort_to_indices(&sort_columns, None)?;
+    let sorted = columns
+        .iter()
+        .map(|c| Ok(arrow_select::take::take(c.as_ref(), &order, None)?))
+        .collect::<Result<Vec<_>>>()?;
+    if !distinct || sorted[0].len() < 2 {
+        return Ok(sorted);
+    }
+    let options = arrow_schema::SortOptions {
         descending: false,
         nulls_first: omnigraph_compiler::ir::IROrdering::fixed_nulls_first(false),
     };
-    let order = arrow_ord::sort::sort_to_indices(values.as_ref(), Some(options), None)?;
-    let sorted = arrow_select::take::take(values.as_ref(), &order, None)?;
-    if !distinct || sorted.len() < 2 {
-        return Ok(sorted);
-    }
-    let compare = arrow_ord::ord::make_comparator(sorted.as_ref(), sorted.as_ref(), options)?;
-    let kept: UInt32Array = (0..sorted.len())
+    let compare = arrow_ord::ord::make_comparator(sorted[0].as_ref(), sorted[0].as_ref(), options)?;
+    let kept: UInt32Array = (0..sorted[0].len())
         .filter(|&i| i == 0 || compare(i - 1, i) != std::cmp::Ordering::Equal)
         .map(|i| i as u32)
         .collect();
-    Ok(arrow_select::take::take(sorted.as_ref(), &kept, None)?)
+    sorted
+        .iter()
+        .map(|c| Ok(arrow_select::take::take(c.as_ref(), &kept, None)?))
+        .collect()
 }
 
 impl Accumulator for CollectAccumulator {
     fn update_batch(&mut self, values: &[ArrayRef]) -> Result<()> {
-        self.absorb(&values[0])
+        self.absorb(values)
     }
 
     fn evaluate(&mut self) -> Result<ScalarValue> {
@@ -290,27 +361,54 @@ impl Accumulator for CollectAccumulator {
 
     fn size(&self) -> usize {
         std::mem::size_of::<Self>()
-            + self.pieces.capacity() * std::mem::size_of::<ArrayRef>()
+            + self.pieces.capacity() * std::mem::size_of::<Vec<ArrayRef>>()
             + self
                 .pieces
                 .iter()
+                .flatten()
                 .map(|piece| piece.get_array_memory_size())
                 .sum::<usize>()
     }
 
     fn state(&mut self) -> Result<Vec<ScalarValue>> {
-        Ok(vec![self.list()?])
+        self.fold()?;
+        let mut state = vec![self.list()?];
+        for i in 0..self.keys.len() {
+            let column = match self.pieces.first() {
+                Some(columns) => Arc::clone(&columns[i + 1]),
+                None => {
+                    return Err(DataFusionError::Internal(
+                        "an ordered `collect` with no value has no key state".into(),
+                    ));
+                }
+            };
+            let item = Arc::new(Field::new("item", column.data_type().clone(), true));
+            let list = ListArray::try_new(
+                item,
+                OffsetBuffer::from_lengths([column.len()]),
+                column,
+                None,
+            )?;
+            state.push(ScalarValue::List(Arc::new(list)));
+        }
+        Ok(state)
     }
 
     fn merge_batch(&mut self, states: &[ArrayRef]) -> Result<()> {
-        let lists = states[0]
-            .as_any()
-            .downcast_ref::<ListArray>()
-            .ok_or_else(|| DataFusionError::Internal("`collect` state is a list".into()))?;
-        for row in 0..lists.len() {
-            if lists.is_valid(row) {
-                // `value` is a slice of the state; `absorb` keeps a copy.
-                self.absorb(&lists.value(row))?;
+        let lists = states
+            .iter()
+            .map(|state| {
+                state
+                    .as_any()
+                    .downcast_ref::<ListArray>()
+                    .ok_or_else(|| DataFusionError::Internal("`collect` state is a list".into()))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        for row in 0..lists[0].len() {
+            if lists[0].is_valid(row) {
+                // Each `value` is a slice of the state; `absorb` keeps a copy.
+                let columns: Vec<ArrayRef> = lists.iter().map(|l| l.value(row)).collect();
+                self.absorb(&columns)?;
             }
         }
         Ok(())

@@ -192,6 +192,7 @@ fn count_rows() -> Agg {
         arg: None,
         fraction: None,
         ty: val(ScalarType::I64, false),
+        order: Vec::new(),
     }
 }
 fn block(r: Term, inner: Term, c: &str) -> Term {

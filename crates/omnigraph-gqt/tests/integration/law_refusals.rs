@@ -539,6 +539,13 @@ fn error_steps() -> Vec<ErrorStep> {
 /// fails the test. The table's rows state their own.
 const INTENDED: &[(&str, &str)] = &[
     (
+        "nested_results_refused_forms.gqt step 3",
+        r#"query q() {
+    match { $p: Person }
+    return { { name: $p.name, age: $p.age } }
+}"#,
+    ),
+    (
         "boolean_literal_refused_where_a_property_is_named_false.gqt step 3",
         r#"query shadowed_property() {
     match { $x: Flag } where false = false  delete $x

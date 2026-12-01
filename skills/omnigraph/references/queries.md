@@ -262,6 +262,39 @@ Composes with hop bounds (`$a <knows>{1,3} $b`) and `not exists { }` ("no edge i
 either direction"). Asymmetric edges (e.g. `Comment -> Issue`) are rejected at
 typecheck (T22) — use the directional form there.
 
+### Nested results
+
+A row's cell can hold records and lists: one row per person with that
+person's friends.
+
+```gq
+query friends_of($h: String) {
+    match { $p: Person } where $p.handle = $h
+    return {
+        $p.name,
+        collect({ name: $f.name, age: $f.age }) {
+            $f: Person, $p knows $f order { $f.age desc } limit 3
+        } as oldest_friends,
+    }
+}
+```
+
+- A record `{ name: e, … }` is a value: in `return`, `let`, `if`, `coalesce`
+  and `collect`. It is never null; a field is null when its value is. A
+  field named twice is `T94`.
+- `collect(x)` takes any value: a scalar, a record, a node or edge (its
+  object, as a returned one), a list. `[]` over no rows.
+- A block's own `order` and `limit` (after its `where`) work for every block
+  aggregate; `collect`'s elements follow that order, the value order breaking
+  ties, and follow the value order alone with no `order`.
+- Lists order element by element (a shorter prefix first), records field by
+  field, nulls last; both can be `order` keys, `distinct` items and group
+  keys, but not `=`, `<` or `in` operands.
+- Refused: `$l[0]` and `[x in $l | …]` (`Q022`), `unwind`/`for` over a list,
+  Cypher's `$p { .name }` (`Q014`, fixed to the record), GraphQL's
+  `$p { name }` (`Q014`), a record-typed parameter (`Q023`), `order`/`limit` on
+  an `optional` or inside `match { }` (`Q020`).
+
 ### Correlated blocks
 
 A block is an operand of `where`: it matches its pattern once per outer row
@@ -269,7 +302,9 @@ and keeps the row by a comparison on the aggregate of its matches:
 `not exists { ... }` (no match), `exists { ... }` (at least one),
 `count { ... } > 2`, and `sum($d.size) { ... } > 100` (also `min`, `max`,
 `avg`). As a value, `collect($d.title) { ... } as titles` is each row's list
-of the block's values, `[]` when it has none. A block holds elements and its own `where` inside its braces,
+of the block's values, `[]` when it has none; `order { … }` and `limit n` after
+the block's `where` order and cut its rows per outer row before any block
+aggregate reads them. A block holds elements and its own `where` inside its braces,
 `count { $p: Pattern, $s formsPattern $p where $p.kind = "x" }`, and
 correlates on every element of the enclosing `match`; it must read at least
 one outer variable.
@@ -462,7 +497,7 @@ binding `$k`) and `count(distinct $f.city)`
 distinct non-null values; `distinct` under another aggregate but `collect` is refused
 (`T57`). `collect($r.key) as keys` gathers each group's non-null values into a
 `[T]` list in the value order (`collect(distinct …)` drops repeats), `[]` over no
-rows; a node or edge argument is `T86` (collect a property), and a large list
+rows; its argument may be any value (see Nested results below), and a large list
 counts against `query_memory_bytes`. `return distinct { … }` keeps one row per distinct projected tuple
 before `order`/`limit` (with aggregates: `T56`). A comparison in `return`
 needs an alias (`T43`): `$p.age > 30 as adult`, or over aggregates

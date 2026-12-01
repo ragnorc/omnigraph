@@ -1691,8 +1691,16 @@ pub(crate) fn reads_of_expr(expr: &IRExpr, out: &mut Vec<ColumnRef>) {
                     }
                     out.push(ColumnRef::property(variable, IDENTITY_MEMBER));
                 }
-                _ => reads_of_expr(arg, out),
+                _ => expr
+                    .children()
+                    .into_iter()
+                    .for_each(|child| reads_of_expr(child, out)),
             },
+            // A record reads each field's columns; a reference among them
+            // reads its whole object, as a returned one does.
+            IRExpr::Record { fields, .. } => fields
+                .iter()
+                .for_each(|(_, value)| reads_of_expr(value, out)),
             IRExpr::AliasRef(_, _) | IRExpr::Param(_, _) | IRExpr::Literal(_, _) => {}
         }
     })
@@ -2476,6 +2484,9 @@ fn lexical_bindings(expr: &IRExpr, out: &mut Vec<String>) {
             | IRExpr::Neg { expr: inner, .. }
             | IRExpr::IsNull { expr: inner, .. } => lexical_bindings(inner, out),
             IRExpr::Call { args, .. } => args.iter().for_each(|arg| lexical_bindings(arg, out)),
+            IRExpr::Record { fields, .. } => fields
+                .iter()
+                .for_each(|(_, value)| lexical_bindings(value, out)),
             // The predicates themselves were taken above.
             IRExpr::PropAccess { .. }
             | IRExpr::Nearest { .. }

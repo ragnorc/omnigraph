@@ -199,9 +199,9 @@ expected format instead, without an edit.
 | `Q019` | A call named by a keyword or a reserved word (`exists(x)`, `where(…)`, `and(a, b)`), or `from` over a parenthesized relation. |
 | `Q020` | A read body's parts are missing, misplaced or unbraced. |
 | `Q021` | An annotation's named argument is written `name: value`; the fix is `name = value`. |
+| `Q022`, `Q023` | A list indexed, sliced or comprehended (`$l[0]`, `[x in $l \| …]`); a record-typed parameter. See [nested results](nested.md). |
 
-Type codes are listed where the construct they guard is described, in
-[Query language](index.md).
+Type codes are listed where the construct they guard is described, in [Query language](index.md).
 
 ## Patterns that share no variable
 

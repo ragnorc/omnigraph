@@ -305,6 +305,16 @@ fn expr(e: &Expr, at: Option<Position>, out: &mut Vec<CanonicalForm>) {
                     expr(a, Some(b.at.position), out);
                 }
                 pattern(&b.pattern, out);
+                for o in &b.order {
+                    expr(&o.expr, Some(b.at.position), out);
+                }
+            }
+            Expr::Record {
+                fields, at: own, ..
+            } => {
+                for (_, value) in fields {
+                    expr(value, Some(own.position), out);
+                }
             }
             Expr::Neg(inner) | Expr::Not(inner) => expr(inner, at, out),
             Expr::IsNull { expr: inner, .. } => expr(inner, at, out),

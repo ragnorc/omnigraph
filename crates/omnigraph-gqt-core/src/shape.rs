@@ -6,6 +6,7 @@ use arrow_schema::{DataType, Schema};
 use omnigraph_compiler::catalog::Catalog;
 use omnigraph_compiler::schema::ast::SchemaDecl;
 use omnigraph_compiler::schema::parser::parse_schema;
+use omnigraph_compiler::types::ExprType;
 use omnigraph_compiler::{PropType, QueryResult, ScalarType};
 
 use crate::BodySpan;
@@ -17,7 +18,14 @@ use crate::BodySpan;
 #[derive(Debug, Clone)]
 pub(crate) enum ShapeType {
     Scalar(PropType),
-    Node { type_name: String, nullable: bool },
+    Node {
+        type_name: String,
+        nullable: bool,
+    },
+    /// A nested value (nested results): a record, `{ name: String, age: I32?
+    /// }`, or a list of records, references or lists, `[Person]`, `[{ name:
+    /// String }]`, each reference the object a returned one is.
+    Nested(ExprType),
 }
 
 #[derive(Debug, Clone)]
@@ -67,6 +75,13 @@ pub(crate) fn parse_shape_body(body: &[(usize, &str)]) -> Result<Vec<ShapeLine>,
                 "line {line_no}: annotations and body constraints are not allowed in a shape line"
             ));
         }
+        if let Some(ty) = parse_nested(type_text) {
+            lines.push(ShapeLine {
+                name: name.to_string(),
+                shape_type: ShapeType::Nested(ty),
+            });
+            continue;
+        }
         let shape_type = match parse_type(type_text) {
             Some(prop_type) => {
                 if prop_type.enum_values.is_some() {
@@ -98,10 +113,193 @@ pub(crate) fn parse_shape_body(body: &[(usize, &str)]) -> Result<Vec<ShapeLine>,
     Ok(lines)
 }
 
+/// A nested type as a shape line spells it, `?` after a nullable one: a
+/// record `{ name: T, … }` or a list `[T]` whose element is a record, a
+/// reference (a node type, or `edge` and its types) or a list. `None` for
+/// any other text, a scalar list `[String]` included, which `parse_type`
+/// reads.
+pub(crate) fn parse_nested(text: &str) -> Option<ExprType> {
+    let text = text.trim();
+    let (base, nullable) = match text.strip_suffix('?') {
+        Some(base) => (base.trim(), true),
+        None => (text, false),
+    };
+    if let Some(inner) = base.strip_prefix('{').and_then(|b| b.strip_suffix('}')) {
+        let mut fields = Vec::new();
+        for item in top_level(inner) {
+            let (name, ty) = item.split_once(':')?;
+            let name = name.trim();
+            if !is_ident(name) {
+                return None;
+            }
+            fields.push((name.to_string(), element_type(ty)?));
+        }
+        return Some(ExprType::Record { fields, nullable });
+    }
+    let inner = base.strip_prefix('[').and_then(|b| b.strip_suffix(']'))?;
+    // A list's element: nested, a reference, or a list of scalars (a list
+    // of a scalar alone is `parse_type`'s).
+    let element = parse_nested(inner)
+        .or_else(|| reference_type(inner))
+        .or_else(|| {
+            parse_type(inner)
+                .filter(|p| p.list)
+                .map(|p| ExprType::from_prop(&p))
+        })?;
+    Some(ExprType::List {
+        element: Box::new(element.with_nullable(false)),
+        nullable,
+    })
+}
+
+/// A record field's or a list element's type: nested, a reference, or a
+/// scalar.
+fn element_type(text: &str) -> Option<ExprType> {
+    let text = text.trim();
+    parse_nested(text)
+        .or_else(|| reference_type(text))
+        .or_else(|| parse_type(text).map(|p| ExprType::from_prop(&p)))
+}
+
+/// A reference type, `Person`, `Person?` or `edge Knows`.
+fn reference_type(text: &str) -> Option<ExprType> {
+    let text = text.trim();
+    let (base, nullable) = match text.strip_suffix('?') {
+        Some(base) => (base.trim(), true),
+        None => (text, false),
+    };
+    if parse_type(base).is_some() || !is_reference_type(base) {
+        return None;
+    }
+    Some(match base.strip_prefix("edge ") {
+        Some(types) => ExprType::Edge {
+            type_name: types.to_string(),
+            nullable,
+        },
+        None => ExprType::Node {
+            type_name: base.to_string(),
+            nullable,
+        },
+    })
+}
+
+/// `text` split at its commas outside brackets and braces.
+fn top_level(text: &str) -> Vec<&str> {
+    let mut items = Vec::new();
+    let (mut depth, mut start) = (0i32, 0usize);
+    for (i, ch) in text.char_indices() {
+        match ch {
+            '{' | '[' | '(' => depth += 1,
+            '}' | ']' | ')' => depth -= 1,
+            ',' if depth == 0 => {
+                items.push(&text[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    items.push(&text[start..]);
+    items.into_iter().filter(|i| !i.trim().is_empty()).collect()
+}
+
+/// The Arrow type of a nested shape type, each reference its catalog
+/// object's.
+fn nested_arrow(catalog: &Catalog, ty: &ExprType) -> Option<DataType> {
+    ty.to_arrow_with(&|reference| match reference {
+        ExprType::Node { type_name, .. } => {
+            let node = catalog.query_node_type(type_name)?;
+            Some(DataType::Struct(
+                node.node_object_members()
+                    .map(|(m, f)| {
+                        arrow_schema::Field::new(m, f.data_type().clone(), f.is_nullable())
+                    })
+                    .collect(),
+            ))
+        }
+        ExprType::Edge { type_name, .. } => {
+            catalog.edge_object_fields(type_name).map(DataType::Struct)
+        }
+        _ => None,
+    })
+}
+
+/// An executed nested Arrow type in shape spelling: a node or edge object
+/// as its type's name, a struct as a record, a list as `[T]`.
+fn spell_nested(catalog: &Catalog, data_type: &DataType, nullable: bool) -> Option<String> {
+    let mark = if nullable { "?" } else { "" };
+    if let Some(name) = object_type_name(catalog, data_type) {
+        return Some(format!("{name}{mark}"));
+    }
+    match data_type {
+        DataType::Struct(fields) => {
+            let items = fields
+                .iter()
+                // A record's Arrow fields are all nullable, so the shape
+                // spells none of them `?`.
+                .map(|f| {
+                    Some(format!(
+                        "{}: {}",
+                        f.name(),
+                        spell_nested(catalog, f.data_type(), false)?
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some(format!("{{ {} }}{mark}", items.join(", ")))
+        }
+        DataType::List(item) => {
+            let element = match PropType::from_arrow(item.data_type()) {
+                Some(p) if !p.list => p.display_name(),
+                _ => spell_nested(catalog, item.data_type(), false)?,
+            };
+            Some(format!("[{element}]{mark}"))
+        }
+        other => {
+            let mut p = PropType::from_arrow(other)?;
+            p.nullable = nullable;
+            Some(p.display_name())
+        }
+    }
+}
+
+/// The node or edge type whose object `data_type` is, if any.
+fn object_type_name(catalog: &Catalog, data_type: &DataType) -> Option<String> {
+    let names = struct_field_names(data_type)?;
+    let mut type_names: Vec<&String> = catalog
+        .node_types
+        .iter()
+        .chain(catalog.catalogue.iter())
+        .filter(|(_, node_type)| {
+            node_type
+                .node_object_members()
+                .map(|(member, _)| member.to_string())
+                .collect::<Vec<_>>()
+                == names
+        })
+        .map(|(name, _)| name)
+        .collect();
+    type_names.sort();
+    let mut edge_names: Vec<String> = catalog
+        .edge_types
+        .keys()
+        .filter(|name| {
+            catalog.edge_object_fields(name).is_some_and(|fields| {
+                fields.iter().map(|f| f.name().clone()).collect::<Vec<_>>() == names
+            })
+        })
+        .map(|name| format!("edge {name}"))
+        .collect();
+    edge_names.sort();
+    type_names
+        .first()
+        .map(|n| n.to_string())
+        .or(edge_names.first().cloned())
+}
+
 /// One shape line as the section spells it: the comparison form for a
 /// derived shape and the refusal's text.
 pub(crate) fn spell_shape_line(line: &ShapeLine) -> String {
     match &line.shape_type {
+        ShapeType::Nested(ty) => format!("{}: {}", line.name, ty.spelling()),
         ShapeType::Scalar(prop_type) => format!("{}: {}", line.name, prop_type.display_name()),
         ShapeType::Node {
             type_name,
@@ -219,6 +417,25 @@ pub(crate) fn shape_mismatch(
         }
         let prop_type = match &want.shape_type {
             ShapeType::Scalar(prop_type) => prop_type,
+            ShapeType::Nested(ty) => {
+                let expected = nested_arrow(catalog, ty);
+                if expected.as_ref() != Some(got.data_type()) {
+                    return Some(format!(
+                        "result shape mismatch at column {i} `{}`: expected {}, the executor returned {}",
+                        want.name,
+                        ty.spelling(),
+                        spell_nested(catalog, got.data_type(), false)
+                            .unwrap_or_else(|| format!("{:?}", got.data_type()))
+                    ));
+                }
+                if !ty.nullable() && null_cells(result, i) > 0 {
+                    return Some(format!(
+                        "result shape mismatch at column {i} `{}`: written without `?`, the executor returned null(s)",
+                        want.name
+                    ));
+                }
+                continue;
+            }
             ShapeType::Node {
                 type_name,
                 nullable,
@@ -308,6 +525,22 @@ pub(crate) fn bless_shape_lines(
                 "column `{}` is not a column name the shape section can spell; the shape is not rewritten",
                 field.name()
             ));
+        }
+        let nested = match field.data_type() {
+            DataType::List(item) => PropType::from_arrow(item.data_type()).is_none_or(|p| p.list),
+            DataType::Struct(_) => object_type_name(catalog, field.data_type()).is_none(),
+            _ => false,
+        };
+        if nested {
+            let nullable = null_cells(result, i) > 0;
+            let Some(spelled) = spell_nested(catalog, field.data_type(), nullable) else {
+                return Err(format!(
+                    "column `{}` has a nested Arrow type the shape section cannot spell; the shape is not rewritten",
+                    field.name()
+                ));
+            };
+            lines.push(format!("{}: {spelled}", field.name()));
+            continue;
         }
         if let Some(names) = struct_field_names(field.data_type()) {
             let mut type_names: Vec<&String> = catalog

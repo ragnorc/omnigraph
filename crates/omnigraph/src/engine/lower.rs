@@ -497,6 +497,7 @@ impl<'l, 'a> Walk<'l, 'a> {
             distinct,
             arg,
             fraction,
+            order,
             signature,
         } = expr
         else {
@@ -518,10 +519,26 @@ impl<'l, 'a> Walk<'l, 'a> {
                 .into());
             }
         }
-        let result = signature
-            .result
-            .to_arrow()
-            .ok_or_else(|| OmniError::manifest_internal("aggregate result must be scalar"))?;
+        // A nested result (`collect` of records, references or lists) is
+        // typed as a returned column of its type is, references included.
+        let result = self
+            .scope
+            .ctx
+            .declared_field("aggregate", &signature.result)?
+            .data_type()
+            .clone();
+        // `collect`'s order keys are its arguments after its value.
+        let mut key_arguments = Vec::with_capacity(order.len());
+        let mut keys = Vec::with_capacity(order.len());
+        for key in order {
+            let projected = Projected::Expression(key.expr.clone(), key.expr.ty().clone());
+            let key_argument = self.lowering.projection(projected, &self.scope);
+            let key_type = key_argument
+                .data_type(input_schema)
+                .map_err(OmniError::datafusion)?;
+            keys.push((key_type, key.descending, key.places_nulls_first()));
+            key_arguments.push(key_argument);
+        }
         let udaf = match (func, spec.accumulator) {
             (AggFunc::Count, Accumulator::Count) => count_udaf(),
             (AggFunc::Sum, Accumulator::ExactInteger) => {
@@ -546,7 +563,7 @@ impl<'l, 'a> Walk<'l, 'a> {
             (AggFunc::Max, Accumulator::Extremum) => max_udaf(),
             (AggFunc::Collect, Accumulator::List) => {
                 Arc::new(datafusion::logical_expr::AggregateUDF::from(
-                    CollectUdaf::new(data_type.clone(), result.clone()),
+                    CollectUdaf::ordered(data_type.clone(), result.clone(), keys),
                 ))
             }
             (AggFunc::Stddev, Accumulator::List) => {
@@ -587,7 +604,9 @@ impl<'l, 'a> Walk<'l, 'a> {
                 .into());
             }
         };
-        let aggregate = AggregateExprBuilder::new(udaf, vec![argument])
+        let mut arguments = vec![argument];
+        arguments.extend(key_arguments);
+        let aggregate = AggregateExprBuilder::new(udaf, arguments)
             .schema(Arc::clone(input_schema))
             .alias(name)
             .with_distinct(*distinct)
@@ -1326,7 +1345,17 @@ impl Lower for Walk<'_, '_> {
         let mut values = Vec::new();
         let mut references = Vec::new();
         for column in &read.columns {
-            match (&column.expr, column.ty.to_arrow()) {
+            // A nested column is typed as a returned one of its type is.
+            let data_type = if column.ty.is_nested() {
+                self.scope
+                    .ctx
+                    .declared_field(&column.column, &column.ty)
+                    .ok()
+                    .map(|field| field.data_type().clone())
+            } else {
+                column.ty.to_arrow()
+            };
+            match (&column.expr, data_type) {
                 (IRExpr::Variable(name, _), _) => references.push(name.clone()),
                 (expr, Some(data_type)) => values.push((
                     format!("{}.{}", read.values, column.column),
@@ -1591,6 +1620,7 @@ impl Lower for Walk<'_, '_> {
                     | IRExpr::Cast { .. }
                     | IRExpr::Neg { .. }
                     | IRExpr::Call { .. }
+                    | IRExpr::Record { .. }
                     | IRExpr::IsNull { .. },
                     Some(_),
                 ) => {
@@ -1611,6 +1641,7 @@ impl Lower for Walk<'_, '_> {
                     | IRExpr::Cast { .. }
                     | IRExpr::Neg { .. }
                     | IRExpr::Call { .. }
+                    | IRExpr::Record { .. }
                     | IRExpr::IsNull { .. },
                     None,
                 ) => {
@@ -1707,6 +1738,7 @@ impl Lower for Walk<'_, '_> {
                 | IRExpr::Cast { .. }
                 | IRExpr::Neg { .. }
                 | IRExpr::Call { .. }
+                | IRExpr::Record { .. }
                 | IRExpr::IsNull { .. } => {
                     return Err(OmniError::manifest_internal(
                         "the planned sort key is not a property or an alias".to_string(),
@@ -1903,6 +1935,7 @@ fn aggregate_argument(
         | IRExpr::Cast { .. }
         | IRExpr::Neg { .. }
         | IRExpr::Call { .. }
+        | IRExpr::Record { .. }
         | IRExpr::IsNull { .. } => Projected::Expression(arg.clone(), ty.clone()),
     }
 }
@@ -1951,6 +1984,7 @@ fn hidden_columns(
             | IRExpr::Cast { .. }
             | IRExpr::Neg { .. }
             | IRExpr::Call { .. }
+            | IRExpr::Record { .. }
             | IRExpr::IsNull { .. } => {
                 return Err(OmniError::manifest_internal(
                     "the planned sort key is not a property or an alias".to_string(),
@@ -2009,6 +2043,7 @@ fn computed_key(expr: &IRExpr) -> bool {
             | IRExpr::Cast { .. }
             | IRExpr::Neg { .. }
             | IRExpr::Call { .. }
+            | IRExpr::Record { .. }
             | IRExpr::IsNull { .. }
     )
 }

@@ -515,6 +515,27 @@ const CLOSURE: &[Row] = &[
         ],
     },
     Row {
+        surface: "Nested results",
+        texts: &[
+            (
+                "query q() { match { $p: Person } return { { name: $p.name, age: $p.age } as person } }",
+                Lowers,
+            ),
+            (
+                "query q() { match { $p: Person } return { $p.name, collect({ name: $f.name, age: $f.age }) { $f: Person, $p knows $f order { $f.age desc } limit 3 } as friends } }",
+                Lowers,
+            ),
+            (
+                "query q() { match { $p: Person } return { $p.name, collect($f) { $f: Person, $p knows $f } as friends, count { $f: Person, $p knows $f limit 2 } as some } }",
+                Lowers,
+            ),
+            (
+                "query q() { match { $p: Person, $p knows $f } return { $p.name, collect($f) as fs } }",
+                Lowers,
+            ),
+        ],
+    },
+    Row {
         surface: "Parameters",
         texts: &[
             (
@@ -820,13 +841,13 @@ fn every_refusal_of_the_shapers_is_pinned() {
 #[test]
 fn t86_is_at_the_construct() {
     let refused = |text: &str| outcome(text).expect_err("refused");
-    // A list of references, a later stage's, is refused at its return
-    // item.
-    let text =
-        "query q() { match { $p: Person, $p knows $f } return { $p.name, collect($f) as fs } }";
+    // A read that calls itself, stage Rec's, is refused at the element
+    // that draws the recursion.
+    let text = super::REACHABLE;
     let d = refused(text);
-    let item = u32::try_from(text.rfind("collect").unwrap() + 1).unwrap();
-    assert_eq!(d.position.map(|p| p.column), Some(item), "{d}");
+    let call = text.find("from union").unwrap();
+    let line = text[..call].matches('\n').count() as u32 + 1;
+    assert_eq!(d.position.map(|p| p.line), Some(line), "{d}");
 }
 
 /// Every group of a write selects on the write's one snapshot, so a group

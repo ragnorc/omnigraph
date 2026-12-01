@@ -860,6 +860,10 @@ fn property_ref(text: &str) -> Option<String> {
 }
 
 fn expression_type(text: &str) -> Option<String> {
+    // A nested value: a record, or a list of records, references or lists.
+    if let Some(ty) = crate::shape::parse_nested(text) {
+        return (ty.spelling() == text).then(|| text.to_string());
+    }
     let base = text.strip_suffix('?').unwrap_or(text);
     if base == "exact_integer" || base == "[exact_integer]" {
         return Some(text.to_string());
@@ -1189,8 +1193,10 @@ fn typed_node(value: &Value) -> Result<TypedNode, String> {
     let valid_arity = match op {
         "property" | "variable" | "param" | "literal" | "alias" | "count_rows" => args.is_empty(),
         "nearest" | "not" | "is_null" | "cast" | "neg" => args.len() == 1,
-        // The argument, then `percentile`'s fraction.
-        "aggregate" => (1..=2).contains(&args.len()),
+        // The argument, then `percentile`'s fraction, or `collect`'s order
+        // keys.
+        "aggregate" => !args.is_empty(),
+        "record" => !args.is_empty(),
         "lower" | "upper" | "trim" | "ltrim" | "rtrim" | "length" | "abs" | "floor" | "ceil"
         | "sqrt" | "exp" | "ln" | "log10" | "size" | "cast_value" => args.len() == 1,
         "left" | "right" | "round" | "power" => args.len() == 2,

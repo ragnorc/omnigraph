@@ -46,9 +46,45 @@ pub enum Ty {
         type_name: String,
         nullable: bool,
     },
+    /// A record value, `{ name: e, … }`, its fields in written order; a
+    /// literal builds one that is never null.
+    Record {
+        fields: Vec<(String, Ty)>,
+        nullable: bool,
+    },
+    /// A list of records, references or lists: what `collect` gathers of
+    /// such values. A list of scalars is a `Value` list; [`Ty::list_of`] is
+    /// the one constructor of both.
+    List {
+        element: Box<Ty>,
+        nullable: bool,
+    },
 }
 
 impl Ty {
+    /// The list of `element` values: a scalar's list is the `Value` list
+    /// the schema spells, any other element's a `List`.
+    pub fn list_of(element: Ty, nullable: bool) -> Self {
+        match element {
+            Self::Value(p) if !p.list => Self::Value(PropType {
+                scalar: p.scalar,
+                nullable,
+                list: true,
+                enum_values: None,
+            }),
+            other => Self::List {
+                element: Box::new(other),
+                nullable,
+            },
+        }
+    }
+
+    /// Whether the value is nested: a record, or a list of records,
+    /// references or lists.
+    pub fn is_nested(&self) -> bool {
+        matches!(self, Self::Record { .. } | Self::List { .. })
+    }
+
     pub fn scalar(scalar: ScalarType, nullable: bool) -> Self {
         Self::Value(PropType::scalar(scalar, nullable))
     }
@@ -56,7 +92,10 @@ impl Ty {
     pub fn nullable(&self) -> bool {
         match self {
             Self::Value(p) => p.nullable,
-            Self::Node { nullable, .. } | Self::Edge { nullable, .. } => *nullable,
+            Self::Node { nullable, .. }
+            | Self::Edge { nullable, .. }
+            | Self::Record { nullable, .. }
+            | Self::List { nullable, .. } => *nullable,
         }
     }
 
@@ -64,7 +103,10 @@ impl Ty {
         let mut out = self.clone();
         match &mut out {
             Self::Value(p) => p.nullable = nullable,
-            Self::Node { nullable: n, .. } | Self::Edge { nullable: n, .. } => *n = nullable,
+            Self::Node { nullable: n, .. }
+            | Self::Edge { nullable: n, .. }
+            | Self::Record { nullable: n, .. }
+            | Self::List { nullable: n, .. } => *n = nullable,
         }
         out
     }
@@ -76,7 +118,7 @@ impl Ty {
     pub fn as_value(&self) -> Option<&PropType> {
         match self {
             Self::Value(p) => Some(p),
-            Self::Node { .. } | Self::Edge { .. } => None,
+            Self::Node { .. } | Self::Edge { .. } | Self::Record { .. } | Self::List { .. } => None,
         }
     }
 
@@ -86,6 +128,13 @@ impl Ty {
             (Self::Value(a), Self::Value(b)) => a.scalar == b.scalar && a.list == b.list,
             (Self::Node { type_name: a, .. }, Self::Node { type_name: b, .. })
             | (Self::Edge { type_name: a, .. }, Self::Edge { type_name: b, .. }) => a == b,
+            (Self::Record { fields: a, .. }, Self::Record { fields: b, .. }) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .zip(b)
+                        .all(|((n, x), (m, y))| n == m && x.same_base(y))
+            }
+            (Self::List { element: a, .. }, Self::List { element: b, .. }) => a.same_base(b),
             _ => false,
         }
     }
@@ -95,6 +144,26 @@ impl Ty {
     /// when both are enums, and no member set when either is a plain value,
     /// so every value either side holds holds the join.
     pub fn joined(&self, other: &Self) -> Self {
+        // A record's fields and a list's element join field by field.
+        match (self, other) {
+            (Self::Record { fields: a, .. }, Self::Record { fields: b, .. }) => {
+                return Self::Record {
+                    fields: a
+                        .iter()
+                        .zip(b)
+                        .map(|((n, x), (_, y))| (n.clone(), x.joined(y)))
+                        .collect(),
+                    nullable: self.nullable() || other.nullable(),
+                };
+            }
+            (Self::List { element: a, .. }, Self::List { element: b, .. }) => {
+                return Self::List {
+                    element: Box::new(a.joined(b)),
+                    nullable: self.nullable() || other.nullable(),
+                };
+            }
+            _ => {}
+        }
         let mut out = self.with_nullable(self.nullable() || other.nullable());
         if let (Self::Value(p), Self::Value(q)) = (&mut out, other)
             && p.enum_values != q.enum_values
@@ -132,6 +201,17 @@ impl Ty {
                 type_name: type_name.clone(),
                 nullable: *nullable,
             },
+            Self::Record { fields, nullable } => ExprType::Record {
+                fields: fields
+                    .iter()
+                    .map(|(n, t)| (n.clone(), t.expr_type()))
+                    .collect(),
+                nullable: *nullable,
+            },
+            Self::List { element, nullable } => ExprType::List {
+                element: Box::new(element.expr_type()),
+                nullable: *nullable,
+            },
         }
     }
 
@@ -146,6 +226,20 @@ impl Ty {
                 type_name,
                 nullable,
             } => format!("edge {type_name}{}", if *nullable { "?" } else { "" }),
+            Self::Record { fields, nullable } => format!(
+                "{{ {} }}{}",
+                fields
+                    .iter()
+                    .map(|(n, t)| format!("{n}: {}", t.display()))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                if *nullable { "?" } else { "" }
+            ),
+            Self::List { element, nullable } => format!(
+                "[{}]{}",
+                element.display(),
+                if *nullable { "?" } else { "" }
+            ),
         }
     }
 }
@@ -189,6 +283,10 @@ pub struct Agg {
     /// `percentile`'s `p`, a numeric literal in [0, 1] or a declared
     /// numeric parameter; `None` for every other aggregate.
     pub fraction: Option<IRExpr>,
+    /// `collect`'s element order: a block's own `order` keys, the fixed
+    /// value order breaking their ties; empty for the value order alone and
+    /// for every other aggregate, whose value no order changes.
+    pub order: Vec<IROrdering>,
     pub ty: Ty,
 }
 

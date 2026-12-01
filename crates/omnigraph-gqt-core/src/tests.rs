@@ -2266,6 +2266,7 @@ mod result_contract {
                     },
                     result: ty(ScalarType::I64, true),
                 },
+                order: Vec::new(),
             },
             IRExpr::comparison(property(), CompOp::Eq, text()),
             IRExpr::Not(
@@ -2581,6 +2582,25 @@ mod shape_section {
         assert!(refusal("x", &text).contains(placement));
     }
 
+    /// A nested shape line spells a record, a list of records, references
+    /// or lists, and reads back to the type it spells.
+    #[test]
+    fn nested_shape_types_read_back_to_their_spelling() {
+        for text in [
+            "{ name: String, age: I32? }",
+            "[{ name: String, knows: [String] }]",
+            "[Person]",
+            "[edge Knows]",
+            "[[String]]",
+            "{ who: String, at: Company }?",
+        ] {
+            let ty = crate::shape::parse_nested(text).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!(ty.spelling(), text);
+        }
+        assert!(crate::shape::parse_nested("[String]").is_none());
+        assert!(crate::shape::parse_nested("String").is_none());
+    }
+
     #[test]
     fn shape_lines_accept_plain_and_dotted_names_and_every_pg_type_ref() {
         let parsed = lines(
@@ -2590,6 +2610,7 @@ mod shape_section {
             .iter()
             .map(|l| match &l.shape_type {
                 ShapeType::Scalar(t) => format!("{}: {}", l.name, t.display_name()),
+                ShapeType::Nested(t) => format!("{}: {}", l.name, t.spelling()),
                 ShapeType::Node {
                     type_name,
                     nullable,
@@ -2779,16 +2800,21 @@ mod shape_section {
             vec![Field::new("p", DataType::Struct(inner), false)],
             vec![column],
         );
-        let err = bless_shape_lines(&executed, &age_catalog()).unwrap_err();
-        assert!(
-            err.contains("column `p` is a struct that is no node type's object"),
-            "{err}"
+        // A struct that is no node type's object is a record.
+        assert_eq!(
+            bless_shape_lines(&executed, &age_catalog()).unwrap(),
+            ["p: { id: String }"]
         );
         let msg = mismatch(&lines("p: String"), &executed).unwrap();
         assert!(
             msg.contains("expected String, the executor returned Struct"),
             "{msg}"
         );
+        // An Arrow type with no `.pg` spelling is refused.
+        let column: ArrayRef = Arc::new(arrow_array::Int8Array::from(vec![1i8]));
+        let executed = result(vec![Field::new("p", DataType::Int8, false)], vec![column]);
+        let err = bless_shape_lines(&executed, &age_catalog()).unwrap_err();
+        assert!(err.contains("column `p` has Arrow type"), "{err}");
     }
 
     #[tokio::test]

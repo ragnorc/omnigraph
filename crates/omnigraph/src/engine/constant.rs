@@ -60,6 +60,7 @@ pub(crate) fn evaluate_constant(expr: &IRExpr, params: &ParamMap) -> Result<Lite
             | IRExpr::Cast { .. }
             | IRExpr::IsNull { .. }
             | IRExpr::Neg { .. }
+            | IRExpr::Record { .. }
             | IRExpr::Call { .. } => {
                 return Err(OmniError::manifest_internal(
                     "Blob constant is not a URI leaf",
@@ -272,6 +273,7 @@ fn constant_nodes(expr: &IRExpr) -> std::collections::HashMap<*const IRExpr, boo
             | IRExpr::Nearest { .. }
             | IRExpr::Variable(_, _)
             | IRExpr::Aggregate { .. }
+            | IRExpr::Record { .. }
             | IRExpr::AliasRef(_, _) => false,
         };
         constant.insert(node as *const IRExpr, value);
@@ -336,6 +338,13 @@ fn fold_with(
                     .collect::<Result<_>>()?,
                 ty: ty.clone(),
             },
+            IRExpr::Record { fields, ty } => IRExpr::Record {
+                fields: fields
+                    .iter()
+                    .map(|(name, value)| Ok((name.clone(), fold_with(value, params, constant)?)))
+                    .collect::<Result<_>>()?,
+                ty: ty.clone(),
+            },
             IRExpr::PropAccess { .. }
             | IRExpr::Nearest { .. }
             | IRExpr::Variable(_, _)
@@ -374,6 +383,7 @@ pub(super) fn is_constant(expr: &IRExpr) -> bool {
             | IRExpr::Nearest { .. }
             | IRExpr::Variable(_, _)
             | IRExpr::Aggregate { .. }
+            | IRExpr::Record { .. }
             | IRExpr::AliasRef(_, _) => false,
         }
     })

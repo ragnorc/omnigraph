@@ -443,7 +443,24 @@ fn write_skeleton(
                     out.push(',');
                     write_skeleton(p, reads, lets, out);
                 }
+                if let IRExpr::Aggregate { order, .. } = e {
+                    for key in order {
+                        let _ = write!(out, ",{}:", key.descending);
+                        write_skeleton(&key.expr, reads, lets, out);
+                    }
+                }
                 out.push(')');
+            }
+            IRExpr::Record { fields, .. } => {
+                out.push('{');
+                for (i, (name, value)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    let _ = write!(out, "{name}:");
+                    write_skeleton(value, reads, lets, out);
+                }
+                out.push('}');
             }
             IRExpr::Binary {
                 left, op, right, ..

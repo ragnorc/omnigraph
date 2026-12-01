@@ -1,0 +1,141 @@
+# issue: none
+# notes: What nested results leave out is refused with a named code, never read another way:
+# notes: Cypher's map projection, with the record it spells as the fix; GraphQL's nested braces,
+# notes: with the record and `collect` block form as the note; indexing, slicing and comprehending
+# notes: a list, and unnesting it into rows (a list is built with `collect` and tested with `in`);
+# notes: a record that names a field twice; `order` or `limit` on an `optional` or inside the
+# notes: `match` braces; a record-typed parameter, which no client binds; `in`, a comparison and a
+# notes: numeric aggregate over records; a relation as a column; and a bare name as a block's
+# notes: order key, which a block has no return to alias.
+
+--- runner
+timeout_ms: 10000
+environments:
+  - target: omnigraph-engine
+    storage: local-filesystem
+
+--- schema
+node Person {
+    handle: String @key
+    name: String
+    age: I32?
+    tags: [String]?
+}
+edge Knows: Person -> Person
+
+--- seed
+{"type":"Person","data":{"handle":"ann","name":"Ann","age":30}}
+
+--- query
+query q() {
+    match { $p: Person }
+    return { $p { .name, .age } }
+}
+
+--- expect error: parse error: Q014: `$p { .name }` is Cypher's map projection; GQ writes the record `{ name: $p.name }`
+
+--- query
+query q() {
+    match { $p: Person }
+    return { $p { name, friends { name } } }
+}
+
+--- expect error: parse error: Q014: braces after `$p` select nothing in GQ: a record is written `{ name: $p.name }`, and a nested list is
+
+--- query
+query q() {
+    match { $p: Person }
+    return { $p.tags[0] as first }
+}
+
+--- expect error: parse error: Q022: a list is not indexed or sliced: it is tested with `in`, and a block with `order` and `limit` gathers
+
+--- query
+query q() {
+    match { $p: Person }
+    return { [t in $p.tags | upper(t)] as tags }
+}
+
+--- expect error: parse error: Q022: a list is not mapped or filtered element by element: gather the values wanted from their rows with a
+
+--- query
+query q() {
+    match { $p: Person, unwind $p.tags as $t }
+    return { $t }
+}
+
+--- expect error: parse error: Q012: `unwind … as $x` is not GQ: `let` names one value and `from` draws rows from a relation; a list has n
+
+--- query
+query q() {
+    match { $p: Person }
+    return { { name: $p.name, name: $p.handle } as card }
+}
+
+--- expect error: type error: T94: the record names the field `name` twice; each field is named once
+
+--- query
+query q() {
+    match { $p: Person, optional { $f: Person, $p knows $f order { $f.age } limit 1 } }
+    return { $p.name }
+}
+
+--- expect error: parse error: Q020: an `optional` has no `order` or `limit`: it keeps every match of each outer row; draw ordered, cut ro
+
+--- query
+query q() {
+    match { $p: Person order { $p.age } }
+    return { $p.name }
+}
+
+--- expect error: parse error: Q020: `order` and `limit` follow `return`, not the `match` braces
+
+--- query
+query q($r: { name: String }) {
+    match { $p: Person }
+    return { $p.name }
+}
+
+--- expect error: parse error: Q023: the parameter `$r` is typed as a record; a parameter is a scalar or a list of scalars, and a record i
+
+--- query
+query q() {
+    match { $p: Person }
+    where { age: 30 } in collect({ age: $f.age }) { $f: Person, $p knows $f }
+    return { $p.name }
+}
+
+--- expect error: type error: T7: `in` tests membership in a list of scalars; the right side is [{ age: I32? }]
+
+--- query
+query q() {
+    match { $p: Person }
+    return { sum({ age: $p.age }) as total }
+}
+
+--- expect error: type error: T8: sum takes a scalar, got { age: I32? }; `collect` gathers records and lists
+
+--- query
+query q() {
+    match { $p: Person }
+    where { age: $p.age } = { age: 30 }
+    return { $p.name }
+}
+
+--- expect error: type error: T7: cannot compare { age: I32? } with { age: I64 }
+
+--- query
+query q() {
+    match { $p: Person, let $r = { match { $f: Person, $p knows $f } return { $f } } }
+    return { $r }
+}
+
+--- expect error: type error: T69: `$r` is a relation; a scalar is read here
+
+--- query
+query q() {
+    match { $p: Person }
+    return { collect($f.name) { $f: Person, $p knows $f order { age } } as names }
+}
+
+--- expect error: type error: T42: a block's order key reads its rows; the bare name `age` names no return item in a block

@@ -110,6 +110,30 @@ pub(super) fn negate(values: &ArrayRef) -> Result<ArrayRef> {
 
 /// A scalar registry row over its evaluated arguments.
 pub(super) fn call(func: ScalarFunc, args: &[ArrayRef], ty: &ExprType) -> Result<ArrayRef> {
+    // A record's branches meet in the declared type: one record's field may
+    // be nullable where the other's is not, which Arrow's struct types tell
+    // apart.
+    let joined;
+    let args = if matches!(func, ScalarFunc::If | ScalarFunc::Coalesce)
+        && ty.is_nested()
+        && let Some(target) = ty.to_arrow()
+    {
+        let skip = usize::from(func == ScalarFunc::If);
+        joined = args
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                if i < skip || a.data_type() == &target {
+                    Ok(Arc::clone(a))
+                } else {
+                    arrow_cast::cast(a, &target).map_err(OmniError::arrow_internal)
+                }
+            })
+            .collect::<Result<Vec<_>>>()?;
+        joined.as_slice()
+    } else {
+        args
+    };
     match (func, args) {
         (ScalarFunc::If, [cond, then, otherwise]) => {
             let cond = cond

@@ -1651,6 +1651,14 @@ fn walk_expr(expr: &Expr, params: &[Param], needs_indices: &mut bool) -> Result<
             if let Some(arg) = &block.arg {
                 walk_expr(arg, params, needs_indices)?;
             }
+            for key in &block.order {
+                walk_expr(&key.expr, params, needs_indices)?;
+            }
+        }
+        Expr::Record { fields, .. } => {
+            for (_, value) in fields {
+                walk_expr(value, params, needs_indices)?;
+            }
         }
         Expr::Arith { left, right, .. }
         | Expr::Compare { left, right, .. }
