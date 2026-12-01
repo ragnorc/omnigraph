@@ -248,4 +248,4 @@ Step 3 alone is 16 of 54 LISTs, 4 per table, flat in commits. By the code, step 
 | L-cleanup-table-inventory-reads | `og-audit-L-cleanup-table-inventory-reads` | Not promoted (priority 3). Related, not covering: #1095, #1380, PR #1404. |
 | O-delete-prefix-stream | `og-audit-O-delete-prefix-stream` | Not promoted (priority 4). Related: #1252 (collector only, closed). |
 | L-index-dir-listed-delete | `og-audit-L-index-dir-listed-delete` | Not promoted (priority 4). Asked for in the #1252 closing comment. |
-| #1386 recheck | — | Evidence comment on #1386: items 2 and 4 fixed, items 1, 3 and 5 hold |
+| #1386 recheck | — | [Evidence comment on #1386](https://github.com/ModernRelay/omnigraph/issues/1386#issuecomment-7309953013): items 2 and 4 fixed, items 1, 3 and 5 hold |
