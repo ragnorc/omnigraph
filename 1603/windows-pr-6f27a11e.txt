@@ -1,0 +1,11 @@
+# Windows Local Roots job, PR #1603 at 6f27a11e (run 46598751054? see below)
+# source: https://github.com/ModernRelay/omnigraph/actions/runs/46598751147
+test result: ok. 184 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.66s
+test read_through::tests::reads_fall_through_and_writes_stay_in_the_clone_root ... FAILED
+test read_through::tests::differential_probe::differential_probe_read_through_against_a_plain_store ... FAILED
+test tests::contract_suite_local ... FAILED
+test tests::local_exists_is_object_semantics_for_directories ... FAILED
+test binding::tests::a_scoped_captured_s3_adapter_retries_a_timed_out_head ... FAILED
+test binding::tests::a_scoped_captured_s3_adapter_retries_a_timed_out_head ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 164 filtered out; finished in 0.52s
+test result: FAILED. 160 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.83s

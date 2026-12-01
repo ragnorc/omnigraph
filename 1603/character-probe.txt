@@ -1,0 +1,32 @@
+$ probe: init, branch create, load at ./w/a<c>b/g.omni; files outside the root; copy reads the branch (PR head 07c3dbec)
+[ ] stray=[] copy=[feat main ] err=0
+[!] stray=[] copy=[feat main ] err=0
+[$] stray=[] copy=[feat main ] err=0
+[&] stray=[] copy=[feat main ] err=0
+['] stray=[] copy=[feat main ] err=0
+[(] stray=[] copy=[feat main ] err=0
+[)] stray=[] copy=[feat main ] err=0
+[*] stray=[] copy=[feat main ] err=0
+[+] stray=[] copy=[feat main ] err=0
+[,] stray=[] copy=[feat main ] err=0
+[;] stray=[] copy=[feat main ] err=0
+[=] stray=[] copy=[feat main ] err=0
+[@] stray=[] copy=[feat main ] err=0
+[[] stray=[./a%5Bb ] copy=[feat main ] err=0
+[]] stray=[./a%5Db ] copy=[feat main ] err=0
+[^] stray=[./a%5Eb ] copy=[feat main ] err=0
+[`] stray=[./a%60b ] copy=[feat main ] err=0
+[{] stray=[./a%7Bb ] copy=[feat main ] err=0
+[}] stray=[./a%7Db ] copy=[feat main ] err=0
+[~] stray=[./a%7Eb ] copy=[feat main ] err=0
+[|] stray=[./a%7Cb ] copy=[feat main ] err=0
+[#] stray=[./a%23b ] copy=[feat main ] err=0
+[%] stray=[./a%25b ] copy=[feat main ] err=0
+[é] stray=[./a%C3%A9b ] copy=[feat main ] err=0
+[日] stray=[./a%E6%97%A5b ] copy=[feat main ] err=0
+[:] stray=[] copy=[feat main ] err=0
+["] stray=[./a%22b ] copy=[feat main ] err=0
+[<] stray=[./a%3Cb ] copy=[feat main ] err=0
+[>] stray=[./a%3Eb ] copy=[feat main ] err=0
+[\] stray=[./a ./a%5Cb ] copy=[feat main ] err=0
+[?] stray=[] copy=[no graph at '/tmp/probe/w/copy/g.omni': it holds no __manifest; create one with `omnigraph init` disposition: {"effects":"none","action":"fix"} ] err=1

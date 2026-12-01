@@ -1,0 +1,8 @@
+$ cargo test -p omnigraph-cluster --lib -- issue_907
+test tests::storage_root_file_uri_relocates_the_cluster_issue_907 ... ok
+test tests::plan_and_apply_follow_a_config_dir_path_with_uri_delimiters_issue_907 ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 187 filtered out; finished in 0.17s
+$ cargo test -p omnigraph-engine --test integration -- issue_1538
+test branching::a_root_whose_path_has_a_question_mark_is_refused_before_any_write_issue_1538 ... ok
+test branching::a_branch_keeps_every_file_under_a_root_whose_name_a_url_would_escape_issue_1538 ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 733 filtered out; finished in 1.24s
