@@ -11092,6 +11092,111 @@ async fn rfc_0067_cleanup_keeps_a_live_aged_detached_write() {
     );
 }
 
+/// Issue #1619: a write parked after staging its data files and before its
+/// detached commit has no manifest naming those files, so a `cleanup` whose
+/// host sees them as older than the seven-day orphan rule deletes them. The
+/// write must then refuse; if it is acknowledged, the head it published must
+/// read. On main the write is acknowledged and the head's Person table names
+/// a data file that no longer exists.
+// contract: E4, reclaim:1
+#[tokio::test]
+#[serial]
+async fn cleanup_beside_a_staged_write_never_acknowledges_a_lost_file_issue_1619() {
+    let _scenario = FailScenario::setup();
+    let dir = tempfile::tempdir().unwrap();
+    let db = init_and_load(&dir).await;
+    let person_uri = node_table_uri(&db, "Person").await;
+    let graph_uri = dir.path().to_str().unwrap().to_string();
+    let data_dir = std::path::Path::new(&person_uri).join("data");
+    let old_data: std::collections::BTreeSet<_> = std::fs::read_dir(&data_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    let staged_names = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let _observe = {
+        let staged_names = std::sync::Arc::clone(&staged_names);
+        catalog::MUTATION_POST_STAGE_PRE_EFFECT_GATE.observe(move || {
+            // Age only this writer's staged data files past the orphan rule:
+            // a stalled writer or a cleanup host whose clock runs ahead.
+            for file in std::fs::read_dir(&data_dir).unwrap() {
+                let file = file.unwrap();
+                if !old_data.contains(&file.file_name()) && file.path().is_file() {
+                    staged_names.lock().unwrap().push(file.file_name());
+                    std::fs::File::open(file.path())
+                        .unwrap()
+                        .set_times(
+                            std::fs::FileTimes::new()
+                                .set_modified(std::time::SystemTime::UNIX_EPOCH),
+                        )
+                        .unwrap();
+                }
+            }
+            assert!(
+                !staged_names.lock().unwrap().is_empty(),
+                "the write must have staged a data file before the seam"
+            );
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "rfc_0067_external_cleanup_process",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env("OMNIGRAPH_RFC0067_CLEANUP_URI", &graph_uri)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "cleanup child: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        })
+    };
+    let outcome = mutate_main(
+        &db,
+        MUTATION_QUERIES,
+        "insert_person",
+        &mixed_params(&[("$name", "staged-in-flight")], &[("$age", 42)]),
+    )
+    .await;
+    let staged = staged_names.lock().unwrap().clone();
+    let deleted: Vec<_> = staged
+        .iter()
+        .filter(|name| {
+            !std::path::Path::new(&person_uri)
+                .join("data")
+                .join(name)
+                .exists()
+        })
+        .collect();
+    if outcome.is_err() {
+        // Refusing is the contract when the staged effects are gone.
+        return;
+    }
+    let reopened = Omnigraph::open_read_only(dir.path().to_str().unwrap())
+        .await
+        .unwrap();
+    let snapshot = reopened
+        .snapshot_of(ReadTarget::branch("main"))
+        .await
+        .unwrap();
+    let scanned: Result<Vec<RecordBatch>, String> = match snapshot.open_dataset("node:Person").await
+    {
+        Ok(dataset) => match dataset.scan().try_into_stream().await {
+            Ok(stream) => futures::TryStreamExt::try_collect(stream)
+                .await
+                .map_err(|e| e.to_string()),
+            Err(error) => Err(error.to_string()),
+        },
+        Err(error) => Err(error.to_string()),
+    };
+    assert!(
+        scanned.is_ok(),
+        "an acknowledged write left a head that does not read; cleanup deleted \
+         its staged data files {deleted:?}: {scanned:?}"
+    );
+}
+
 /// RFC 0067 ambiguity read-back: when the `__manifest` merge-insert commits
 /// durably but its acknowledgement is lost, the write is already graph-visible,
 /// so the publisher must recognize it as success rather than returning an
