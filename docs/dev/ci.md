@@ -166,7 +166,11 @@ engine-versus-reference laws and the `formal_` tests with
 reaches no Lean verdict fails. The workflow runs on a pull request or a push
 to `main` that touches `formal/**`, `crates/**`, the Cargo manifests, the
 toolchain pin, `.cargo/**` or the workflow itself. It is not a required
-context and has no `merge_group` trigger.
+context and has no `merge_group` trigger. Observed on 2026-12-01, with no
+Rust cache to read: `Lean Proofs` 31 s, of which the Lean build is about
+10 s; `Lean Oracle Law` 27 min 40 s, of which 25 min 51 s is the cold build
+of the GQT test binary and 13 s the laws. Its 90-minute budget covers that
+build three times over.
 
 `Cross-Version Comparison` (`cross_version` in `ci.yml`) runs wherever
 `run_gqt` is true and blocks `main` through `CI Gate`. It builds the GQT runner

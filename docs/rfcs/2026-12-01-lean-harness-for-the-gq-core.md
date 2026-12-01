@@ -142,8 +142,8 @@ targets, each six hours a day.
 - *Avoid:* a hand-written decoder that skips unknown fields
   (`CedarProto/Expr.lean:972-1029`): a constructor added in Rust decodes to a
   default, and nothing pins the two constructor sets. An undocumented JSON
-  AST, which they abandoned for protobuf (PR #488). Skipping unmodelled cases
-  by matching error text (`cedar-drt/src/tests.rs:55`, open since 2023). A
+  AST, which they abandoned for protobuf (cedar-spec pull request 488).
+  Skipping unmodelled cases by matching error text (`cedar-drt/src/tests.rs:55`, open since 2023). A
   build with no `sorry` or axiom gate. Linking through environment variables
   and a dynamic `libleanshared` (`set_env_vars.sh`). Uncached Lean rebuilds
   in every job at about eight minutes each.
