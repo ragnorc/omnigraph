@@ -1,4 +1,4 @@
-# Windows Local Roots job, PR #1603 at 6f27a11e (run 46598751054? see below)
+# Windows Local Roots job, PR #1603 at 6f27a11e
 # source: https://github.com/ModernRelay/omnigraph/actions/runs/46598751147
 test result: ok. 184 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.66s
 test read_through::tests::reads_fall_through_and_writes_stay_in_the_clone_root ... FAILED
