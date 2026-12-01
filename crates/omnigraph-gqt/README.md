@@ -792,7 +792,11 @@ are ordered lists. A mismatch prints the whole explain document.
 checks the named output's aggregate function, input type, accumulator,
 overflow rule and result type. Accumulators are `count`, `exact_integer`,
 `float64` and `extremum`; overflow rules are `round_to_nearest` and `error`.
-Types use shape syntax, node type names or `exact_integer`. A type's `?`
+Types use shape syntax, reference spellings or `exact_integer`. A reference
+column, in a shape line and here alike, is spelled by the compiler's one
+reference grammar (`omnigraph_compiler::types::parse_reference_type`): a node
+type's name (`Person`), several node types joined by `|` or an interface's
+name, or `edge` and its types (`edge Knows|Likes`). A type's `?`
 declares nullability here; a shape line's `?` describes observed null cells.
 An unfiltered count-only query can use `MetadataCount`, which has no aggregate
 specification and does not satisfy an `aggregate` line.

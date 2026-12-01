@@ -158,7 +158,8 @@ ranking runs alone: a `nearest` arm fills its `k` from its population, gate
 and ladder included; `distance` and `bm25` are exact. Identical arms (same
 population, property and query), arms that rank two different bindings, or
 fewer than 2 or more than 16 arms are refused (`T75`). Each arm ranks its
-distinct targets from 1 (ties to the smaller ID); a target scores the sum,
+distinct targets from 1 (ties to the smaller identity under the tie rule: the
+ID); a target scores the sum,
 in written order, over the arms that selected it of `weight / (k + rank)`
 (`k` 1 to 1000000, default 60; one weight in `(0, 1000000]` per arm, default
 1.0, another length `T75`, out of range `T71`), so `weights: [1.0, 3.0]` lets

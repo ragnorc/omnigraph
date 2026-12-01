@@ -238,7 +238,7 @@ only when they can change the order. A `limit` with no `order` cuts this order
 alone: `limit 2` returns the two smallest ids, not a scan's first rows, and
 reads every match, at the cost of a sorted `limit`. On ungrouped,
 non-DISTINCT rows an order key need not be projected, as in `order { $p.age > 30 }`. A reference key sorts by identity:
-`$p` by `$p.@id`, a multi-type edge by its type, then `@id`, returned whole or not; an identity's type compares by its stable type id, which a rename keeps, so a rename never reorders rows (`order { $e.@type }` orders the name, a `String`). Over grouped rows,
+`$p` by `$p.@id`, a column whose type spans several types (an edge selection of several edge types) by its type, then `@id`, returned whole or not; an identity's type compares by its stable type id, which a rename keeps, so a rename never reorders rows (`order { $e.@type }` orders the name, a `String`). Over grouped rows,
 an aggregated or DISTINCT return, an order key must be a return item or its
 alias (`T42`): `count($d)` after `return { count($d) as deals }`.
 
@@ -334,7 +334,8 @@ For every query that compiles successfully, JSON output includes an
 
 - `result` lists projected fields in return order. Each field has `name`,
   the result column (`p.name`, or the alias), `kind`, and `nullable`; list fields also have `item_kind`, and vectors
-  have `vector_dim`.
+  have `vector_dim`. A node or edge column (`kind` `object`) has `reference_type`, spelled as explain and GQT
+  shapes spell it: `Person`, `edge Knows`, `edge Knows|Likes`.
 - `reads` conservatively lists every node or edge type the query may inspect.
 - `writes` lists every node or edge type the query may change and is empty
   for a read query.
@@ -345,6 +346,5 @@ the spellings `string`, `bool`, `int`, `bigint`, `float`, `date`,
 `datetime`, `blob`, `vector`, `list`, and `object`. A parse or type
 error has no `operation` descriptor.
 
-A mutation target appears in both `reads` and `writes`. An edge insert also
-reads its endpoint node types, and a node delete includes incident edge types
-that its cascade may remove.
+A mutation target appears in both `reads` and `writes`. An edge insert also reads
+its endpoint node types, and a node delete its cascade's incident edge types.

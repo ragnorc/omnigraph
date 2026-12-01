@@ -337,7 +337,9 @@ Blob and Vector properties. Project `$p.@id` for just the identity or
 `$p.embedding` for a vector; Blob values require the Blob API. `return { $k }`
 over an edge binding returns its edge object:
 `{"@id":"e1","@src":"alice","@dst":"bob","since":2020}`, with `@type` after
-`@dst` when the binding selects several edge types (`$k:(knows | likes)`), then
+`@dst` when the binding selects several edge types (`$k:(knows | likes)`; an
+object carries `@type` exactly when its column's type is not a single node or
+edge type, so `$k:(knows | knows)` and every node object carry none), then
 the properties every selected type declares, Blob and Vector left out. A node
 or edge an `optional` introduces is left out of a row it did not match.
 
