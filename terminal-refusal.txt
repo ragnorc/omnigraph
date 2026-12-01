@@ -1,0 +1,11 @@
+$ omnigraph init --schema s.pg ./g.omni
+initialized ./g.omni
+$ ls -l big.jsonl   # 5 MB of non-JSON bytes
+-rw-r--r-- 1 root root 5000000 Dec  1 23:45 big.jsonl
+$ OMNIGRAPH_LOAD_SOURCE_MAX_BYTES=1048576 omnigraph load --mode merge --data big.jsonl --target ./g.omni
+target ./g.omni (inline): direct graph /tmp/demo1/g.omni; requested=/tmp/demo1/g.omni; provider=Local; branch=main
+resource limit exceeded for load_source_bytes: actual 5000000, limit 1048576; the limit is the `load_source_max_bytes` setting (default 32 MiB; set it with OMNIGRAPH_LOAD_SOURCE_MAX_BYTES or `--set load_source_max_bytes=<bytes>`, a served load only up to its server's ceiling); to load more, split the input, or load a CSV object with `load csv "<uri>" into <type> mode overwrite`
+disposition: {"effects":"none","action":"fix"}
+exit=1
+(eval):7: command not found: bc
+elapsed:  s (debug build)
