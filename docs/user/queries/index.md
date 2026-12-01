@@ -112,7 +112,7 @@ any scalar of the outer row or another block's value (`count { … } >=
 $p.quota`), by the [comparison rules](#boolean-expressions-and-nulls), and
 under `or` or `not` a block is a Boolean operand like any other. A block is
 also a value, `let $n = count { … }` or `count { … } as n` in `return`, one
-per outer row; `collect($q.name) { … }` is the list of its values, `[]` with none. Its argument is a scalar expression in the block's scope: numeric for
+per outer row; `collect($q.name) { … }` is the list of its values, `[]` with none, and a block's own `order` and `limit` cut its rows per outer row ([nested results](nested.md)). Its argument is a scalar expression in the block's scope (`collect`'s any value): numeric for
 `sum`, `avg`, `stddev` and `percentile`; numeric, `String`, `Bool`, `Date` or `DateTime` for `min` and
 `max`, as in `return`. With no matches `count` is `0` and the others are null.
 
@@ -204,9 +204,9 @@ refused (`T25`).
 Integer `sum` accumulates exactly in 128 bits and rounds once to `F64`, and integer `avg` divides that total once. A float `sum` is the exact sum of its values rounded once to `F64`, and a float `avg` that
 exact sum divided once by the count, so row order never changes either: `1e16`, `1.0` and `-1e16` sum to `1.0` in any order; a total beyond `F64` is `E3`. `min` and `max` accept numeric, `String`, `Bool`,
 `Date`, or `DateTime` columns and keep their type (false before true, dates chronologically).
-`collect(x)` is a group's non-null values as a `[T]` list in the value order (`-0.0` before `0.0`),
-`collect(distinct x)` without repeats, held in `query_memory_bytes` as it grows; a reference
-argument is `T86`. With no matches, an aggregate-only return gives one row (`count` 0, `collect`
+`collect(x)` is a group's non-null values as a `[T]` list, in the value order (`-0.0` before `0.0`) when no
+block `order` names one, `x` any value ([nested results](nested.md)), `collect(distinct x)` without repeats,
+held in `query_memory_bytes` as it grows. With no matches, an aggregate-only return gives one row (`count` 0, `collect`
 `[]`, the rest null); a return that also projects a group value gives no rows.
 
 A bare node returns one object with `@id` and every property except `Blob` and
@@ -293,7 +293,7 @@ its own. The spellings a consumer sees:
 - `F32` prints at 32-bit width (`0.99`) and `F64` at 64-bit width; integral
   floats carry `.0`; magnitudes from 1e10 up or below 1e-5 take exponent form
   (`1.0e20`, `1.0e-7`); a non-finite computed value is `null`.
-- `Vector(N)` and list properties are JSON arrays.
+- `Vector(N)` and lists are JSON arrays; a record is an object ([nested results](nested.md)).
 
 Send a 64-bit integer above 2^53 as a decimal string, so a client that parses
 JSON through a double keeps every digit. On input, a JSON number for an `F64`

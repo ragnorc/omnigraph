@@ -1,1 +1,1 @@
-- `collect(x)` gathers a group's non-null values into a list in value order (`collect(distinct x)` drops repeats) in `return` and as a block value.
+- `collect(x)` gathers a group's non-null values into a list (`collect(distinct x)` drops repeats) in `return` and as a block value, in value order unless the block names its own `order`.
