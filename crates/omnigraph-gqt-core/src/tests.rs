@@ -2800,16 +2800,21 @@ mod shape_section {
             vec![Field::new("p", DataType::Struct(inner), false)],
             vec![column],
         );
-        let err = bless_shape_lines(&executed, &age_catalog()).unwrap_err();
-        assert!(
-            err.contains("column `p` is a struct that is no node type's object"),
-            "{err}"
+        // A struct that is no node type's object is a record.
+        assert_eq!(
+            bless_shape_lines(&executed, &age_catalog()).unwrap(),
+            ["p: { id: String }"]
         );
         let msg = mismatch(&lines("p: String"), &executed).unwrap();
         assert!(
             msg.contains("expected String, the executor returned Struct"),
             "{msg}"
         );
+        // An Arrow type with no `.pg` spelling is refused.
+        let column: ArrayRef = Arc::new(arrow_array::Int8Array::from(vec![1i8]));
+        let executed = result(vec![Field::new("p", DataType::Int8, false)], vec![column]);
+        let err = bless_shape_lines(&executed, &age_catalog()).unwrap_err();
+        assert!(err.contains("column `p` has Arrow type"), "{err}");
     }
 
     #[tokio::test]
