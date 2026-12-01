@@ -1,0 +1,12 @@
+# omnigraph-server, 1.5M-row unindexed 'contains' scan, 12 closed-loop clients, 10 s, 32-core host, debug build
+# refused = HTTP 429 from the compute permit pool (clients back off 50 ms)
+unbudgeted (default)               clients=12 ok= 144 refused=   0 error=0 qps=  14.0 avg_cores=22.16 peak_threads=114 budget=None pools={'tokio_workers': 32, 'lance_cpu': 30,
+OMNIGRAPH_CPU_THREADS=8            clients=12 ok= 112 refused= 768 error=0 qps=  10.5 avg_cores= 9.83 peak_threads= 51 budget=8 pools={'tokio_workers': 8, 'lance_cpu': 6, 'lan
+OMNIGRAPH_CPU_THREADS=4            clients=12 ok=  48 refused=1544 error=0 qps=   4.6 avg_cores= 4.29 peak_threads= 33 budget=4 pools={'tokio_workers': 4, 'lance_cpu': 2, 'lan
+OMNIGRAPH_CPU_THREADS=2            clients=12 ok=  22 refused=1931 error=0 qps=   2.0 avg_cores= 2.09 peak_threads= 27 budget=2 pools={'tokio_workers': 2, 'lance_cpu': 1, 'lan
+unbudgeted (default)               clients=12 ok= 144 refused=   0 error=0 qps=  14.2 avg_cores=22.08 peak_threads=106 budget=None pools={'tokio_workers': 32, 'lance_cpu': 30,
+OMNIGRAPH_CPU_THREADS=8            clients=12 ok= 104 refused= 740 error=0 qps=   9.8 avg_cores= 9.29 peak_threads= 56 budget=8 pools={'tokio_workers': 8, 'lance_cpu': 6, 'lan
+OMNIGRAPH_CPU_THREADS=4            clients=12 ok=  48 refused=1545 error=0 qps=   4.6 avg_cores= 4.32 peak_threads= 37 budget=4 pools={'tokio_workers': 4, 'lance_cpu': 2, 'lan
+OMNIGRAPH_CPU_THREADS=2            clients=12 ok=  20 refused=1934 error=0 qps=   2.0 avg_cores= 2.12 peak_threads= 29 budget=2 pools={'tokio_workers': 2, 'lance_cpu': 1, 'lan
+OMNIGRAPH_CPU_THREADS=4, 4 clients clients= 4 ok=  48 refused=   0 error=0 qps=   4.6 avg_cores= 4.21 peak_threads= 40 budget=4 pools={'tokio_workers': 4, 'lance_cpu': 2, 'lan
+unbudgeted, 4 clients              clients= 4 ok=  56 refused=   0 error=0 qps=   5.6 avg_cores= 5.02 peak_threads= 71 budget=None pools={'tokio_workers': 32, 'lance_cpu': 30,
