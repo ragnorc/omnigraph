@@ -12,3 +12,10 @@ Delete this branch after review.
   binding law with the Lean oracle at the gate and nightly breadths and
   without an oracle, the open disagreements by kind, and the three `hunt:`
   tests failing as their notes say.
+- `lean-harness/binding-before-shared-binder.png`, `.txt`, `known-before.tsv`:
+  the binding law and its 95 known lines (2,522 cells) before the rebase, and
+  the first run on the shared binder, which cleared 2,520 cells and showed the
+  reference now refusing the two undeclared-argument cells the engine did.
+- `lean-harness/binding-after-shared-binder.png`, `.txt`, `known-after.tsv`:
+  after the binder fix (`0a5cffa3`): the bless run dropping every line, the
+  Lean build, and every law with the oracle at both breadths.

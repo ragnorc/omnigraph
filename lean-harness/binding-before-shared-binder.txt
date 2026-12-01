@@ -1,0 +1,19 @@
+$ git show 04010f5e:crates/omnigraph-gqt/tests/integration/law_binding/known.tsv | count lines and cells by kind   # before the rebase
+1 lines, 2 cells: engine refuses
+30 lines, 84 cells: reference binds another value
+64 lines, 2436 cells: reference accepts
+
+$ cargo test ... law_binding::every_reader_binds_arguments_as_the_table_does   # before: e996613d, base 9f74a097, with the Lean oracle
+the binding law: 64 declarations, 49 shapes, 12500 cases (4426 the table accepts, 8074 it refuses); verdicts that agree with the table: engine on 12372 of 12500, lean on 12500 of 12500, reference on 5454 of 12500; where every reader binds, 8512 of 8596 row sets hold the value the table binds; 2522 cells hold an open disagreement
+test law_binding::every_reader_binds_arguments_as_the_table_does ... ok
+the binding law: 64 declarations, 49 shapes, 50000 cases (17704 the table accepts, 32296 it refuses); verdicts that agree with the table: engine on 49488 of 50000, lean on 50000 of 50000, reference on 21816 of 50000; where every reader binds, 34048 of 34384 row sets hold the value the table binds; 2522 cells hold an open disagreement
+test law_binding::every_reader_binds_arguments_as_the_table_does_at_nightly_breadth ... ok
+
+$ cargo test ... law_binding::every_reader_binds_arguments_as_the_table_does   # rebased on 81227746 (shared binder), before the binder fix, without bless
+the binding law: 64 declarations, 49 shapes, 12500 cases (4426 the table accepts, 8074 it refuses); verdicts that agree with the table: engine on 12372 of 12500, lean on 12500 of 12500, reference on 12372 of 12500; where every reader binds, 8596 of 8596 row sets hold the value the table binds; 4 cells hold an open disagreement
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 68 filtered out; finished in 100.10s
+NEW	reference refuses	(an undeclared argument)	sub_millisecond_datetime
+NEW	reference refuses	(an undeclared argument)	timed_date
+GONE: 2520 cells
+   2436 reference accepts
+     84 reference binds another value

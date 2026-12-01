@@ -1,0 +1,43 @@
+$ git log --oneline -1 0a5cffa3   # the binder fix, now on gq3/phase-0-front-end under df4197a0
+0a5cffa37 fix(compiler): judge only declared arguments in the shared binder
+
+$ OMNIGRAPH_GQ_BLESS=1 cargo test ... law_binding::every_reader_binds_arguments_as_the_table_does   # rebased on 0a5cffa3, with the Lean oracle
+the binding law: 64 declarations, 49 shapes, 12500 cases (4426 the table accepts, 8074 it refuses); verdicts that agree with the table: engine on 12500 of 12500, lean on 12500 of 12500, reference on 12500 of 12500; where every reader binds, 8852 of 8852 row sets hold the value the table binds; 0 cells hold an open disagreement
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 68 filtered out; finished in 96.00s
+
+$ git diff --stat ... law_binding/known.tsv; grep -vc "^#" known.tsv
+ law_binding/known.tsv | 95 lines removed
+0 lines
+
+$ cd formal && lake build --wfail   # the exact float sum and E7 included
+info: GQ/Audit.lean:75:0: audited 2993 declarations of 20 modules: no `sorry`, no `axiom`, no `native_decide`; axioms used: [Quot.sound,
+ Classical.choice,
+ propext]
+Build completed successfully (69 jobs).
+
+$ OMNIGRAPH_FORMAL_ORACLE=... OMNIGRAPH_FORMAL_REQUIRE=1 cargo test -p omnigraph-gqt --test integration -- law_engine_reference:: law_binding:: formal_ --include-ignored
+test formal_reference::lean_equals_the_reference_on_a_recursion_through_a_cycle ... ok
+test formal_reference::lean_equals_the_reference_on_a_call_of_a_declared_read ... ok
+test law_engine_reference::a_zero_cosine_query_vector_is_refused_over_an_empty_population ... FAILED
+test law_engine_reference::a_from_that_can_fail_runs_after_the_triples_written_before_it ... FAILED
+test law_engine_reference::a_return_block_that_can_fail_runs_on_the_rows_the_where_keeps ... FAILED
+test law_engine_reference::an_argument_of_another_kind_is_refused_by_every_reader ... ok
+test law_engine_reference::an_uncorrelated_from_that_can_fail_runs_beside_an_empty_triple ... FAILED
+test law_engine_reference::a_let_block_that_can_fail_runs_before_a_later_empty_triple ... FAILED
+test law_engine_reference::an_optional_that_can_fail_after_a_correlated_union_keeps_its_destination ... ok
+test law_engine_reference::limit_zero_evaluates_a_return_item_that_can_fail ... ok
+test formal_witnesses::every_lean_witness_is_a_current_gqt_case ... ok
+test law_engine_reference::engine_equals_reference_on_generated_placements ... ok
+one argument replaced: the binding table refuses the arguments of 66 reads, and every reader with no open disagreement there refused them; it accepts those of 76, judged as reads; 0 verdicts were left to the binding law's open disagreements
+law 1: the Lean specification agreed with the reference on 908 of 1608 judgments and does not evaluate the other 700 yet
+test law_engine_reference::engine_equals_reference_on_generated_reads ... ok
+the binding law: 64 declarations, 49 shapes, 12500 cases (4426 the table accepts, 8074 it refuses); verdicts that agree with the table: engine on 12500 of 12500, lean on 12500 of 12500, reference on 12500 of 12500; where every reader binds, 8852 of 8852 row sets hold the value the table binds; 0 cells hold an open disagreement
+test law_binding::every_reader_binds_arguments_as_the_table_does ... ok
+test law_engine_reference::engine_equals_reference_on_generated_placements_at_nightly_breadth ... ok
+the binding law: 64 declarations, 49 shapes, 50000 cases (17704 the table accepts, 32296 it refuses); verdicts that agree with the table: engine on 50000 of 50000, lean on 50000 of 50000, reference on 50000 of 50000; where every reader binds, 35408 of 35408 row sets hold the value the table binds; 0 cells hold an open disagreement
+test law_binding::every_reader_binds_arguments_as_the_table_does_at_nightly_breadth ... ok
+one argument replaced: the binding table refuses the arguments of 685 reads, and every reader with no open disagreement there refused them; it accepts those of 1084, judged as reads; 0 verdicts were left to the binding law's open disagreements
+law 1: the Lean specification agreed with the reference on 11906 of 18935 judgments and does not evaluate the other 7029 yet
+test law_engine_reference::engine_equals_reference_on_generated_reads_at_nightly_breadth ... ok
+test result: FAILED. 12 passed; 5 failed; 0 ignored; 0 measured; 49 filtered out; finished in 402.94s
+(the five FAILED are the base branch's own hunt: tests, ignored in CI)
