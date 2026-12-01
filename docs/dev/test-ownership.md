@@ -273,8 +273,8 @@ fail when fewer than a quarter of their judgments reach a Lean verdict.
 `law_binding/accepted.tsv` is derived: `OMNIGRAPH_GQ_BLESS=1` on
 `law_binding::` with an oracle rewrites it from the Lean rule, and its diff
 is the change to the rule. `law_binding/known.tsv` is not: a line is added by
-hand with its defect described in the file's header, and the same variable
-only drops the lines that no longer occur.
+hand with its defect described in the file's header, and the same run only
+drops the lines that no longer occur.
 
 The `formal_*.gqt` cases are derived: `OMNIGRAPH_GQ_BLESS=1` on
 `formal_witnesses::` rewrites them from the witnesses, and the corpus runs

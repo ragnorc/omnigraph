@@ -35,8 +35,8 @@
 //! * `law_binding/known.tsv`: the disagreements that are known and open,
 //!   each cell named. The law fails on a disagreement the file does not
 //!   name, and on a named one that no longer occurs. Nothing writes a new
-//!   line to it: `OMNIGRAPH_GQ_BLESS=1` only drops the lines that no longer
-//!   occur, so a fixed reader takes its lines with it.
+//!   line to it: `OMNIGRAPH_GQ_BLESS=1` with an oracle only drops the lines
+//!   that no longer occur, so a fixed reader takes its lines with it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -513,7 +513,9 @@ fn run_binding_law(draws: u32) {
     let (seen, known) = (cells(&observed), cells(&attributed));
     let new: Vec<&String> = seen.difference(&known).collect();
     let resolved: Vec<&String> = known.difference(&seen).collect();
-    if new.is_empty() && !resolved.is_empty() && bless {
+    // Only a run with an oracle observes every kind of line, so only it
+    // rewrites the file.
+    if lean && bless && new.is_empty() && !resolved.is_empty() {
         write_table(KNOWN, &pinned.known_header, &observed, &[]);
         return;
     }
@@ -521,7 +523,8 @@ fn run_binding_law(draws: u32) {
         new.is_empty() && resolved.is_empty(),
         "the binding law's disagreements are not the known ones ({KNOWN}).\n{} new, each a \
          reader that binds otherwise than the table (OMNIGRAPH_LAW_TRACE=1 prints each \
-         case):\n{}\n{} no longer occur, so their entries must go ({}=1 drops them):\n{}",
+         case):\n{}\n{} no longer occur, so their entries must go ({}=1 with a Lean oracle \
+         drops them):\n{}",
         new.len(),
         new.iter()
             .map(|cell| format!("NEW\t{cell}\n"))
