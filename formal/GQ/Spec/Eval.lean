@@ -1,4 +1,5 @@
 import GQ.Spec.Expr
+import GQ.Spec.ExactSum
 
 /-!
 The operators (the GQ 3 RFC, section 2, "Operators"): `eval` computes a term's
@@ -146,22 +147,25 @@ def opProject (item : Row → Expr → Except Error Value) (items : List (String
 
 /-! ### Group -/
 
-/-- The sum of an aggregate's values: exact over integers and rounded once,
-left to right over floats. -/
-def sumValues (kernels : Kernels) (values : List Value) : Except Error UInt64 :=
-  match values.mapM (fun v => match v with | .int i => some i | _ => none) with
-  | some ints => kernels.floatOfInt false ints.sum
-  | none => do
-    match (← mapExcept kernels.asFloat values).mapM id with
-    | some (first :: rest) =>
-      rest.foldlM (fun total v => kernels.floatArith false .add total v) first
-    | some [] => kernels.floatOfInt false 0
-    | none => unsupported "a sum of a value that is not a number"
+/-- The exact sum of an aggregate's values divided by `count`, rounded once
+to `F64` (`GQ.Spec.ExactSum`): the sum with `count = 1`, the mean with the
+number of values. A total past the `F64` range is `E3`. -/
+def roundedTotal (values : List Value) (count : Nat) : Except Error UInt64 := do
+  let units ← values.mapM fun v => match v with
+    | .int i => pure (i * unitScale)
+    | .float bits => match Bits.units bits with
+      | some u => pure u
+      | none => unsupported "a sum of a float that is not finite"
+    | _ => unsupported "a sum of a value that is not a number"
+  let negativeZerosOnly := values.all fun v => v == .float Bits.signBit
+  match roundTotal units.sum count negativeZerosOnly with
+  | .finite bits => pure bits
+  | .overflow => .error (.runtime .nonFinite "a float total is not finite")
 
 /-- One aggregate over a group's rows: `count` with no argument counts rows;
 every other aggregate reads the argument's non-null values, each once under
 `distinct`. -/
-def aggregate (kernels : Kernels) (arg : Row → Expr → Except Error Value) (agg : Agg)
+def aggregate (arg : Row → Expr → Except Error Value) (agg : Agg)
     (rows : List Row) : Except Error Value :=
   match agg.arg with
   | none => pure (.int rows.length)
@@ -177,13 +181,10 @@ def aggregate (kernels : Kernels) (arg : Row → Expr → Except Error Value) (a
       | some atoms => pure (.list atoms)
       | none => unsupported "a `collect` of a list"
     | .sum =>
-      if values.isEmpty then pure .null else do pure (.float (← sumValues kernels values))
+      if values.isEmpty then pure .null else do pure (.float (← roundedTotal values 1))
     | .avg =>
       if values.isEmpty then pure .null
-      else do
-        let total ← sumValues kernels values
-        pure (.float (← kernels.floatArith false .div total
-          (← kernels.floatOfInt false values.length)))
+      else do pure (.float (← roundedTotal values values.length))
     | .min =>
       pure ((values.mergeSort fun a b => (Value.cmp a b).isLE).head?.getD .null)
     | .max =>
@@ -205,7 +206,7 @@ def groupKeys (keyless : Bool) (keyValues : List (List Value)) : List (List Valu
 /-- `Group`: one row per distinct key tuple, null a key value like any other;
 with no keys exactly one row, over empty input too. Each row holds the key
 values, then the aggregates over the group's rows. -/
-def opGroup (kernels : Kernels) (expr : Row → Expr → Except Error Value)
+def opGroup (expr : Row → Expr → Except Error Value)
     (keys : List (String × Expr)) (aggs : List (String × Agg)) (rows : List Row) :
     Except Error (List Row) :=
   match mapExcept (fun row => mapExcept (fun key => expr row key.2) keys) rows with
@@ -213,7 +214,7 @@ def opGroup (kernels : Kernels) (expr : Row → Expr → Except Error Value)
   | .ok keyValues =>
     mapExcept (fun key =>
       match mapExcept (fun agg =>
-          aggregate kernels expr agg.2 (groupMembers keyValues rows key)) aggs with
+          aggregate expr agg.2 (groupMembers keyValues rows key)) aggs with
       | .error e => .error e
       | .ok cells => .ok ((keys.map (·.1)).zip key ++ (aggs.map (·.1)).zip cells))
       (groupKeys keys.isEmpty keyValues)
@@ -312,14 +313,16 @@ def alignRow (names : List String) (row : Row) : Except Error Row :=
 /-! ### Fix -/
 
 /-- Naive iteration to a fixpoint over sets: each round adds the rows the
-body derives that the relation does not hold, until a round adds none. -/
-def fixLoop (step : List Row → Except Error (List Row)) :
+body derives that the relation does not hold, until a round adds none. A
+round past the declared budget is `E7`; past the evaluator's own bound on an
+undeclared one, `unsupported`. -/
+def fixLoop (step : List Row → Except Error (List Row)) (overrun : Error) :
     Nat → List Row → Except Error (List Row)
-  | 0, _ => unsupported "a fixpoint that needs more rounds than its budget"
+  | 0, _ => .error overrun
   | fuel + 1, current => do
     let next ← step current
     let merged := next.foldl (fun acc r => if r ∈ acc then acc else acc ++ [r]) current
-    if merged.length = current.length then pure current else fixLoop step fuel merged
+    if merged.length = current.length then pure current else fixLoop step overrun fuel merged
 
 /-- The rounds a recursion with no declared budget may take. -/
 def defaultRounds : Nat := 1000
@@ -344,7 +347,7 @@ def eval (ctx : Ctx) (env : Row) : Term → Except Error (List Row)
   | .project input items keep _ => do
     opProject (fun row e => evalExpr ctx.scope row env e) items keep (← eval ctx env input)
   | .group input keys aggs => do
-    opGroup ctx.scope.kernels (fun row e => evalExpr ctx.scope row env e) keys aggs
+    opGroup (fun row e => evalExpr ctx.scope row env e) keys aggs
       (← eval ctx env input)
   | .correlate outer inner _ => do
     let rows ← eval ctx env outer
@@ -363,6 +366,9 @@ def eval (ctx : Ctx) (env : Row) : Term → Except Error (List Row)
   | .fix name body rounds lattice =>
     if lattice.isEmpty then
       fixLoop (fun current => eval { ctx with recs := (name, current) :: ctx.recs } env body)
+        (match rounds with
+          | some _ => .runtime .rounds "a recursion did not reach its fixpoint within its round budget"
+          | none => .unsupported "a fixpoint that needs more rounds than the evaluator's bound")
         (rounds.getD defaultRounds) []
     else unsupported "a recursion over a `min` or `max` column, which stage Rec adds"
   | .recRef name _ => pure (((ctx.recs.find? (·.1 == name)).map (·.2)).getD [])

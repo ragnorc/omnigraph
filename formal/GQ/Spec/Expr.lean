@@ -27,6 +27,9 @@ inductive RuntimeCode where
   | domain
   /-- `E6`: a value a `cast` does not convert. -/
   | cast
+  /-- `E7`: a recursion whose declared round budget ran out before its
+  fixpoint. -/
+  | rounds
   deriving DecidableEq, Repr, Inhabited
 
 def RuntimeCode.code : RuntimeCode → String
@@ -35,6 +38,7 @@ def RuntimeCode.code : RuntimeCode → String
   | .nonFinite => "E3"
   | .domain => "E5"
   | .cast => "E6"
+  | .rounds => "E7"
 
 /-- Why an evaluation returned no rows. -/
 inductive Error where

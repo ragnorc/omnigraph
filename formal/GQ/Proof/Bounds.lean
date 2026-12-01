@@ -86,9 +86,9 @@ theorem groupKeys_keyless {keyValues : List (List Value)} (h : ∀ key ∈ keyVa
 
 /-- `Group` returns at most one row per input row, `≤ |R|`, and one row over
 empty input when it has no keys. -/
-theorem opGroup_length_le {kernels : Kernels} {expr : Row → Expr → Except Error Value}
+theorem opGroup_length_le {expr : Row → Expr → Except Error Value}
     {keys : List (String × Expr)} {aggs : List (String × Agg)} {rows out : List Row}
-    (h : opGroup kernels expr keys aggs rows = .ok out) : out.length ≤ max rows.length 1 := by
+    (h : opGroup expr keys aggs rows = .ok out) : out.length ≤ max rows.length 1 := by
   unfold opGroup at h
   split at h
   · cases h
@@ -97,9 +97,9 @@ theorem opGroup_length_le {kernels : Kernels} {expr : Row → Expr → Except Er
     exact groupKeys_length_le _ _
 
 /-- `Group` with no keys returns exactly one row. -/
-theorem opGroup_keyless_length {kernels : Kernels} {expr : Row → Expr → Except Error Value}
+theorem opGroup_keyless_length {expr : Row → Expr → Except Error Value}
     {aggs : List (String × Agg)} {rows out : List Row}
-    (h : opGroup kernels expr [] aggs rows = .ok out) : out.length = 1 := by
+    (h : opGroup expr [] aggs rows = .ok out) : out.length = 1 := by
   unfold opGroup at h
   split at h
   · cases h
