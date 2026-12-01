@@ -133,6 +133,24 @@ pub(crate) fn resolve_traversal(
             for name in rest {
                 let edge = lookup_traversal_edge(catalog, name)?;
                 if seen.insert(edge.name.clone()) {
+                    // An alternation whose members reach different node types
+                    // at an unbound end is refused by a message of its own,
+                    // apart from a bound end's type mismatch, so the stage
+                    // that lets an end hold several node types changes this
+                    // message's cases alone.
+                    if dst.is_none()
+                        && let Ok((_, _, reached)) =
+                            resolve_member(edge, traversal, Some(&src_type), None)
+                        && reached != dst_type
+                    {
+                        return Err(CompilerError::typed(
+                            T5,
+                            format!(
+                                "the edge alternation reaches more than one node type at `${}` (`{dst_type}` and `{reached}`); every member of an alternation reaches one node type at each end",
+                                traversal.dst
+                            ),
+                        ));
+                    }
                     let (member, _, _) =
                         resolve_member(edge, traversal, Some(&src_type), Some(&dst_type))?;
                     members.push(member);

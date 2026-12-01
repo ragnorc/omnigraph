@@ -6063,19 +6063,30 @@ impl Ctx<'_> {
                             Ty::Value(_) => false,
                         };
                         if !admitted {
+                            // The forms a later stage adds are refused each
+                            // with a message of its own, and the meta-fields
+                            // a binding has are listed in the fix, never the
+                            // message, so a message stays exact as the list
+                            // grows (section 5).
                             let fields = match &ty {
-                                Ty::Node { .. } => "its meta-fields are `@id`",
+                                Ty::Node { .. } => "a node binding's meta-field is `@id`",
                                 Ty::Edge { .. } => {
-                                    "its meta-fields are `@id`, `@src`, `@dst` and `@type`"
+                                    "an edge binding's meta-fields are `@id`, `@src`, `@dst` and `@type`"
                                 }
                                 Ty::Value(_) => "a value has no meta-fields",
                             };
-                            return Err(err(
-                                T6,
-                                format!(
-                                    "binding `${variable}` has no meta-field `{property}`; {fields}"
+                            let message = match (&ty, field) {
+                                (Ty::Node { type_name, .. }, "type") => format!(
+                                    "node binding `${variable}` matches one node type, `{type_name}`, so it has no `@type`"
                                 ),
-                            ));
+                                (Ty::Node { .. } | Ty::Edge { .. }, "type_id") => format!(
+                                    "binding `${variable}` has no `@type_id`: this release does not support a stable type id as a value yet"
+                                ),
+                                _ => {
+                                    format!("binding `${variable}` has no meta-field `{property}`")
+                                }
+                            };
+                            return Err(err_fix(T6, message, fields));
                         }
                         SExpr::new(
                             SKind::Meta {

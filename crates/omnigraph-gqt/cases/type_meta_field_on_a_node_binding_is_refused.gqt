@@ -33,4 +33,4 @@ query node_type() {
     return { $x.@type }
 }
 
---- expect error: type error: T6: binding `$x` has no meta-field `@type`; its meta-fields are `@id`
+--- expect error: type error: T6: node binding `$x` matches one node type, `Person`, so it has no `@type`

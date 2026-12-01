@@ -3203,7 +3203,7 @@ fn every_form_polymorphism_adds_is_refused_at_its_construct() {
             "this release does not support a union binding `$x: A | B` yet",
         ),
         (
-            "query q() { match { $x: $t } return { $x.name } }",
+            "query q() { match { $x: $t } return { $x.@id } }",
             "Q015",
             (25, "$"),
             "this release does not support a type-variable binding `$x: $t` yet",
@@ -3212,13 +3212,13 @@ fn every_form_polymorphism_adds_is_refused_at_its_construct() {
             "query q() { match { $x: Person } return { $x.@type } }",
             "T6",
             (43, "$x.@type"),
-            "binding `$x` has no meta-field `@type`",
+            "node binding `$x` matches one node type, `Person`, so it has no `@type`",
         ),
         (
             "query q() { match { $x: Person } return { $x.@type_id } }",
             "T6",
             (43, "$x.@type_id"),
-            "binding `$x` has no meta-field `@type_id`",
+            "binding `$x` has no `@type_id`: this release does not support a stable type id as a value yet",
         ),
         (
             "query q() { match { from union({ match { $x: Person } return { $x } }, { match { $x: Company } return { $x } }) } return { $x.name } }",
@@ -3230,7 +3230,7 @@ fn every_form_polymorphism_adds_is_refused_at_its_construct() {
             "query q() { match { $p: Person, $p (knows | worksAt) $y } return { $y.name } }",
             "T5",
             (33, "$p (knows | worksAt) $y"),
-            "endpoint `$y` resolves to type `Person` but edge `WorksAt` expects `Company`",
+            "the edge alternation reaches more than one node type at `$y` (`Person` and `Company`); every member of an alternation reaches one node type at each end",
         ),
     ];
     for (source, code, at, message) in rows {
