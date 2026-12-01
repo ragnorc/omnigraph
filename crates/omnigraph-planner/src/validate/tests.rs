@@ -80,6 +80,7 @@ impl Fixture {
                 name,
                 NodeTypeSpec {
                     table: TableRef::dataset(format!("node:{name}"), format!("node/{name}"), None),
+                    members: vec![name.clone()],
                     version: Some(1),
                     columns: catalog.system_columns,
                     schema: Arc::clone(&node_type.arrow_schema),

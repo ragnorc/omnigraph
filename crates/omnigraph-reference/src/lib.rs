@@ -1467,13 +1467,7 @@ impl<'a> Interpreter<'a> {
             .map(str::to_string)
     }
 
-    fn bm25(
-        &self,
-        corpus_type: &str,
-        property: &str,
-        lex: &LexicalQuery,
-        env: &Row,
-    ) -> R<Bm25> {
+    fn bm25(&self, corpus_type: &str, property: &str, lex: &LexicalQuery, env: &Row) -> R<Bm25> {
         let text = match self.expr(&lex.text, &Vec::new(), env)? {
             Value::Str(s) => s,
             other => return Err(Refusal::Input(format!("a lexical query is {other:?}"))),

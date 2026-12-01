@@ -1427,7 +1427,10 @@ fn a_bm25_corpus_is_the_type_its_score_records() {
         .run(&read)
         .unwrap()
         .0;
-    assert_eq!(unchanged, vec![json!({"d.slug": "d2"}), json!({"d.slug": "d1"})]);
+    assert_eq!(
+        unchanged,
+        vec![json!({"d.slug": "d2"}), json!({"d.slug": "d1"})]
+    );
     assert!(retarget(&mut read.term, "Note"));
     let refused = Interpreter::new(&catalog, &graph, &HashMap::new())
         .run(&read)

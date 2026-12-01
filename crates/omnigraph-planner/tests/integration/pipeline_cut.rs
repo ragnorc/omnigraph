@@ -112,6 +112,7 @@ fn multi_input_samples(plan: &mut PhysicalPlan) -> Vec<PhysicalNode> {
                 arm(leaf(plan), ArmRank::Ordered),
             ],
             target: "d".to_string(),
+            target_type: "Doc".to_string(),
             k: None,
             weights: None,
             partition: None,

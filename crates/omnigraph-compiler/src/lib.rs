@@ -4,6 +4,7 @@ pub mod budget;
 pub mod catalog;
 pub mod error;
 pub mod exact_sum;
+pub mod identity;
 pub mod ir;
 pub mod json_output;
 pub mod lint;

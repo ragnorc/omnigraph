@@ -460,6 +460,17 @@ pub enum ExprType {
 impl ExprType {
     /// An edge reference whose selector holds several edge types: its
     /// identity is its type and its id, not its id alone.
+    /// Whether a reference's static type spans more than one node or edge
+    /// type ([`crate::identity::spans_several_types`]); `None` for a value.
+    pub fn spans_several_types(&self) -> Option<bool> {
+        match self {
+            Self::Node { type_name, .. } | Self::Edge { type_name, .. } => {
+                Some(crate::identity::spans_several_types(type_name))
+            }
+            Self::Value { .. } | Self::ExactInteger { .. } => None,
+        }
+    }
+
     pub fn selects_several_edge_types(&self) -> bool {
         matches!(self, Self::Edge { type_name, .. } if type_name.contains('|'))
     }

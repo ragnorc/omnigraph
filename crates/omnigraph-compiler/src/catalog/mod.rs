@@ -278,6 +278,39 @@ impl EdgeType {
 }
 
 impl Catalog {
+    /// The members of the object `return { $x }` projects for a node column
+    /// whose static type is `type_name`, each with the column of the
+    /// binding's rows it reads: `@id`, then `@type` where the type spans
+    /// several node types ([`crate::identity::object_carries_type`], the rule
+    /// edge objects follow too), then the declared properties except Blob
+    /// and Vector. Every node column of this release has one node type, so
+    /// its object carries no `@type`; a static type of several node types
+    /// has no object here yet (`None`), as an unknown type has none.
+    pub fn node_object_members(&self, type_name: &str) -> Option<Vec<(String, Field)>> {
+        if crate::identity::object_carries_type(type_name) {
+            return None;
+        }
+        Some(
+            self.query_node_type(type_name)?
+                .node_object_members()
+                .map(|(member, field)| (member.to_string(), field.as_ref().clone()))
+                .collect(),
+        )
+    }
+
+    /// The Arrow fields of [`Self::node_object_members`]' object, each under
+    /// its member name.
+    pub fn node_object_fields(&self, type_name: &str) -> Option<arrow_schema::Fields> {
+        Some(
+            self.node_object_members(type_name)?
+                .into_iter()
+                .map(|(member, field)| {
+                    Field::new(member, field.data_type().clone(), field.is_nullable())
+                })
+                .collect(),
+        )
+    }
+
     pub fn lookup_edge_by_name(&self, name: &str) -> Option<&EdgeType> {
         if let Some(et) = self.edge_types.get(name) {
             return Some(et);
@@ -319,7 +352,7 @@ impl Catalog {
                 Field::new(columns.dst, DataType::Utf8, false),
             ),
         ];
-        if names.len() > 1 {
+        if crate::identity::object_carries_type(type_name) {
             members.push((
                 crate::traversal::EDGE_TYPE_META.to_string(),
                 Field::new(crate::traversal::EDGE_TYPE_COLUMN, DataType::Utf8, false),

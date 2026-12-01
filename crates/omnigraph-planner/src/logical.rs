@@ -173,8 +173,43 @@ pub struct ColumnRef {
     pub property: Option<String>,
 }
 
-pub const IDENTITY_MEMBER: &str = "@id";
-pub use omnigraph_compiler::traversal::EDGE_TYPE_META as EDGE_TYPE_MEMBER;
+pub use omnigraph_compiler::identity::ID_MEMBER as IDENTITY_MEMBER;
+pub use omnigraph_compiler::identity::TYPE_MEMBER as EDGE_TYPE_MEMBER;
+
+/// The one type a table holds, from its key (`node:Person`, `edge:Knows`):
+/// the members of a scan of one table.
+pub fn table_members(table: &TableRef) -> Vec<String> {
+    let key = &table.type_key;
+    vec![
+        key.strip_prefix("node:")
+            .or_else(|| key.strip_prefix("edge:"))
+            .unwrap_or(key)
+            .to_string(),
+    ]
+}
+
+/// The tie rule's identity columns of the reference `binding`, each with the
+/// physical column that holds it: [`omnigraph_compiler::identity`]'s one
+/// rule (its type where its static type spans several types, then its id),
+/// the type read from `~edge_type` and the id from `id_column`. The
+/// optimizer and the plan validator both read identities here.
+pub fn identity_columns(
+    binding: &str,
+    spans_several_types: bool,
+    id_column: &str,
+) -> Vec<(ColumnRef, String)> {
+    omnigraph_compiler::identity::identity_members(spans_several_types)
+        .iter()
+        .map(|member| {
+            let physical = if *member == IDENTITY_MEMBER {
+                id_column
+            } else {
+                omnigraph_compiler::traversal::EDGE_TYPE_COLUMN
+            };
+            (ColumnRef::property(binding, member), physical.to_string())
+        })
+        .collect()
+}
 
 /// A sort's declared metadata keys, such as `$p.@id` or `$e.@type`.
 pub fn tiebreak_text(columns: &[ColumnRef]) -> Vec<String> {
@@ -403,6 +438,12 @@ pub struct ScanSpec {
     pub filter: Option<Predicate>,
     /// The GQ `match` variable this scan binds; `None` on a diff or merge side.
     pub binding: Option<String>,
+    /// The node or edge types whose rows the scan reads, in stable type id
+    /// order: today the one type its table holds. A scan whose static type
+    /// spans several types names each member, so the plan names the tables
+    /// it reads, and the tie rule reads its identity's type part from this
+    /// list's length ([`identity_columns`]).
+    pub members: Vec<String>,
     /// The filter the join above this scan fills at run time, when the
     /// physical plan chose one; always `None` on a logical scan.
     pub runtime_filter: Option<RuntimeFilterSpec>,
@@ -688,6 +729,9 @@ pub enum LogicalNode {
     Fuse {
         arms: Vec<FuseInput>,
         target: String,
+        /// The target column's static type, whose identity under the tie
+        /// rule ([`identity_columns`]) keys the fused targets.
+        target_type: String,
         k: Option<IRExpr>,
         weights: Option<IRExpr>,
         reads: Vec<ColumnRef>,
@@ -1330,6 +1374,7 @@ impl LogicalPlan {
                 LogicalNode::Fuse {
                     arms,
                     target,
+                    target_type,
                     k,
                     weights,
                     reads,
@@ -1338,6 +1383,7 @@ impl LogicalPlan {
                     let mut value = json!({
                         "node": "Fuse",
                         "target": target,
+                        "target_type": target_type,
                         "arms": arms.iter().map(|arm| arm.rank.name()).collect::<Vec<_>>(),
                         "typed_k": k.as_ref().map(crate::typed::expr),
                         "typed_weights": weights.as_ref().map(crate::typed::expr),
@@ -1384,6 +1430,10 @@ pub(crate) fn scan_json(name: &str, spec: &ScanSpec) -> Value {
             "node": name,
             "binding": binding,
             "table": spec.table.type_key,
+            // The types whose rows the scan reads, in stable type id order:
+            // one today; a scan whose static type spans several types names
+            // each, in this one field.
+            "members": spec.members,
             "source": spec.table.source.name(),
             "version": spec.version,
             "projection": spec.projection,

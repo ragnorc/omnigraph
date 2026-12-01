@@ -26,7 +26,7 @@ use super::requirements::{
 };
 use super::{AcceptInput, ValidationError};
 use crate::cost::AntiJoinStrategy;
-use crate::logical::{ColumnRef, EDGE_TYPE_MEMBER, IDENTITY_MEMBER};
+use crate::logical::ColumnRef;
 use crate::optimizer::{arm_score, contains_aggregate, derived_order};
 use crate::physical::{
     NodeId, OverfetchRung, PhysicalNode, PhysicalPlan, RankScope, RankedAccess, score_kind_name,
@@ -485,6 +485,7 @@ impl Requirements {
         let Some(PhysicalNode::Fuse {
             arms,
             target,
+            target_type,
             k,
             weights,
             ..
@@ -540,7 +541,7 @@ impl Requirements {
                     ),
                 ));
             }
-            check_arm_order(plan, arm, target)?;
+            check_arm_order(plan, arm, target, target_type)?;
             required.check_scope(plan, arm.input, false, input, budget)?;
             nodes.extend(plan.subtree(arm.input));
         }
@@ -1891,13 +1892,9 @@ impl Requirements {
             return Ok(());
         }
         let columns = input.catalog.system_columns;
-        let keyed = |column: &ColumnRef| {
-            let physical = match column.property.as_deref() {
-                Some(IDENTITY_MEMBER) => columns.id,
-                Some(EDGE_TYPE_MEMBER) => omnigraph_compiler::traversal::EDGE_TYPE_COLUMN,
-                Some(value) => value,
-                None => return false,
-            };
+        // A tie column a written key already orders, by the physical column
+        // the identity rule reads it from.
+        let keyed = |column: &ColumnRef, physical: &str| {
             order_by.iter().any(|key| {
                 matches!(named_expr(&self.returns, &key.expr), IRExpr::PropAccess { variable, property, .. }
                     if *variable == column.binding && property == physical)
@@ -1910,18 +1907,26 @@ impl Requirements {
         let mut expected = Vec::new();
         for column in named.into_iter().chain(rest) {
             match column {
-                TieColumn::Identity { binding, selected } => {
-                    if *selected {
-                        expected.push(ColumnRef::property(binding, EDGE_TYPE_MEMBER));
-                    }
-                    expected.push(ColumnRef::property(binding, IDENTITY_MEMBER));
+                TieColumn::Identity {
+                    binding,
+                    several_types,
+                } => {
+                    expected.extend(crate::logical::identity_columns(
+                        binding,
+                        *several_types,
+                        columns.id,
+                    ));
                 }
                 TieColumn::Value { binding, column } => {
-                    expected.push(ColumnRef::property(binding, column));
+                    expected.push((ColumnRef::property(binding, column), column.clone()));
                 }
             }
         }
-        expected.retain(|column| !keyed(column));
+        let expected: Vec<ColumnRef> = expected
+            .into_iter()
+            .filter(|(column, physical)| !keyed(column, physical))
+            .map(|(column, _)| column)
+            .collect();
         if tiebreak != expected.as_slice() {
             return Err(ValidationError::violated(
                 "order",
@@ -2034,6 +2039,7 @@ fn check_window(
     if let Some(PhysicalNode::Fuse {
         arms,
         target,
+        target_type,
         partition,
         ..
     }) = plan.node(inner)
@@ -2063,7 +2069,7 @@ fn check_window(
         for arm in arms {
             match partition {
                 Some(_) => check_partitioned_arm_order(plan, arm, target)?,
-                None => check_arm_order(plan, arm, target)?,
+                None => check_arm_order(plan, arm, target, target_type)?,
             }
         }
     }
@@ -2169,7 +2175,16 @@ fn check_arm_order(
     plan: &PhysicalPlan,
     arm: &crate::physical::FuseArm,
     target: &str,
+    target_type: &str,
 ) -> Result<(), ValidationError> {
+    // The target's identity under the tie rule, the one rule the optimizer
+    // orders the arm by.
+    let identity: Vec<ColumnRef> = omnigraph_compiler::identity::identity_members(
+        omnigraph_compiler::identity::spans_several_types(target_type),
+    )
+    .iter()
+    .map(|member| ColumnRef::property(target, member))
+    .collect();
     let refused = |detail: String| Err(ValidationError::violated("search identity", detail));
     let score = arm_score(target, arm.rank);
     let ordered = match (arm.rank, plan.node(arm.input)) {
@@ -2192,10 +2207,7 @@ fn check_arm_order(
                 tiebreak,
                 ..
             }),
-        ) => {
-            order_by.as_slice() == score.as_slice()
-                && tiebreak.as_slice() == [ColumnRef::property(target, IDENTITY_MEMBER)]
-        }
+        ) => order_by.as_slice() == score.as_slice() && *tiebreak == identity,
         _ => false,
     };
     if ordered {

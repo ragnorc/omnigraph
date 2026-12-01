@@ -33,7 +33,7 @@ use crate::query::file::Param;
 use crate::query::value::{
     AggFunc, BinaryOp, CompOp, DISTANCE_COLUMN, Literal, RRF_COLUMN, SCORE_COLUMN,
 };
-use crate::traversal::{EDGE_TYPE_META, EdgeMember, EdgeSelection};
+use crate::traversal::{EdgeMember, EdgeSelection};
 use crate::types::{AggSignature, Direction, ExprType, PropType, ScalarType};
 
 use super::{Construct, ElementKind, ProgrammeStage, ShapeError, Unlowered};
@@ -4995,14 +4995,18 @@ fn reference_identity(variable: &str, ty: &ExprType, id: &str) -> Option<Vec<IRE
         property: property.to_string(),
         ty: string.clone(),
     };
-    match ty {
-        ExprType::Node { .. } => Some(vec![property(id)]),
-        ExprType::Edge { .. } if ty.selects_several_edge_types() => {
-            Some(vec![property(EDGE_TYPE_META), property(id)])
-        }
-        ExprType::Edge { .. } => Some(vec![property(id)]),
-        ExprType::Value { .. } | ExprType::ExactInteger { .. } => None,
-    }
+    // The one identity rule ([`crate::identity`]): the id is read through
+    // the graph's identity column, the type through its meta-field.
+    let several = ty.spans_several_types()?;
+    Some(
+        crate::identity::identity_members(several)
+            .iter()
+            .map(|member| match *member {
+                crate::identity::ID_MEMBER => property(id),
+                other => property(other),
+            })
+            .collect(),
+    )
 }
 
 impl Shaper<'_> {

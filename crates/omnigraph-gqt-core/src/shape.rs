@@ -140,13 +140,10 @@ fn node_object_names(catalog: &Catalog, type_name: &str) -> Result<Vec<String>, 
             .map(|fields| fields.iter().map(|f| f.name().clone()).collect())
             .ok_or_else(|| format!("`{types}` is not an edge type of this schema"));
     }
-    let node_type = catalog
-        .query_node_type(type_name)
-        .ok_or_else(|| format!("`{type_name}` is not a node type of this schema"))?;
-    Ok(node_type
-        .node_object_members()
-        .map(|(member, _)| member.to_string())
-        .collect())
+    catalog
+        .node_object_members(type_name)
+        .map(|members| members.into_iter().map(|(member, _)| member).collect())
+        .ok_or_else(|| format!("`{type_name}` is not a node type of this schema"))
 }
 
 fn struct_field_names(data_type: &DataType) -> Option<Vec<String>> {

@@ -322,6 +322,7 @@ edge Knows: Person -> Person {
     let node = catalog.node_types.get("Person").unwrap();
     let person = |rows: Option<u64>| NodeTypeSpec {
         table: side("node:Person", 7).table,
+        members: omnigraph_planner::logical::table_members(&side("node:Person", 7).table),
         version: Some(7),
         columns: SYSTEM_COLUMNS_V3,
         schema: node.arrow_schema.clone(),
@@ -636,6 +637,9 @@ fn endpoint_access_costs_the_consulted_table_and_index_coverage() {
                 "Person",
                 NodeTypeSpec {
                     table: side("node:Person", 7).table,
+                    members: omnigraph_planner::logical::table_members(
+                        &side("node:Person", 7).table,
+                    ),
                     version: Some(7),
                     columns: SYSTEM_COLUMNS_V3,
                     schema: node.arrow_schema.clone(),
@@ -747,6 +751,9 @@ fn endpoint_probe_is_swept_only_for_scan_over_integer_keys() {
                 "Person",
                 NodeTypeSpec {
                     table: side("node:Person", 7).table,
+                    members: omnigraph_planner::logical::table_members(
+                        &side("node:Person", 7).table,
+                    ),
                     version: Some(7),
                     columns: SYSTEM_COLUMNS_V3,
                     schema: node.arrow_schema.clone(),

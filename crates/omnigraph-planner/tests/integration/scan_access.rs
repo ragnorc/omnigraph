@@ -90,6 +90,9 @@ fn source() -> ProbeSource {
             "Doc",
             NodeTypeSpec {
                 table: TableRef::dataset("node:Doc", "node/Doc", None),
+                members: omnigraph_planner::logical::table_members(&TableRef::dataset(
+                    "node:Doc", "node/Doc", None,
+                )),
                 version: Some(7),
                 columns: SYSTEM_COLUMNS_V3,
                 schema: Arc::new(Schema::new(fields.clone())),

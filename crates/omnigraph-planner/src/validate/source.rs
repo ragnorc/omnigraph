@@ -92,6 +92,7 @@ mod tests {
             projection: None,
             filter: None,
             binding: Some("o".to_string()),
+            members: vec!["@Operator".to_string()],
             runtime_filter: None,
         })
     }

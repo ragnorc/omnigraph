@@ -1010,6 +1010,7 @@ mod tests {
             "Doc",
             NodeTypeSpec {
                 table: TableRef::dataset("node:Doc", "node/Doc", None),
+                members: vec!["Doc".into()],
                 version: Some(1),
                 columns: SYSTEM_COLUMNS_V3,
                 schema: Arc::new(Schema::new(vec![Field::new("__id", DataType::Utf8, false)])),

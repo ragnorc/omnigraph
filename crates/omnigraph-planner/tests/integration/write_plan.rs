@@ -98,6 +98,7 @@ fn source_with_person_index(rows: u64, covered: u64, total: u64) -> MemorySource
             "Person",
             NodeTypeSpec {
                 table: side("node:Person", 7).table,
+                members: omnigraph_planner::logical::table_members(&side("node:Person", 7).table),
                 version: Some(7),
                 columns: SYSTEM_COLUMNS_V3,
                 schema: node.arrow_schema.clone(),

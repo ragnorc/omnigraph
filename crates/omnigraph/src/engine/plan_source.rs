@@ -416,18 +416,27 @@ impl PlanSource for QuerySource<'_> {
                 None => (TableRef::dataset(type_key, String::new(), None), None, None),
             }
         };
+        let object_members =
+            self.catalog
+                .node_object_members(type_name)
+                .ok_or_else(|| PlanError::Unresolved {
+                    detail: format!("node type `{type_name}` has no object"),
+                })?;
         Ok(NodeTypeSpec {
             table,
+            members: vec![node_type.name.clone()],
             version,
             columns: self.catalog.system_columns,
             schema: node_type.arrow_schema.clone(),
             key: node_type.key.clone().unwrap_or_default(),
-            object_columns: node_type
-                .node_object_fields()
-                .map(|field| field.name().clone())
+            // The object `return { $x }` projects, by the one object rule
+            // ([`omnigraph_compiler::identity::object_carries_type`]).
+            object_columns: object_members
+                .iter()
+                .map(|(_, field)| field.name().clone())
                 .collect(),
-            object_fields: node_type
-                .node_object_members()
+            object_fields: object_members
+                .iter()
                 .map(|(member, field)| {
                     arrow_schema::Field::new(member, field.data_type().clone(), field.is_nullable())
                 })
