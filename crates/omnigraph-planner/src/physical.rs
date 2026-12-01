@@ -874,6 +874,8 @@ physical_nodes! {
     Score {
         input: NodeId,
         binding: String,
+        /// The corpus type the core `Score` records: the type whose field
+        /// is a `bm25`'s corpus, never taken from a row.
         type_name: String,
         property: String,
         kind: ScoreKind,

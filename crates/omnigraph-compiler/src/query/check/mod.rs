@@ -4650,6 +4650,7 @@ impl Ctx<'_> {
             Term::Score {
                 input: pop.term.boxed(),
                 column: column.clone(),
+                corpus: type_name.clone(),
                 property,
                 kind,
                 query: match query {

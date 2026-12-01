@@ -228,9 +228,10 @@ pub enum PatternStep {
     /// property against the field corpus as the binding's `_score` column
     /// (`F64`), keeping only the rows whose value matches: `query` is then
     /// the `match_terms(field, terms(…))` predicate the score retains, its
-    /// membership. `type_name` is the binding's node type: the table whose
-    /// rows are the field corpus, or whose embedding recipe a String query is
-    /// encoded with.
+    /// membership. `type_name` is the corpus type the core `Score` records
+    /// (its `corpus`, the ranked column's static type): the type whose field
+    /// is the field corpus, or whose embedding recipe a String query is
+    /// encoded with. It is never read from a row.
     Score {
         binding: String,
         type_name: String,
@@ -570,6 +571,10 @@ struct Ranking {
     /// retains). It is a step over its population's rows, never a ranked
     /// scan, and its `order` and `limit` are the read's own sort and cut.
     exact: Option<(String, ScoreKind, IRExpr)>,
+    /// An exact score's corpus type, the term's `Score.corpus`: the type
+    /// whose field is a `bm25`'s corpus. `None` for a ranking with no
+    /// `Score`.
+    corpus: Option<String>,
     /// `nearest`'s declared `recall:`, `None` when omitted or not a
     /// `nearest`.
     recall: Option<f64>,
@@ -2094,6 +2099,7 @@ impl<'a> Shaper<'a> {
                     descending: false,
                     windows: vec![k.clone()],
                     exact: None,
+                    corpus: None,
                     recall: *recall,
                     fused: false,
                 }),
@@ -2104,6 +2110,7 @@ impl<'a> Shaper<'a> {
             // lexical scan answers it at every index state.
             Term::Score {
                 column,
+                corpus,
                 property,
                 kind: ScoreKind::Bm25,
                 query: ScoreQuery::Lexical(lexical),
@@ -2122,6 +2129,7 @@ impl<'a> Shaper<'a> {
                     score: (SCORE_COLUMN, scalar(ScalarType::F64)),
                     descending: true,
                     windows: Vec::new(),
+                    corpus: Some(corpus.clone()),
                     exact: Some((
                         property.clone(),
                         ScoreKind::Bm25,
@@ -2141,6 +2149,7 @@ impl<'a> Shaper<'a> {
             Term::Score {
                 input,
                 column,
+                corpus,
                 property,
                 kind: ScoreKind::Distance,
                 query: ScoreQuery::Vector(query),
@@ -2159,6 +2168,7 @@ impl<'a> Shaper<'a> {
                     descending: false,
                     windows: Vec::new(),
                     exact: Some((property.clone(), ScoreKind::Distance, query.clone())),
+                    corpus: Some(corpus.clone()),
                     recall: None,
                     fused: false,
                 }),
@@ -2184,6 +2194,7 @@ impl<'a> Shaper<'a> {
                     descending: true,
                     windows: Vec::new(),
                     exact: None,
+                    corpus: None,
                     recall: None,
                     fused: true,
                 }),
@@ -2272,7 +2283,9 @@ impl<'a> Shaper<'a> {
         pipeline.push(match &ranking.exact {
             Some((property, kind, query)) => PatternStep::Score {
                 binding: ranking.column.clone(),
-                type_name: type_name(&facts)?,
+                type_name: ranking.corpus.clone().ok_or_else(|| {
+                    ShapeError::Internal("an exact score records no corpus type".into())
+                })?,
                 property: property.clone(),
                 kind: *kind,
                 query: query.clone(),
@@ -3680,6 +3693,9 @@ impl<'a> Shaper<'a> {
                 ranking.column
             ))
         })?;
+        // An exact score's corpus is the term's; a `nearest` key's type is
+        // its population's binding.
+        let type_name = ranking.corpus.clone().unwrap_or(type_name);
         let (property, kind, query) = match (&ranking.exact, &ranking.key) {
             (Some((property, kind, query)), _) => (property.clone(), *kind, query.clone()),
             (

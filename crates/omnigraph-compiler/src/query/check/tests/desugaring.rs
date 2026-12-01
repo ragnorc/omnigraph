@@ -473,6 +473,8 @@ fn every_surface_form_lowers_to_the_term_the_table_names() {
             Term::Score {
                 input: inline_ret(scan("d", "Doc"), &[("d", node("Doc"))]).boxed(),
                 column: "d".into(),
+                // The ranked column's static type, recorded in the term.
+                corpus: "Doc".into(),
                 property: "embedding".into(),
                 kind: ScoreKind::Distance,
                 query: ScoreQuery::Vector(
@@ -491,6 +493,7 @@ fn every_surface_form_lowers_to_the_term_the_table_names() {
             Term::Score {
                 input: inline_ret(scan("d", "Doc"), &[("d", node("Doc"))]).boxed(),
                 column: "d".into(),
+                corpus: "Doc".into(),
                 property: "body".into(),
                 kind: ScoreKind::Bm25,
                 query: ScoreQuery::Lexical(LexicalQuery {

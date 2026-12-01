@@ -303,6 +303,12 @@ pub enum Term {
     Score {
         input: Arc<Term>,
         column: String,
+        /// The corpus type: the ranked column's static type, recorded where
+        /// the type checker types the call (the GQ 3 RFC, section 2,
+        /// `Score`). A `bm25`'s field corpus is this type's field, and a
+        /// String `distance` query is encoded with its recipe; no reader
+        /// takes the type from a row.
+        corpus: String,
         property: String,
         kind: ScoreKind,
         query: ScoreQuery,
@@ -614,6 +620,27 @@ impl Term {
             Self::Union { left, right } => vec![left, right],
             Self::Fuse { arms, .. } => arms.iter().collect(),
             Self::Fix { body, .. } | Self::Call { body, .. } => vec![body],
+        }
+    }
+
+    /// [`Term::children`], mutable: a shared child is copied on write.
+    pub fn children_mut(&mut self) -> Vec<&mut Term> {
+        match self {
+            Self::Unit | Self::Env(_) | Self::Scan { .. } | Self::RecRef { .. } => Vec::new(),
+            Self::Expand { input, .. }
+            | Self::Filter { input, .. }
+            | Self::Project { input, .. }
+            | Self::Group { input, .. }
+            | Self::Order { input, .. }
+            | Self::Cut { input, .. }
+            | Self::Score { input, .. }
+            | Self::ApproxTopK { input, .. } => vec![Arc::make_mut(input)],
+            Self::Correlate { outer, inner, .. } => {
+                vec![Arc::make_mut(outer), Arc::make_mut(inner)]
+            }
+            Self::Union { left, right } => vec![Arc::make_mut(left), Arc::make_mut(right)],
+            Self::Fuse { arms, .. } => arms.iter_mut().collect(),
+            Self::Fix { body, .. } | Self::Call { body, .. } => vec![Arc::make_mut(body)],
         }
     }
 
