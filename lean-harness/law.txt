@@ -1,0 +1,45 @@
+$ export OMNIGRAPH_FORMAL_ORACLE="$PWD/formal/.lake/build/bin/gq-oracle" OMNIGRAPH_FORMAL_REQUIRE=1
+cargo test -p omnigraph-gqt --locked --test integration -- law_engine_reference:: formal_ --nocapture 2>&1 \
+  | grep -E "^test .* ok$|hunt: the reference|^law 1|^the placement law|generated|^test result" | cut -c1-200
+test formal_reference::an_argument_of_another_kind_is_refused_by_every_reader ... ignored, hunt: the reference interpreter binds a String argument to an I64 parameter, where the engine and the Lean sp
+test law_engine_reference::a_zero_cosine_query_vector_is_refused_over_an_empty_population ... ignored, hunt: the reference does not refuse a zero cosine query vector over an empty population
+test law_engine_reference::engine_equals_reference_on_generated_placements_at_nightly_breadth ... ignored, nightly: 2,000 generated placement reads; the gate runs 64
+test law_engine_reference::engine_equals_reference_on_generated_reads_at_nightly_breadth ... ignored, nightly: 2,000 generated reads; the gate runs 64
+test formal_reference::lean_equals_the_reference_on_a_recursion_through_a_cycle ... ok
+test formal_reference::lean_equals_the_reference_on_a_call_of_a_declared_read ... ok
+test law_engine_reference::limit_zero_evaluates_a_return_item_that_can_fail ... ok
+test law_engine_reference::an_optional_that_can_fail_after_a_correlated_union_keeps_its_destination ... ok
+test formal_witnesses::every_lean_witness_is_a_current_gqt_case ... ok
+27 of 105 generated placement reads returned a row
+the placement law: the Lean specification agreed with the reference on 206 of 386 judgments and does not evaluate the other 180 yet
+test law_engine_reference::engine_equals_reference_on_generated_placements ... ok
+49 of 147 generated reads returned a row, 76 were respelled; 0 judgments refused in two ways
+law 1: the Lean specification agreed with the reference on 352 of 652 judgments and does not evaluate the other 300 yet
+test law_engine_reference::engine_equals_reference_on_generated_reads ... ok
+test result: ok. 7 passed; 0 failed; 8 ignored; 0 measured; 49 filtered out; finished in 14.92s
+
+$ cargo test -p omnigraph-gqt --locked --test gq_logic_tests formal_ 2>&1 | grep -E "^test "
+test case::formal_limit_without_order.gqt             ... ok
+test case::formal_filter_against_an_ordered_limit.gqt ... ok
+test case::formal_edge_collapse.gqt                   ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 661 filtered out; finished in 0.75s
+
+$ cargo test -p omnigraph-compiler --locked --lib ir::wire 2>&1 | grep -E "^test .*wire|^test result: ok. 4"
+test ir::wire::tests::a_float_is_its_bit_pattern ... ok
+test ir::wire::tests::an_integer_outside_64_bits_is_refused ... ok
+test ir::wire::tests::a_constructor_without_fields_is_its_name ... ok
+test ir::wire::tests::the_core_export_writes_the_pinned_constructor_sets ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 444 filtered out; finished in 0.00s
+
+$ cargo test -p omnigraph-gqt --locked --lib formal:: 2>&1 | grep -E "^test "
+test formal::tests::an_answered_instant_renders_as_the_engine_spells_it ... ok
+test formal::tests::a_stored_value_is_written_at_its_declared_type ... ok
+test formal::tests::two_answers_compare_as_the_reference_and_the_engine_do ... ok
+test formal::tests::the_bridge_and_the_core_export_cover_the_pinned_wire_schema ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 55 filtered out; finished in 0.00s
+
+$ unset OMNIGRAPH_FORMAL_ORACLE OMNIGRAPH_FORMAL_REQUIRE
+cargo test -p omnigraph-gqt --locked --test integration formal_witnesses -- --nocapture --test-threads 1 2>&1 | grep -E "^skipping|^test "
+test formal_witnesses::every_lean_witness_is_a_current_gqt_case ... skipping: OMNIGRAPH_FORMAL_ORACLE names no oracle, so no witness is checked
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.00s
+

@@ -1,0 +1,41 @@
+$ lake --version && cat lean-toolchain
+Lake version 5.0.0-src+611c117 (Lean version 4.36.0)
+leanprover/lean4:v4.36.0
+
+$ time lake build --wfail | grep -v "^trace" | tail -n 14
+✔ [47/61] Built GQ.Witness:c.o (251ms)
+✔ [48/61] Built GQ.Oracle.Protocol:c.o (171ms)
+✔ [49/61] Built GQ.Wire.Schema (655ms)
+✔ [51/61] Built GQ.Wire.Codec:c.o (1.7s)
+✔ [52/61] Built GQ.Wire.Schema:c.o (181ms)
+✔ [53/61] Built Oracle (797ms)
+✔ [55/61] Built Oracle:c.o (95ms)
+ℹ [56/61] Built GQ.Audit (998ms)
+info: GQ/Audit.lean:74:0: audited 2677 declarations of 17 modules: no `sorry`, no `axiom`, no `native_decide`; axioms used: [Quot.sound,
+ Classical.choice,
+ propext]
+✔ [58/61] Built GQ (755ms)
+✔ [61/61] Built «gq-oracle»:exe (849ms)
+Build completed successfully (61 jobs).
+real 7.3s
+
+$ grep -c "^theorem\|^private theorem\|^instance" GQ/Proof/*.lean GQ/Spec/Observe.lean GQ/Data/List.lean
+GQ/Proof/Bounds.lean:21
+GQ/Proof/Expand.lean:13
+GQ/Proof/Order.lean:30
+GQ/Proof/ValueOrder.lean:15
+GQ/Spec/Observe.lean:11
+GQ/Data/List.lean:12
+
+$ grep -rn "sorry\|^axiom\|native_decide" GQ --include="*.lean" | grep -v "GQ/Audit.lean" | wc -l
+0
+
+$ .lake/build/bin/gq-oracle --wire-schema < /dev/null | diff -q - wire-schema.json && echo "the oracle prints the pinned wire schema"
+the oracle prints the pinned wire schema
+
+$ ldd .lake/build/bin/gq-oracle | awk "{print \$1}" | xargs
+linux-vdso.so.1 libc.so.6 /lib64/ld-linux-x86-64.so.2 libpthread.so.0 libdl.so.2 librt.so.1 libm.so.6
+
+$ echo "{}" | env -i .lake/build/bin/gq-oracle
+{"malformed":{"what":"no inductive tag found"}}
+
