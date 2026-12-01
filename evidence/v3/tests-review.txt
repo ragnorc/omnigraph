@@ -1,0 +1,43 @@
+$ local checks after the review fixes (all pass)
+test cpu_budget::tests::a_budget_sets_every_derived_variable_and_leaves_io_alone ... ok
+test cpu_budget::tests::a_follower_has_its_pools_size ... ok
+test cpu_budget::tests::cpu_threads_derives_every_pool ... ok
+test cpu_budget::tests::no_budget_sets_nothing_and_admits_without_a_limit ... ok
+test cpu_budget::tests::a_pool_variable_may_lower_a_pool_but_never_raise_it_above_the_budget ... ok
+test cpu_budget::tests::every_pool_has_exactly_one_row ... ok
+test cpu_budget::tests::the_cpu_list_counts_the_online_cpus ... ok
+test cpu_budget::tests::the_allowance_names_who_chose_it ... ok
+test cpu_budget::tests::the_compute_pool_subtracts_the_reservation_lance_holds ... ok
+test cpu_budget::tests::an_invalid_pool_variable_is_refused_with_its_name_never_a_panic ... ok
+test cpu_budget::tests::the_io_width_is_lances_own_and_independent_of_the_budget ... ok
+test cpu_budget::tests::the_library_defaults_equal_the_derivation_of_the_allowance ... ok
+test cpu_budget::tests::the_runtime_is_built_from_the_derived_worker_count ... ok
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 605 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test workload::tests::reads_take_compute_weight_up_to_the_limit_and_release_it ... ok
+test workload::tests::no_limit_admits_every_compute_operation ... ok
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 235 filtered out; finished in 0.01s
+test cpu_budget::the_readiness_report_carries_the_allowance_and_every_pool_issue_1608 ... ok
+test cpu_budget::a_bad_pool_value_refuses_startup_naming_it_issue_1608 ... ok
+test data_routes::settings_show_all_lists_the_definition_in_order ... ok
+test data_routes::settings_show_is_refused_at_the_write_door ... ok
+test data_routes::compute_inflight_max_refuses_reads_mutations_and_loads_when_spent_issue_1608 ... ok
+test result: ok. 112 passed; 0 failed; 0 ignored; 0 measured; 190 filtered out; finished in 15.15s
+test cli_schema_config::cpu_budget_sizes_the_cli_runtime_and_is_reported_issue_1608 ... ok
+test cli_schema_config::cpu_budget_refuses_bad_values_without_panicking_issue_1608 ... ok
+test cli_queries::a_start_only_setting_is_refused_in_a_set_line_and_shown_from_the_environment_issue_1608 ... ok
+test cli_queries::set_flag_reaches_the_embedded_session_and_a_set_line_wins_over_it ... ok
+test cli_queries::set_flag_refusals_happen_before_any_open_or_round_trip ... ok
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 382 filtered out; finished in 0.88s
+test case::settings_prefix_scopes_to_one_step.gqt           ... ok
+test case::settings_show_set_reset.gqt                      ... ok
+test case::settings_keywords_are_identifiers_in_bodies.gqt  ... ok
+test case::catalogue/settings_engine_counts_and_filters.gqt ... ok
+test case::settings_merge_lineage_modes.gqt                 ... ok
+test case::settings_survive_restart.gqt                     ... ok
+test case::settings_merge_failure_scopes_to_one_step.gqt    ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 515 filtered out; finished in 3.07s
+
+$ cargo test -p omnigraph-gqt-core --lib (RUST_MIN_STACK=8388608): 236 passed; plain cargo test overflows a 2 MiB stack in pinned_step_runs_only_its_pinned_path, a test this change does not touch; CI uses nextest
+$ cargo clippy ... -D warnings: exit 0

@@ -1,0 +1,11 @@
+# omnigraph-server, 1.5M-row unindexed 'contains' scan, 12 closed-loop clients, 10 s, 32-core host, debug build
+# cpu_threads sizes pools; compute_inflight_max admits operations (refused = HTTP 429, clients back off 50 ms)
+unset (default)                    clients=12 ok=  78 refused=   0 error=0 qps=   7.1 avg_cores=23.93 peak_threads=110 budget=None pools={'tokio_workers': 32, 'lance
+cpu_threads=4 only                 clients=12 ok=  48 refused=   0 error=0 qps=   4.6 avg_cores= 7.55 peak_threads= 62 budget=4 pools={'tokio_workers': 4, 'lance_cpu
+compute_inflight_max=4 only        clients=12 ok=  47 refused=1520 error=0 qps=   4.4 avg_cores= 6.12 peak_threads= 82 budget=None pools={'tokio_workers': 32, 'lance
+cpu_threads=4 + inflight=4         clients=12 ok=  40 refused=1514 error=0 qps=   4.0 avg_cores= 4.61 peak_threads= 40 budget=4 pools={'tokio_workers': 4, 'lance_cpu
+unset (default)                    clients=12 ok=  84 refused=   0 error=0 qps=   7.8 avg_cores=25.17 peak_threads=121 budget=None pools={'tokio_workers': 32, 'lance
+cpu_threads=4 only                 clients=12 ok=  60 refused=   0 error=0 qps=   5.4 avg_cores= 7.67 peak_threads= 69 budget=4 pools={'tokio_workers': 4, 'lance_cpu
+compute_inflight_max=4 only        clients=12 ok=  48 refused=1520 error=0 qps=   4.5 avg_cores= 5.94 peak_threads= 75 budget=None pools={'tokio_workers': 32, 'lance
+cpu_threads=4 + inflight=4         clients=12 ok=  44 refused=1513 error=0 qps=   4.1 avg_cores= 4.47 peak_threads= 38 budget=4 pools={'tokio_workers': 4, 'lance_cpu
+inflight=4, 4 clients (within)     clients= 4 ok=  48 refused=   0 error=0 qps=   4.6 avg_cores= 5.70 peak_threads= 73 budget=None pools={'tokio_workers': 32, 'lance
