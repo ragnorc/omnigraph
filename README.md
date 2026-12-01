@@ -8,3 +8,7 @@ Delete this branch after review.
   oracle's linkage.
 - `lean-harness/law.png`, `law.txt`: the engine-versus-reference laws with the
   Lean oracle as a third answer, the witnesses, and the pins.
+- `lean-harness/binding.png`, `binding.txt`: the binding table's proofs, the
+  binding law with the Lean oracle at the gate and nightly breadths and
+  without an oracle, the open disagreements by kind, and the three `hunt:`
+  tests failing as their notes say.

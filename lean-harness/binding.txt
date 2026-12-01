@@ -1,0 +1,76 @@
+$ cd formal && rm -rf .lake/build && lake build --wfail | tail -n 12
+✔ [54/66] Built GQ.Wire.Codec:c.o (2.6s)
+✔ [55/66] Built GQ.Wire.Schema (1.8s)
+✔ [57/66] Built GQ.Wire.Schema:c.o (253ms)
+✔ [58/66] Built Oracle (1.2s)
+✔ [60/66] Built Oracle:c.o (156ms)
+ℹ [61/66] Built GQ.Audit (1.4s)
+info: GQ/Audit.lean:75:0: audited 2944 declarations of 19 modules: no `sorry`, no `axiom`, no `native_decide`; axioms used: [Quot.sound,
+ Classical.choice,
+ propext]
+✔ [63/66] Built GQ (999ms)
+✔ [66/66] Built «gq-oracle»:exe (1.6s)
+Build completed successfully (66 jobs).
+
+$ grep -n -A4 'theorem bindValue_one_list\|theorem bindValue_float_scalar_list\|theorem bindParams_names' formal/GQ/Proof/Bind.lean
+40:theorem bindValue_one_list {kernels : Kernels} {ty : PropType} {kind : ScalarType}
+41-    (items : List Literal) (h : ty.declared = .ok (.one kind)) :
+42-    bindValue kernels ty (.list items) = .ok none := by
+43-  simp [bindValue, h, bind, Except.bind, Declared.bind, bindScalar_list, pure, Except.pure]
+44-
+--
+47:theorem bindValue_float_scalar_list (kernels : Kernels) (width : FloatWidth) (nullable : Bool)
+48-    (items : List Literal) :
+49-    bindValue kernels
+50-      ⟨match width with | .single => .f32 | .double => .f64, nullable, false, none⟩
+51-      (.list items) = .ok none := by
+--
+94:theorem bindParams_names {kernels : Kernels} {clock : String}
+95-    {params : List (String × PropType)} {defaults args : List (String × Literal)}
+96-    {bound : List (String × Value)}
+97-    (h : bindParams kernels clock params defaults args = .ok bound) :
+98-    bound.map (·.1) = params.map (·.1) := by
+
+$ grep -P '^(F64|I64|\[F64\]|Vector\(3\))	' crates/omnigraph-gqt/tests/integration/law_binding/accepted.tsv
+I64	above_i32 above_u32 below_i32 negative_int negative_whole_float negative_zero small_int whole_float zero
+F64	above_i32 above_i64 above_u32 below_i32 float_above_f32 fractional_float huge_whole_float negative_int negative_whole_float negative_zero small_int whole_float zero
+[F64]	empty_list floats floats_with_null integers integers_above_i32 integers_with_null list_of_null negative_integers two_floats whole_floats
+Vector(3)	floats integers whole_floats
+
+$ OMNIGRAPH_FORMAL_ORACLE=$PWD/formal/.lake/build/bin/gq-oracle OMNIGRAPH_FORMAL_REQUIRE=1 cargo test -p omnigraph-gqt --locked --test integration -- --include-ignored law_binding::every_reader law_engine_reference::engine_equals_reference_on_generated_reads --nocapture
+running 4 tests
+82 of 164 generated reads returned a row, 156 were respelled; 0 judgments refused in two ways
+one argument replaced: the binding table refuses the arguments of 66 reads, and every reader with no open disagreement there refused them; it accepts those of 72, judged as reads; 52 verdicts were left to the binding law's open disagreements
+law 1: the Lean specification agreed with the reference on 564 of 1104 judgments and does not evaluate the other 540 yet
+test law_engine_reference::engine_equals_reference_on_generated_reads ... ok
+the binding law: 64 declarations, 49 shapes, 12500 cases (4426 the table accepts, 8074 it refuses); verdicts that agree with the table: engine on 12372 of 12500, lean on 12500 of 12500, reference on 5454 of 12500; where every reader binds, 8512 of 8596 row sets hold the value the table binds; 2522 cells hold an open disagreement
+test law_binding::every_reader_binds_arguments_as_the_table_does ... ok
+the binding law: 64 declarations, 49 shapes, 50000 cases (17704 the table accepts, 32296 it refuses); verdicts that agree with the table: engine on 49488 of 50000, lean on 50000 of 50000, reference on 21816 of 50000; where every reader binds, 34048 of 34384 row sets hold the value the table binds; 2522 cells hold an open disagreement
+test law_binding::every_reader_binds_arguments_as_the_table_does_at_nightly_breadth ... ok
+1010 of 2100 generated reads returned a row, 2006 were respelled; 7 judgments refused in two ways
+one argument replaced: the binding table refuses the arguments of 685 reads, and every reader with no open disagreement there refused them; it accepts those of 1029, judged as reads; 544 verdicts were left to the binding law's open disagreements
+law 1: the Lean specification agreed with the reference on 8450 of 14162 judgments and does not evaluate the other 5712 yet
+test law_engine_reference::engine_equals_reference_on_generated_reads_at_nightly_breadth ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 64 filtered out; finished in 366.17s
+
+$ awk -F'\t' '!/^#/ {n[$1] += split($3, a, " ")} END {for (k in n) print n[k], k}' crates/omnigraph-gqt/tests/integration/law_binding/known.tsv
+2436 reference accepts
+84 reference binds another value
+2 engine refuses
+
+$ cargo test -p omnigraph-gqt --locked --test integration -- --ignored law_binding::a   # the three hunts
+test law_binding::an_argument_of_another_kind_is_refused_by_every_reader ... FAILED
+test law_binding::a_whole_float_binds_to_an_integer_parameter_as_the_integer ... FAILED
+test law_binding::an_undeclared_argument_is_not_judged ... FAILED
+assertion `left == right` failed: the reference: Err(Input("param 'n': expected I64, got String(\"2\")")) Ok(([Object {"k": String("b")}], false)) Some(Refused(Input("param 'n': its declared type does not accept the value")))
+the reference: Err(Input("`$lim` is no count in 0..=18446744073709551615: Some(Float(1.0))"))
+an undeclared DateTime `2024-02-29T12:30:00.123456Z`: Err(Input("param 'undeclared': invalid DateTime literal '2024-02-29T12:30:00.123456Z': a DateTime has millisecond precision; fractional-second digits past the third must be zero"))
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 65 filtered out; finished in 0.15s
+
+$ cargo test -p omnigraph-gqt --locked --test integration -- law_binding::every_reader --nocapture   # no oracle: the pinned table
+running 2 tests
+test law_binding::every_reader_binds_arguments_as_the_table_does_at_nightly_breadth ... ignored, nightly: every value of every argument shape against every declaration; the gate draws one
+the binding law: 64 declarations, 49 shapes, 12500 cases (4426 the table accepts, 8074 it refuses); verdicts that agree with the table: engine on 12372 of 12500, reference on 5454 of 12500 (no Lean oracle took part); where every reader binds, 4214 of 4298 pairs of the engine's and the reference's row sets are equal; 2438 cells hold an open disagreement
+test law_binding::every_reader_binds_arguments_as_the_table_does ... ok
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 66 filtered out; finished in 52.10s
+
