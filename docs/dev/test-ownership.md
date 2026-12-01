@@ -242,6 +242,37 @@ generator finding is a defect: fixed at the root with the shrunk case as a
 regression (a `.gqt` case when rows show it), or pinned as a
 `#[ignore = "hunt: …"]` test beside its law when the fix is not contained.
 
+### The Lean specification
+
+`formal/` holds a Lean 4 specification of the core IR, proofs over it, and
+the evaluator compiled to an executable, `gq-oracle`
+([its README](../../formal/README.md),
+[the Lean harness RFC](../rfcs/2026-12-01-lean-harness-for-the-gq-core.md)).
+A query reaches it as the compiler's export of its checked term
+(`omnigraph_compiler::ir::wire`), never as a term written by hand.
+
+| Promise | Owner |
+|---|---|
+| A law of the core, for every snapshot and term | a theorem under `formal/GQ/Proof/`, checked by `lake build --wfail`; `formal/GQ/Audit.lean` refuses a `sorry`, an `axiom` or a `native_decide` anywhere in the library and a file under `GQ/` that nothing imports |
+| The export writes the constructors and fields `formal/wire-schema.json` pins, and the Lean declarations derive the same file | compiler `ir::wire::tests`; `omnigraph-gqt` `formal::tests`; the `Lean Proofs` job |
+| The Lean specification answers a generated read as the reference interpreter does, rows or the same refusal | `omnigraph-gqt` `integration/law_engine_reference.rs`, laws 1 and 1b, where an oracle is configured |
+| Each witness is answered alike by the engine, the reference and Lean, holds its claims, and is the checked-in `cases/formal_<name>.gqt` | `omnigraph-gqt` `integration/formal_witnesses.rs` |
+| Lean and the reference agree on a core term the engine does not run yet (recursion); an open disagreement between the three readers is a `hunt:` test here | `omnigraph-gqt` `integration/formal_reference.rs` |
+
+`OMNIGRAPH_FORMAL_ORACLE` names the built executable. Without it laws 1 and
+1b run with two answers and the two `formal_` tests skip, printing why;
+`OMNIGRAPH_FORMAL_REQUIRE=1` makes a missing oracle a failure, as the
+`Formal` workflow does. A read the specification does not evaluate yet
+answers `unsupported`, which a law counts apart from agreement; laws 1 and 1b
+fail when fewer than a quarter of their judgments reach a Lean verdict.
+
+The `formal_*.gqt` cases are derived: `OMNIGRAPH_GQ_BLESS=1` on
+`formal_witnesses::` rewrites them from the witnesses, and the corpus runs
+them like any other case, so the engine is held to them where no Lean
+toolchain is installed. A change to `Term`, `IRExpr` or a type they hold
+changes the export, `formal/GQ/Spec/Term.lean` and `formal/wire-schema.json`
+in the same pull request; the pins refuse it otherwise.
+
 ## Server and CLI ownership
 
 CLI `system_remote` runs the actual CLI, server and fault proxy in the ordinary

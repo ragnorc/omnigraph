@@ -33,6 +33,7 @@ in [lance.md](lance.md).
 | The change touches | Owner | Detail |
 |---|---|---|
 | Rows, counts, result column types or errors of a query | A `.gqt` case under `crates/omnigraph-gqt/cases/`. A Rust test needs a reason the format cannot express: mechanism, scale, process environment, concurrency | [GQT README](../../crates/omnigraph-gqt/README.md) |
+| What a core operator means on every graph, or a law a planner rewrite rests on | A theorem in `formal/GQ/Proof/` over the Lean specification of the core IR, with a witness in `formal/GQ/Witness.lean` emitted as a `.gqt` case | [The Lean specification](test-ownership.md#the-lean-specification) |
 | Compiler, planner, storage, core, catalog, policy, cluster or MCP internals | In-source tests beside the code | [Test layout](test-ownership.md#test-layout) |
 | An engine guarantee | `crates/omnigraph/tests/`, at the public engine API, with `tests/helpers/` | [Engine ownership](test-ownership.md#engine-ownership) |
 | A crash window or a durable effect | `failpoints.rs`, `detached_commit_matrix.rs`, `integration/recovery.rs`. A new writer updates every layer | [Recovery and failpoints](test-ownership.md#recovery-and-failpoints) |
