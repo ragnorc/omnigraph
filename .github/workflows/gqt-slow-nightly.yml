@@ -72,6 +72,7 @@ jobs:
         run: |
           set -euo pipefail
           names=(
+            law_binding::every_reader_binds_arguments_as_the_table_does_at_nightly_breadth
             law_canonical_forms::generated_reads_keep_one_plan_under_the_listed_rewrites_at_nightly_breadth
             law_engine_reference::engine_equals_reference_on_generated_reads_at_nightly_breadth
             law_engine_reference::engine_equals_reference_on_generated_placements_at_nightly_breadth

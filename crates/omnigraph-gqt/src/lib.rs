@@ -705,7 +705,7 @@ pub struct Answers {
 }
 
 /// The read `name` of `source`, checked against `session`'s catalog.
-fn checked_read(
+pub fn checked_read(
     session: &Session,
     source: &str,
     name: &str,
@@ -768,6 +768,23 @@ pub async fn answers(
         reference,
         formal,
     })
+}
+
+/// What the binding rule (`formal/GQ/Spec/Bind.lean`) says of `params` for
+/// the declarations of the read `name` of `source`, checked against
+/// `session`'s catalog: the table every reader's binding is held to. `None`
+/// where no oracle is configured.
+pub fn binding_verdict(
+    session: &Session,
+    source: &str,
+    name: &str,
+    params: &omnigraph_compiler::ParamMap,
+) -> Result<Option<formal::BindingVerdict>, String> {
+    let Some(oracle) = formal::oracle()? else {
+        return Ok(None);
+    };
+    let read = checked_read(session, source, name)?;
+    oracle.binding(&read, params).map(Some)
 }
 
 /// The claims of the Lean witness `name` that do not hold over the Lean

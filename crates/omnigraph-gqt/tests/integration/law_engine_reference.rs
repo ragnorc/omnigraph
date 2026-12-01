@@ -49,6 +49,14 @@
 //! executable has no kernel for) is counted apart, never as agreement, and
 //! the law fails when too few reads reach a Lean verdict.
 //!
+//! The arguments a read is generated with are of its declared types. Each
+//! read is judged once more with one argument replaced by a case of the
+//! binding law's catalogue (`arbitrary::args`: a value of another kind or
+//! form, no argument, an undeclared one, the clock's name), against the
+//! binding table that law pins (`law_binding.rs`): every reader refuses the
+//! input where the table does, however the read uses the parameter, and
+//! where the table accepts, the read is judged as any other.
+//!
 //! A failure prints the shrunk read, the schema, the graph and both
 //! answers. Seeds are deterministic; a failing case's seed is written to
 //! `tests/regressions/law_engine_reference.txt`, which every run replays
@@ -56,11 +64,13 @@
 
 use std::sync::Arc;
 
+use super::law_binding::{Pinned, verdicts};
 use omnigraph::Session;
 use omnigraph::db::Omnigraph;
 use omnigraph::loader::LoadMode;
 use omnigraph::settings::{SessionSettings, Traversal};
 use omnigraph_compiler::ParamMap;
+use omnigraph_compiler::arbitrary::args::{ArgCase, Declaration};
 use omnigraph_compiler::arbitrary::{
     Choices, GenGraph, GenRead, GenSchema, ReadOptions, SchemaOptions, Spelling, choices,
     respell_spellings,
@@ -169,11 +179,22 @@ async fn judge(
     source: &str,
     label: &str,
 ) -> Result<bool, String> {
+    judge_with(session, sample, source, &sample.params(), label).await
+}
+
+/// [`judge`] with `params` as the read's arguments.
+async fn judge_with(
+    session: &Session,
+    sample: &Sample,
+    source: &str,
+    params: &ParamMap,
+    label: &str,
+) -> Result<bool, String> {
     let judgment = omnigraph_gqt::judge_read_against_reference(
         session,
         source,
         "q",
-        &sample.params(),
+        params,
         sample.read.ordered,
     )
     .await
@@ -502,6 +523,103 @@ static TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::n
 /// Samples whose read the respelling step rewrote.
 static RESPELLED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Reads judged with one argument replaced: where the binding table
+/// refuses the arguments, and where it accepts them; and the verdicts not
+/// judged here because their reader's disagreement at the cell is open
+/// (`law_binding/known.tsv`), which the binding law judges.
+static ARGUMENTS_REFUSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static ARGUMENTS_ACCEPTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static ARGUMENTS_OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The binding table the binding law pins.
+static BINDING: std::sync::LazyLock<Pinned> = std::sync::LazyLock::new(Pinned::read);
+
+/// Judges the sample's read with one argument replaced by a case of the
+/// binding law's catalogue, the case and the parameter chosen by the
+/// read's text. The read uses its parameters as the generator drew them
+/// (a `limit`, a ranking's vector, a list element, arithmetic), where the
+/// binding law's own reads compare and return theirs.
+async fn judge_another_argument(session: &Session, sample: &Sample) -> Result<(), String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let source = &sample.read.source;
+    let read = omnigraph_gqt::checked_read(session, source, "q")
+        .map_err(|e| format!("{e}\n{}", sample.describe()))?;
+    // The declared parameters the binding table has a row for.
+    let listed: Vec<(&str, String)> = read
+        .params
+        .iter()
+        .filter(|(name, _)| read.defaults.iter().all(|(defaulted, _)| defaulted != name))
+        .filter_map(|(name, ty)| Some((name.as_str(), Declaration::of(ty)?.spelling())))
+        .collect();
+    let seed = spelling_seed(source);
+    let cases = ArgCase::all();
+    let case = cases[(seed % cases.len() as u64) as usize];
+    let (name, row) = match listed.get(((seed >> 32) % listed.len().max(1) as u64) as usize) {
+        Some((name, row)) => (*name, row.as_str()),
+        // No declaration to replace the argument of.
+        None if case.concerns_the_declaration() => return Ok(()),
+        None => ("", ""),
+    };
+    let mut params = sample.read.params.clone();
+    case.apply(&mut Choices::new(&[]), name, &mut params);
+    let cell = case.cell(row);
+    let describe = || {
+        format!(
+            "{}\n--- arguments with `{name}` replaced ({}, {})\n{params:?}",
+            sample.describe(),
+            cell.0,
+            cell.1
+        )
+    };
+    let accepts = BINDING
+        .accepts(&cell)
+        .ok_or_else(|| format!("the binding table has no row `{}`\n{}", cell.0, describe()))?;
+    let params: ParamMap = params.iter().cloned().collect();
+    if accepts {
+        // A reader that is known to refuse or answer otherwise here leaves
+        // no read to judge.
+        if BINDING.open(&cell) {
+            ARGUMENTS_OPEN.fetch_add(1, Relaxed);
+            return Ok(());
+        }
+        ARGUMENTS_ACCEPTED.fetch_add(1, Relaxed);
+        return judge_with(
+            session,
+            sample,
+            source,
+            &params,
+            &format!("`{name}` given another argument it accepts ({})", cell.1),
+        )
+        .await
+        .map(|_| ());
+    }
+    ARGUMENTS_REFUSED.fetch_add(1, Relaxed);
+    let answers = omnigraph_gqt::answers(session, source, "q", &params)
+        .await
+        .map_err(|e| format!("{e}\n{}", describe()))?;
+    for (reader, verdict) in verdicts(&answers) {
+        if verdict == Some(false) {
+            continue;
+        }
+        // A reader known to bind these arguments goes on to answer the
+        // read or to give no verdict on it (the reference, of a vector
+        // parameter that holds no vector).
+        if BINDING.known(&format!("{reader} accepts"), &cell) {
+            ARGUMENTS_OPEN.fetch_add(1, Relaxed);
+            continue;
+        }
+        return Err(format!(
+            "the binding table refuses these arguments and the {reader} does not\n{}\n--- \
+             engine\n{:?}\n--- reference\n{:?}\n--- lean\n{:?}",
+            describe(),
+            answers.engine,
+            answers.reference,
+            answers.formal
+        ));
+    }
+    Ok(())
+}
+
 async fn check(sample: &Sample) -> Result<(), String> {
     TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (_dir, session) = load(sample).await?;
@@ -547,6 +665,8 @@ async fn check(sample: &Sample) -> Result<(), String> {
     if let Some(permuted) = rrf_arms_swapped(source) {
         judge(&session, sample, &permuted, "rrf arms swapped").await?;
     }
+    // One argument of another kind, form or name.
+    judge_another_argument(&session, sample).await?;
     // Every declared index built.
     session
         .ensure_indices_as(None)
@@ -574,6 +694,17 @@ fn run_law(cases: u32) {
          judgments refused in two ways",
         MIXED_REFUSALS.load(std::sync::atomic::Ordering::Relaxed)
     );
+    {
+        use std::sync::atomic::Ordering::Relaxed;
+        eprintln!(
+            "one argument replaced: the binding table refuses the arguments of {} reads, and \
+             every reader with no open disagreement there refused them; it accepts those of \
+             {}, judged as reads; {} verdicts were left to the binding law's open disagreements",
+            ARGUMENTS_REFUSED.load(Relaxed),
+            ARGUMENTS_ACCEPTED.load(Relaxed),
+            ARGUMENTS_OPEN.load(Relaxed)
+        );
+    }
     assert!(
         nonempty * 5 >= total,
         "only {nonempty} of {total} generated reads returned a row"

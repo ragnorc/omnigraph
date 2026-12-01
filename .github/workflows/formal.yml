@@ -144,9 +144,11 @@ jobs:
       # The same package selection as the GQ Logic Tests job, so the engine
       # graph resolves one feature set (the cache rule in docs/dev/ci.md).
       # `law_engine_reference::` is the engine-versus-reference law, here
-      # with Lean as a third answer; `formal_` is the witnesses as current
-      # GQT cases and the Lean-versus-reference comparison on recursion.
+      # with Lean as a third answer; `law_binding::` is the binding law, here
+      # with its table derived from the Lean rule and compared with the
+      # pinned one; `formal_` is the witnesses as current GQT cases and the
+      # Lean-versus-reference comparison on recursion.
       - name: Run the laws with the Lean oracle
         run: |
           cargo test -p omnigraph-gqt -p omnigraph-gqt-core --locked --timings \
-            --test integration -- law_engine_reference:: formal_ --nocapture
+            --test integration -- law_engine_reference:: law_binding:: formal_ --nocapture

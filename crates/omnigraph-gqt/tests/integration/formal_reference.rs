@@ -9,9 +9,6 @@
 //! step with its scan replaced by the recursive relation, as
 //! `omnigraph-reference`'s tests assemble it. Skipped without an oracle
 //! (`OMNIGRAPH_FORMAL_ORACLE`), and a failure where one is required.
-//!
-//! It also holds the disagreements the three readers have shown that are not
-//! yet settled, each as a `hunt:` test that fails until its side is fixed.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -189,55 +186,4 @@ query of($who: String) { match { from friends($who) } return { $q.name as friend
             "{name} {who:?}: lean {lean:?}, reference {reference:?}"
         );
     }
-}
-
-/// A disagreement the Lean oracle found, open: an argument of another kind
-/// than its parameter declares. The engine refuses its input (`param 'n':
-/// expected I64, got String("2")`) and so does the Lean specification; the
-/// reference interpreter binds the String, reads its digits as the integer
-/// and answers the row whose `p` is 2. The generated laws draw arguments of
-/// the declared kind only, so none of them reaches it.
-#[test]
-#[ignore = "hunt: the reference interpreter binds a String argument to an I64 parameter, where the engine and the Lean specification refuse the input"]
-fn an_argument_of_another_kind_is_refused_by_every_reader() {
-    use omnigraph::Session;
-    use omnigraph::db::Omnigraph;
-    use omnigraph::loader::LoadMode;
-    use omnigraph::settings::SessionSettings;
-
-    let schema = "node A { k: String @key p: I64? }";
-    let seed = "{\"type\":\"A\",\"data\":{\"k\":\"a\",\"p\":1}}\n\
-                {\"type\":\"A\",\"data\":{\"k\":\"b\",\"p\":2}}";
-    let source = "query q($n: I64) { match { $x: A } where $x.p = $n return { $x.k as k } }";
-    tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let dir = tempfile::tempdir().unwrap();
-        let db = Omnigraph::init(dir.path().to_str().unwrap(), schema)
-            .await
-            .unwrap();
-        let session = Session::from_defaults(Arc::new(db), SessionSettings::default());
-        session.load_jsonl(seed, LoadMode::Overwrite).await.unwrap();
-        let params = HashMap::from([("n".to_string(), Literal::String("2".into()))]);
-        let answers = omnigraph_gqt::answers(&session, source, "q", &params)
-            .await
-            .unwrap();
-        assert!(
-            matches!(
-                answers.engine,
-                Err(omnigraph_gqt_core::EngineRefusal::Input(_))
-            ),
-            "the engine: {:?}",
-            answers.engine
-        );
-        if let Some(lean) = &answers.formal {
-            assert!(
-                matches!(lean, FormalAnswer::Refused(ReferenceRefusal::Input(_))),
-                "Lean: {lean:?}"
-            );
-        }
-        assert!(
-            matches!(answers.reference, Err(ReferenceRefusal::Input(_))),
-            "the reference answered {:?}",
-            answers.reference
-        );
-    });
 }
