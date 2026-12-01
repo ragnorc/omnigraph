@@ -1,0 +1,64 @@
+== docs checks ==
+AGENTS.md ↔ docs indexes OK (77 links, 73 docs); engine reads no setting variable.
+Documentation OK (654 Markdown files checked).
+typos: clean
+
+== headings of docs/user/operations/one-machine.md ==
+1:# Operate on one machine
+9:## What one process uses
+36:## Scratch and spill
+51:## Threads
+73:## One server for N graphs, or N servers
+89:### Graph per domain or branches
+99:## Build indexes after a load
+130:## Bulk-load recipe
+140:### The fast path
+160:### The 8,192-row cap and why
+172:### What chunking costs
+201:### Memory admission for a load
+232:### Steps
+246:## A local S3-compatible store
+261:# create the bucket first
+270:## Local embedding endpoints
+292:## Not covered here
+
+== threads table ==
+## Threads
+
+| Variable | Pool it sizes | Default |
+|---|---|---|
+| `TOKIO_WORKER_THREADS` | Tokio worker threads of the server and the CLI | the host's CPU count |
+| `LANCE_CPU_THREADS` | Lance's compute runtime (blocking-thread cap, at least 1) | CPU count minus `LANCE_IO_CORE_RESERVATION`, which defaults to 2; 1 on a host of 2 or fewer |
+| `LANCE_IO_THREADS` | The number of concurrent object-store requests one Lance read keeps in flight; it is a width, not a thread pool | 8 on local disk, 64 on object storage |
+| `RAYON_NUM_THREADS` | Rayon's global pool | the host's CPU count |
+
+Defaults come from the libraries (Tokio 1.53, Rayon 1.13, Lance 13.0); read the
+library page if you pin another version. Each process sizes every pool from the
+whole host. Nothing coordinates two processes, so N processes on one host can
+together run N times as many threads as it has cores. An unindexed read workload
+is where this shows: see the measured figures below.
+
+**The CPU budget is pending.** One setting that sizes every pool from one
+== bulk-load measurement table ==
+One measurement of the two routes, taken for this guide on a release build
+(commit `288c52e0`, local disk, a 32-CPU, 64 GB Linux sandbox, one table of
+1,000,000 `Person` rows with an `I64` `@key`, a `String` and an `I32`; a
+single run, not a benchmark):
+
+| Route | Result |
+|---|---|
+| `load csv … mode overwrite` of one 22.8 MB CSV, with `--set query_memory_bytes=2147483648` | 2.1 s wall, 609 MiB peak resident memory |
+| The same CSV at the default `query_memory_bytes` | refused before any write: `resource limit exceeded for query_memory_bytes`, `actual 588618359`, `limit 157286400`; a limit a little above `actual` was still refused, because the shares change with the limit |
+| 123 CLI `load --mode append` commands of 8,192 JSONL rows each (one process per commit) | 217 s wall in total, 764 MiB peak resident memory in the largest process; a commit took 0.15 s for the first chunk, 1.1 s for the 30th and about 2.5 s for the 60th and 90th |
+
+The default memory pool is the setting to raise for a CSV overwrite of a
+million rows; see the [settings table](../queries/settings.md) for its shares.
+Other row widths, vector columns, object storage and the server route are not
+
+== skill reference headings ==
+1:# Operating Omnigraph on one machine
+5:## Decisions
+11:## Resources
+19:## Bulk load
+27:## Local S3 (RustFS, MinIO)
+31:## Local embeddings (Ollama, LM Studio, Lemonade)
