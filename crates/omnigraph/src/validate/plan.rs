@@ -185,6 +185,7 @@ pub(crate) fn node_type_spec(
 ) -> NodeTypeSpec {
     NodeTypeSpec {
         table: side.table.clone(),
+        members: omnigraph_planner::logical::table_members(&side.table),
         version: Some(side.version),
         columns: catalog.system_columns,
         schema: node.arrow_schema.clone(),

@@ -1437,6 +1437,7 @@ impl Lower for Walk<'_, '_> {
         let FuseFields {
             arms: declared,
             target,
+            target_type,
             k,
             weights,
             partition,
@@ -1465,6 +1466,7 @@ impl Lower for Walk<'_, '_> {
             arms,
             method,
             target,
+            target_type,
             self.lowering.catalog.system_columns.id,
             partition,
         )?;

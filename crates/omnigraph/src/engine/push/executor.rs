@@ -492,6 +492,7 @@ mod tests {
                 access: None,
                 side,
                 table: TableRef::dataset("node:Doc", "node/Doc", None),
+                members: vec!["Doc".into()],
                 version: None,
                 columns: SYSTEM_COLUMNS_V3,
                 fragments: None,

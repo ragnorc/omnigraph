@@ -95,8 +95,8 @@ IDs in different types remain distinct: `count(distinct $k)` counts them
 apart, and `order { $k }` sorts by type, then ID. An undirected self-loop
 appears once. A bound edge is read through its fields (`$k.@id`, `$k.@src`,
 `$k.@dst`, `$k.@type` and its properties), or whole: `return { $k }` gives its
-edge object, `@id`, `@src`, `@dst`, then `@type` when the binding selects more
-than one edge type, then the properties the binding declares other than Blob
+edge object, `@id`, `@src`, `@dst`, then `@type` exactly when the binding's type
+is not a single edge type (the rule for node objects too), then the properties the binding declares other than Blob
 and Vector, a null one left out as in a node object.
 
 A bound edge property must exist on every member with the same base value type.

@@ -66,7 +66,10 @@ the mode was pinned or chosen without statistics), `frontier_estimate`
 starts from, which the mode was chosen from; `null` when the snapshot holds
 no statistics; the hop's own output estimate, which the destination's access
 path is chosen from, is not a field).
-It records `edges` as an object with `kind` (`named`, `alternation`, or `wildcard`)
+A scan row (`TableScan` in the logical plan, `Scan` in the physical) that binds a
+variable records `members`, the node or edge types whose rows it reads in stable
+type id order: one today. Its `table` is the dataset it opens.
+An `Expand` row records `edges` as an object with `kind` (`named`, `alternation`, or `wildcard`)
 and `members`, an array of `{ "edge_type": "Knows", "direction": "out" }`
 objects. Directions are `out`, `in`, or `both`; names are canonical schema names.
 `src_type` and `dst_type` are the endpoint types. `versions` maps every member name to its pinned dataset version or `null`
@@ -103,7 +106,9 @@ physical
 `Fuse` row has one input per `rrf` arm, each the subtree the arm's ranking
 runs standing alone (a `nearest` window's ranked `Scan`, `Sort` and
 `TargetCut`, an exact score's `Score` and the `Sort` by it, an ordered
-read's `Correlate`); it carries `target`, `arms` (how each arm ranks:
+read's `Correlate`); it carries `target`, `target_type` (the target column's
+type, whose identity keys the fused targets: its id, and its type first where
+the type spans several types), `arms` (how each arm ranks:
 `nearest`, `distance`, `bm25`, `ordered` or `rrf`), `k` and `weights`. The
 fused rows are ordered by the `Sort` above it and cut by the `Limit`. A physical `AntiJoin`
 row (a correlated block: `not`, `exists`, `count` and the column aggregates)
@@ -186,7 +191,7 @@ ordering names `$p._distance asc` or `$p._score desc`, and the physical
 `Sort` above a search order leads its `keys` with that score key, followed by
 the query's plain keys; a fusion's rows leave unordered, and the read's own
 `order` sorts them by the fused score like any other column. A `Sort` row's `tiebreak` lists the metadata keys it appends after
-`keys` (`$p.@id`, and `$e.@type` plus `$e.@id` for selected bound edges, the
+`keys` (`$p.@id`, and `$e.@type` plus `$e.@id` for a bound edge selecting more than one edge type, the
 bindings the query declares in the order its pattern binds them, then a
 `from`'s value columns and any binding the query does not name), empty where
 equal rows are indistinguishable; a `limit` with no `order` plans a `Sort` of

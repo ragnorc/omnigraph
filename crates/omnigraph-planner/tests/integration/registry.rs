@@ -321,6 +321,7 @@ fn doc_source() -> MemorySource {
     MemorySource::default().with_node_type(
         "Doc",
         NodeTypeSpec {
+            members: omnigraph_planner::logical::table_members(&side.table),
             table: side.table,
             version: Some(side.version),
             columns: side.columns,

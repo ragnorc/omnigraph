@@ -236,12 +236,12 @@ query absent_edge_endpoint() { match { $x: Knows } where $x.@dst = "absent"  del
 --- query
 query node_has_no_source() { match { $p: Person } return { $p.@src } }
 
---- expect error: T6: binding `$p` has no meta-field `@src`; its meta-fields are `@id`
+--- expect error: T6: binding `$p` has no meta-field `@src`
 
 --- query
 query node_has_no_owner() { match { $p: Person } return { $p.@owner } }
 
---- expect error: T6: binding `$p` has no meta-field `@owner`; its meta-fields are `@id`
+--- expect error: T6: binding `$p` has no meta-field `@owner`
 
 --- query
 query bare_node_id_filter() { match { $p: Person } where $p.id = "alice" return { $p.name } }
@@ -296,12 +296,12 @@ query delete_by_bare_destination() { match { $x: Bare } where $x.dst = "bob"  de
 --- mutate
 query delete_node_by_source() { match { $x: Person } where $x.@src = "alice"  delete $x }
 
---- expect error: T6: binding `$x` has no meta-field `@src`; its meta-fields are `@id`
+--- expect error: T6: binding `$x` has no meta-field `@src`
 
 --- mutate
 query delete_edge_by_owner() { match { $x: Knows } where $x.@owner = "alice"  delete $x }
 
---- expect error: T6: binding `$x` has no meta-field `@owner`; its meta-fields are `@id`, `@src`, `@dst` and `@type`
+--- expect error: T6: binding `$x` has no meta-field `@owner`
 
 --- mutate
 query wrong_identity_type($n: I32) { match { $x: Person } where $x.@id = $n  delete $x }

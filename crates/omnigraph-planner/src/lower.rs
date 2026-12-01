@@ -35,6 +35,8 @@ pub struct AggregateFields<'p> {
 pub struct FuseFields<'p> {
     pub arms: &'p [FuseArm],
     pub target: &'p str,
+    /// The target's static type, whose identity keys the fused targets.
+    pub target_type: &'p str,
     pub k: Option<&'p IRExpr>,
     pub weights: Option<&'p IRExpr>,
     /// Partitioned per outer row of the enclosing correlated read.
@@ -691,6 +693,7 @@ impl PhysicalPlan {
             PhysicalNode::Fuse {
                 arms,
                 target,
+                target_type,
                 k,
                 weights,
                 partition,
@@ -704,6 +707,7 @@ impl PhysicalPlan {
                     FuseFields {
                         arms,
                         target,
+                        target_type,
                         k: k.as_ref(),
                         weights: weights.as_ref(),
                         partition: partition.as_deref(),

@@ -162,6 +162,7 @@ update $x set { nmae: "x" }
             item_kind: None,
             vector_dim: None,
             nullable: true,
+            reference_type: None,
         }]
     );
     assert_eq!(
@@ -844,4 +845,33 @@ fn every_reported_fix_carries_the_edits_lint_fix_applies() {
             "{label}"
         );
     }
+}
+
+/// A reference column's descriptor spells its type by the one reference
+/// grammar (`crate::types::ReferenceType`): a node type's name, `edge` and
+/// the types an edge selection names. Its object carries `@type` exactly
+/// when that type spans several types.
+#[test]
+fn a_reference_columns_descriptor_spells_its_type() {
+    let output = lint_query_file(
+        &catalog(
+            "node Person { slug: String @key }\nedge Knows: Person -> Person\nedge Likes: Person -> Person\n",
+        ),
+        "query q() { match { $p: Person, $p $e:(knows | likes) $q } return { $p, $e } }",
+        "/tmp/queries.gq",
+        QueryLintSchemaSource::file("/tmp/schema.pg"),
+    );
+    let operation = output.results[0].operation.as_ref().expect("described");
+    let spelled: Vec<_> = operation
+        .result
+        .iter()
+        .map(|f| (f.name.as_str(), f.kind, f.reference_type.as_deref()))
+        .collect();
+    assert_eq!(
+        spelled,
+        [
+            ("p", QueryValueKind::Object, Some("Person")),
+            ("e", QueryValueKind::Object, Some("edge Knows|Likes")),
+        ]
+    );
 }

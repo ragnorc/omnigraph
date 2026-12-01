@@ -30,7 +30,8 @@ in every arm. An arm is one of:
 | `{ match { … } return { $d } order { … } }` | its own `order`: each target at its first row in that order, the tie rule breaking equal keys |
 
 Each arm ranks the distinct targets it selected from 1, equal scores going to
-the smaller identity, so a target its population reaches several times takes
+the smaller identity under the tie rule (a target's id; its type first, by
+stable type id, where its column's type spans several types), so a target its population reaches several times takes
 one rank and adds one vote. A target's fused score is `weight / (k + rank)`
 summed over the arms that selected it, in written order, as an `F64`; an arm
 that did not select it adds nothing. Two targets tied in every arm get the

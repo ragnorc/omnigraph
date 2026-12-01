@@ -49,8 +49,12 @@ pub(crate) struct FuseMethod {
 pub(crate) struct FuseExec {
     arms: Vec<Arc<dyn ExecutionPlan>>,
     method: FuseMethod,
-    /// The target's identity column, `<target>.<id>`.
-    id_column: String,
+    /// The target's identity under the tie rule
+    /// (`omnigraph_compiler::identity`): its columns in the rule's order,
+    /// `<target>.<id>` alone for a target of one type, its type column first
+    /// where its static type spans several types. A target is one fused row
+    /// per identity, so two targets that share an id but not a type are two.
+    identity: Vec<String>,
     /// The tag column of the enclosing correlated read the fusion is
     /// partitioned by; `None`: one fusion over every arm row.
     partition: Option<String>,
@@ -65,6 +69,7 @@ impl FuseExec {
         arms: Vec<Arc<dyn ExecutionPlan>>,
         method: FuseMethod,
         target: &str,
+        target_type: &str,
         id_column: &str,
         partition: Option<String>,
     ) -> Result<Self> {
@@ -81,7 +86,18 @@ impl FuseExec {
         Ok(Self {
             arms,
             method,
-            id_column: format!("{target}.{id_column}"),
+            identity: omnigraph_compiler::identity::identity_members(
+                omnigraph_compiler::identity::spans_several_types(target_type),
+            )
+            .iter()
+            .map(|member| match *member {
+                omnigraph_compiler::identity::ID_MEMBER => format!("{target}.{id_column}"),
+                _ => format!(
+                    "{target}.{}",
+                    omnigraph_compiler::traversal::EDGE_TYPE_COLUMN
+                ),
+            })
+            .collect(),
             partition,
             fused_score,
             shape: Breaker::new(schema),
@@ -154,7 +170,7 @@ fn fused_schema(
 impl fmt::Debug for FuseExec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FuseExec")
-            .field("id_column", &self.id_column)
+            .field("identity", &self.identity)
             .field("fused_score", &self.fused_score)
             .field("partition", &self.partition)
             .field("method", &self.method)
@@ -168,7 +184,7 @@ impl DisplayAs for FuseExec {
         write!(
             f,
             "FuseExec: on={}, score={}, k={}, weights=[{}], arms={}",
-            self.id_column,
+            self.identity.join("+"),
             self.fused_score,
             self.method.k,
             weights.join(", "),
@@ -210,7 +226,7 @@ impl ExecutionPlan for FuseExec {
         Ok(Arc::new(Self {
             arms: children,
             method: self.method.clone(),
-            id_column: self.id_column.clone(),
+            identity: self.identity.clone(),
             partition: self.partition.clone(),
             fused_score: self.fused_score.clone(),
             shape: Breaker::new(self.schema()),
@@ -230,7 +246,7 @@ impl ExecutionPlan for FuseExec {
             arms.push((arm.execute(0, Arc::clone(&ctx))?, arm.schema()));
         }
         let method = self.method.clone();
-        let id_column = self.id_column.clone();
+        let identity = self.identity.clone();
         let partition = self.partition.clone();
         let memory = work(ctx, "FuseExec", &self.metrics)?;
         Ok(self
@@ -245,7 +261,7 @@ impl ExecutionPlan for FuseExec {
                     let first = fusion
                         .rank_arm(
                             &batch,
-                            &id_column,
+                            &identity,
                             partition.as_deref(),
                             f64::from(method.k),
                             weight,
@@ -296,7 +312,7 @@ impl Fusion {
     fn rank_arm(
         &mut self,
         batch: &RecordBatch,
-        id_column: &str,
+        identity: &[String],
         partition: Option<&str>,
         k: f64,
         weight: f64,
@@ -315,32 +331,51 @@ impl Fusion {
             ),
             None => None,
         };
-        let ids = batch
-            .column_by_name(id_column)
-            .and_then(|column| column.as_any().downcast_ref::<StringArray>())
-            .ok_or_else(|| {
-                OmniError::manifest_internal(format!(
-                    "a fusion arm carries no String `{id_column}` column"
-                ))
-            })?;
-        let rows = ids.len();
+        let parts = identity
+            .iter()
+            .map(|name| {
+                batch
+                    .column_by_name(name)
+                    .and_then(|column| column.as_any().downcast_ref::<StringArray>())
+                    .ok_or_else(|| {
+                        OmniError::manifest_internal(format!(
+                            "a fusion arm carries no String `{name}` column"
+                        ))
+                    })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let rows = batch.num_rows();
         memory
             .entries::<(String, usize)>(rows)
             .map_err(|error| memory.error(error))?;
-        memory
-            .string(ids.get_buffer_memory_size().saturating_mul(2))
-            .map_err(|error| memory.error(error))?;
+        for part in &parts {
+            memory
+                .string(part.get_buffer_memory_size().saturating_mul(2))
+                .map_err(|error| memory.error(error))?;
+        }
+        // A target's identity as one key: its id alone for a target of one
+        // type, its parts joined by a NUL, which no type name or id holds,
+        // where its static type spans several types.
+        let keys: Vec<String> = (0..rows)
+            .map(|row| {
+                if parts.iter().any(|part| part.is_null(row)) {
+                    return Err(OmniError::manifest_internal(
+                        "a fusion arm row has no target identity",
+                    ));
+                }
+                Ok(parts
+                    .iter()
+                    .map(|part| part.value(row))
+                    .collect::<Vec<_>>()
+                    .join("\0"))
+            })
+            .collect::<Result<_>>()?;
         let mut ranked: HashSet<(u32, &str)> = HashSet::with_capacity(rows);
         let mut ranks: HashMap<u32, u64> = HashMap::new();
         let mut first = Vec::new();
-        for row in 0..rows {
+        for (row, id) in keys.iter().enumerate() {
             memory.check().map_err(|error| memory.error(error))?;
-            if ids.is_null(row) {
-                return Err(OmniError::manifest_internal(
-                    "a fusion arm row has no target identity",
-                ));
-            }
-            let id = ids.value(row);
+            let id = id.as_str();
             let tag = tags.map_or(0, |tags| tags.value(row));
             if !ranked.insert((tag, id)) {
                 continue;
@@ -412,16 +447,58 @@ mod tests {
         let memory = WorkMemory::new(ctx, "fusion test").unwrap();
         let mut fusion = Fusion::default();
         let first = fusion
-            .rank_arm(&arm(&["a", "a", "b"]), "d.__id", None, 60.0, 1.0, &memory)
+            .rank_arm(
+                &arm(&["a", "a", "b"]),
+                &["d.__id".into()],
+                None,
+                60.0,
+                1.0,
+                &memory,
+            )
             .unwrap();
         assert_eq!(first, [0, 2]);
         let first = fusion
-            .rank_arm(&arm(&["c", "b", "b"]), "d.__id", None, 60.0, 2.0, &memory)
+            .rank_arm(
+                &arm(&["c", "b", "b"]),
+                &["d.__id".into()],
+                None,
+                60.0,
+                2.0,
+                &memory,
+            )
             .unwrap();
         assert_eq!(first, [0]);
         let a = 1.0 / 61.0;
         let b = 1.0 / 62.0 + 2.0 / 62.0;
         let c = 2.0 / 61.0;
         assert_eq!(fusion.scores, [a, b, c]);
+    }
+
+    /// A target is its identity under the tie rule: where its static type
+    /// spans several types its rows carry their type, and two targets that
+    /// share an id but not a type are two fused rows, each ranked once.
+    #[test]
+    fn a_target_is_its_identity_under_the_tie_rule() {
+        let (_, ctx) = super::super::fixtures::context(1_048_576, 16);
+        let memory = WorkMemory::new(ctx, "fusion test").unwrap();
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("d.~edge_type", DataType::Utf8, false),
+            Field::new("d.__id", DataType::Utf8, false),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(StringArray::from(vec!["A", "B", "A"])),
+                Arc::new(StringArray::from(vec!["x", "x", "x"])),
+            ],
+        )
+        .unwrap();
+        let identity = ["d.~edge_type".to_string(), "d.__id".to_string()];
+        let mut fusion = Fusion::default();
+        let first = fusion
+            .rank_arm(&batch, &identity, None, 60.0, 1.0, &memory)
+            .unwrap();
+        assert_eq!(first, [0, 1]);
+        assert_eq!(fusion.scores, [1.0 / 61.0, 1.0 / 62.0]);
     }
 }

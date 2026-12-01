@@ -1394,3 +1394,48 @@ fn an_f64_column_holds_floats_only() {
         ]
     );
 }
+
+/// A `bm25`'s field corpus is the type its `Score` records (the ranked
+/// column's static type), never one read from a row: the same rows scored
+/// against another recorded corpus type read that type's field, here one
+/// `Note` does not have, and are refused, whatever type the rows hold.
+#[test]
+fn a_bm25_corpus_is_the_type_its_score_records() {
+    let catalog = catalog();
+    let graph = Graph::from_export(&catalog, DATA).unwrap();
+    let src = "query q() { match { let $docs = { match { $d: Doc } return { $d } }, from bm25($docs, $d.text, \"needle\") as $score } return { $d.slug } order { $score desc } }";
+    let decls = check_source(&catalog, src).unwrap();
+    let (_, outcome) = decls.into_iter().next().unwrap();
+    let CoreDecl::Read(read) = outcome.unwrap().core else {
+        panic!("a read")
+    };
+    let mut read = read;
+    fn retarget(term: &mut Term, to: &str) -> bool {
+        match term {
+            Term::Score { corpus, .. } => {
+                assert_eq!(corpus, "Doc", "the type checker records the static type");
+                *corpus = to.to_string();
+                true
+            }
+            other => other
+                .children_mut()
+                .into_iter()
+                .any(|child| retarget(child, to)),
+        }
+    }
+    let unchanged = Interpreter::new(&catalog, &graph, &HashMap::new())
+        .run(&read)
+        .unwrap()
+        .0;
+    assert_eq!(
+        unchanged,
+        vec![json!({"d.slug": "d2"}), json!({"d.slug": "d1"})]
+    );
+    assert!(retarget(&mut read.term, "Note"));
+    let refused = Interpreter::new(&catalog, &graph, &HashMap::new())
+        .run(&read)
+        .unwrap_err()
+        .to_string();
+    // `Doc.text` has a profile; the recorded `Note` has no `text` field.
+    assert!(refused.contains("no full-text profile"), "{refused}");
+}

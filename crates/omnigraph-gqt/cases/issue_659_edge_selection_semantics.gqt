@@ -2,6 +2,8 @@
 # red_on: 7f1233bb
 # notes: Bound rows preserve concrete edge identity and order equal IDs by type; unbound rows use distinct endpoints.
 # notes: Recursive members share shortest distances; incoming-only paths distinguish undirected traversal.
+# notes: A selection naming one edge type, `(knows | knows)`, has that one type as its static type, so its identity
+# notes: under the tie rule is its id alone; a selection of several types orders by `@type` (stable type id), then `@id`.
 
 --- runner
 timeout_ms: 10000
@@ -484,7 +486,7 @@ query singleton_selection_type_order() {
 --- expect shape
 destination: String
 --- expect plan
-sort tiebreak [$a.@id, $b.@id, $e.@type, $e.@id]
+sort tiebreak [$a.@id, $b.@id, $e.@id]
 
 --- query
 query named_aliased_type_order() {

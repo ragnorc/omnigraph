@@ -42,7 +42,9 @@ impl ProjectionContext {
                 } => {
                     bindings.insert(dst.clone(), dst_type.clone());
                     if let Some(edge) = edge_binding {
-                        edges.insert(edge.clone(), selection.named().is_none());
+                        // Whether its identity has a type part: the one rule,
+                        // its static type spanning several edge types.
+                        edges.insert(edge.clone(), selection.members().len() > 1);
                     }
                 }
                 PhysicalNode::SortMergeJoin { .. }
@@ -115,16 +117,10 @@ impl ProjectionContext {
                 type_name,
                 nullable,
             } => {
-                let node = self.catalog.query_node_type(type_name).ok_or_else(|| {
+                let fields = self.catalog.node_object_fields(type_name).ok_or_else(|| {
                     OmniError::manifest_internal(format!("node type {type_name} is absent"))
                 })?;
-                let fields: Vec<_> = node
-                    .node_object_members()
-                    .map(|(member, field)| {
-                        Field::new(member, field.data_type().clone(), field.is_nullable())
-                    })
-                    .collect();
-                Ok(Field::new(name, DataType::Struct(fields.into()), *nullable))
+                Ok(Field::new(name, DataType::Struct(fields), *nullable))
             }
         }
     }
@@ -754,10 +750,9 @@ pub(super) fn evaluate_projection(
                     "node variable type disagrees with its binding",
                 ));
             }
-            let members: Vec<(String, Field)> = node_type
-                .node_object_members()
-                .map(|(member, field)| (member.to_string(), field.as_ref().clone()))
-                .collect();
+            let members = ctx.catalog.node_object_members(type_name).ok_or_else(|| {
+                OmniError::manifest_internal(format!("node type {type_name} has no object"))
+            })?;
             let node = result_object(wide_batch, name, &members, *nullable)?;
             Ok((name.clone(), node))
         }

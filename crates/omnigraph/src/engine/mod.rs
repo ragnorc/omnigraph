@@ -933,6 +933,7 @@ mod traversal_admission_tests {
                 access: None,
                 side: SideId::Base,
                 table: TableRef::dataset("node:Person", "node_Person", None),
+                members: vec!["Person".into()],
                 version: None,
                 columns: SystemColumns {
                     id: "__id",

@@ -874,6 +874,8 @@ physical_nodes! {
     Score {
         input: NodeId,
         binding: String,
+        /// The corpus type the core `Score` records: the type whose field
+        /// is a `bm25`'s corpus, never taken from a row.
         type_name: String,
         property: String,
         kind: ScoreKind,
@@ -1024,6 +1026,9 @@ physical_nodes! {
     Fuse {
         arms: Vec<FuseArm>,
         target: String,
+        /// The target column's static type, whose identity under the tie
+        /// rule keys the fused targets.
+        target_type: String,
         k: Option<IRExpr>,
         weights: Option<IRExpr>,
         /// Inside a correlated read's inner tree: the outer name each arm
@@ -1631,6 +1636,7 @@ impl PhysicalPlan {
                 PhysicalNode::Fuse {
                     arms,
                     target,
+                    target_type,
                     k,
                     weights,
                     partition,
@@ -1638,6 +1644,7 @@ impl PhysicalPlan {
                     let mut value = json!({
                         "node": "Fuse",
                         "target": target,
+                        "target_type": target_type,
                         "arms": arms.iter().map(|arm| arm.rank.name()).collect::<Vec<_>>(),
                         "k": k.as_ref().map(ToString::to_string),
                         "typed_k": k.as_ref().map(crate::typed::expr),

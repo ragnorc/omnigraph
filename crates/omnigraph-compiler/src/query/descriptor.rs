@@ -35,6 +35,12 @@ pub struct QueryResultFieldDescriptor {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vector_dim: Option<u32>,
     pub nullable: bool,
+    /// For an `object` column, the reference type it holds, by the one
+    /// reference grammar ([`crate::types::ReferenceType`]): `Person`,
+    /// `edge Knows|Likes`; a column of several node types (an interface or a
+    /// union, a later stage) is spelled by the same grammar.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -87,10 +93,21 @@ fn describe_core_operation(catalog: &Catalog, core: &CoreDecl) -> Result<QueryOp
     let result = match core {
         CoreDecl::Read(read) => {
             collect_term_reads(&read.term, &mut reads);
-            result_schema(catalog, read)?
+            let schema = result_schema(catalog, read)?;
+            schema
                 .fields()
                 .iter()
-                .map(|field| result_field_descriptor(field))
+                .map(|field| {
+                    let mut descriptor = result_field_descriptor(field)?;
+                    descriptor.reference_type = read
+                        .result
+                        .cols
+                        .iter()
+                        .find(|col| col.name == *field.name())
+                        .filter(|col| col.ty.is_reference())
+                        .map(|col| col.ty.with_nullable(false).expr_type().spelling());
+                    Ok(descriptor)
+                })
                 .collect::<Result<Vec<_>>>()?
         }
         CoreDecl::Write(write) => {
@@ -210,6 +227,7 @@ fn result_field_descriptor(field: &arrow_schema::Field) -> Result<QueryResultFie
         item_kind,
         vector_dim,
         nullable: field.is_nullable(),
+        reference_type: None,
     })
 }
 

@@ -484,6 +484,7 @@ fn resolve_pipeline(
             } => {
                 let NodeTypeSpec {
                     table,
+                    members,
                     version,
                     columns,
                     schema,
@@ -504,6 +505,7 @@ fn resolve_pipeline(
                             projection: None,
                             filter: None,
                             binding: Some(variable.clone()),
+                            members,
                             runtime_filter: None,
                         }),
                     },
@@ -544,6 +546,7 @@ fn resolve_pipeline(
                 let schema = schema_of(plan, input)?;
                 let NodeTypeSpec {
                     table,
+                    members,
                     version,
                     columns,
                     ..
@@ -577,6 +580,7 @@ fn resolve_pipeline(
                             projection: None,
                             filter: None,
                             binding: Some(dst_var.clone()),
+                            members,
                             runtime_filter: None,
                         }),
                     },
@@ -874,6 +878,7 @@ fn resolve_pipeline(
                     LogicalNode::Fuse {
                         arms: inputs,
                         target: target.clone(),
+                        target_type: target_type.clone(),
                         k: k.clone(),
                         weights: weights.clone(),
                         reads,
@@ -1332,7 +1337,7 @@ fn scope_tiebreaks(
         match node {
             LogicalNode::TableScan { spec, .. } => {
                 if let Some(binding) = &spec.binding {
-                    bindings.insert(binding.clone(), (spec.columns.id, false));
+                    bindings.insert(binding.clone(), (spec.columns.id, spec.members.len() > 1));
                 }
             }
             LogicalNode::Expand {
@@ -1343,9 +1348,15 @@ fn scope_tiebreaks(
                 ..
             } => {
                 let id_column = source.node_type(dst_type)?.columns.id;
-                bindings.insert(dst.clone(), (id_column, false));
+                bindings.insert(
+                    dst.clone(),
+                    (
+                        id_column,
+                        omnigraph_compiler::identity::spans_several_types(dst_type),
+                    ),
+                );
                 if let Some(binding) = edge_binding {
-                    bindings.insert(binding.clone(), (id_column, edges.named().is_none()));
+                    bindings.insert(binding.clone(), (id_column, edges.members().len() > 1));
                 }
             }
             _ => {}
@@ -1358,14 +1369,19 @@ fn scope_tiebreaks(
         .collect();
     bindings.sort_by_key(|(binding, _)| plan.made_up(binding));
     let mut out = Vec::new();
-    for (binding, (id_column, selected_edge)) in bindings {
-        if selected_edge {
-            out.push((
-                ColumnRef::property(&binding, EDGE_TYPE_MEMBER),
-                EDGE_TYPE_COLUMN,
-            ));
-        }
-        out.push((ColumnRef::property(&binding, IDENTITY_MEMBER), id_column));
+    for (binding, (id_column, several_types)) in bindings {
+        out.extend(
+            crate::logical::identity_columns(&binding, several_types, id_column)
+                .into_iter()
+                .map(|(column, physical)| {
+                    let physical: &'static str = if physical == id_column {
+                        id_column
+                    } else {
+                        EDGE_TYPE_COLUMN
+                    };
+                    (column, physical)
+                }),
+        );
     }
     Ok(out)
 }
@@ -1413,15 +1429,13 @@ fn tie_rule(
             TieColumn::Identity {
                 binding,
                 id_column,
-                selected,
+                several_types,
             } => {
-                if selected {
-                    out.push((
-                        ColumnRef::property(&binding, EDGE_TYPE_MEMBER),
-                        EDGE_TYPE_COLUMN.to_string(),
-                    ));
-                }
-                out.push((ColumnRef::property(&binding, IDENTITY_MEMBER), id_column));
+                out.extend(crate::logical::identity_columns(
+                    &binding,
+                    several_types,
+                    &id_column,
+                ));
             }
             TieColumn::Value { binding, column } => {
                 out.push((ColumnRef::property(&binding, &column), column));
@@ -1434,10 +1448,12 @@ fn tie_rule(
 /// One column of a read's rows as the tie rule orders it.
 #[derive(Debug, Clone)]
 enum TieColumn {
+    /// A reference: its identity under the tie rule, its type first where
+    /// its static type spans several types ([`crate::logical::identity_columns`]).
     Identity {
         binding: String,
         id_column: String,
-        selected: bool,
+        several_types: bool,
     },
     /// A value column of a correlated read or a union, `binding.column`.
     Value { binding: String, column: String },
@@ -1474,11 +1490,11 @@ impl TieColumns {
         }
     }
 
-    fn identity(&mut self, binding: &str, id_column: &str, selected: bool) {
+    fn identity(&mut self, binding: &str, id_column: &str, several_types: bool) {
         self.push(TieColumn::Identity {
             binding: binding.to_string(),
             id_column: id_column.to_string(),
-            selected,
+            several_types,
         });
     }
 
@@ -1500,7 +1516,7 @@ impl TieColumns {
                     self.walk(plan, *input, source)?;
                 }
                 if let Some(binding) = &spec.binding {
-                    self.identity(binding, spec.columns.id, false);
+                    self.identity(binding, spec.columns.id, spec.members.len() > 1);
                 }
             }
             LogicalNode::Expand {
@@ -1513,9 +1529,13 @@ impl TieColumns {
             } => {
                 self.walk(plan, *input, source)?;
                 let id_column = source.node_type(dst_type)?.columns.id;
-                self.identity(dst, id_column, false);
+                self.identity(
+                    dst,
+                    id_column,
+                    omnigraph_compiler::identity::spans_several_types(dst_type),
+                );
                 if let Some(edge) = edge_binding {
-                    self.identity(edge, id_column, edges.named().is_none());
+                    self.identity(edge, id_column, edges.members().len() > 1);
                 }
             }
             LogicalNode::AntiJoin { input, .. } => self.walk(plan, *input, source)?,
@@ -1684,12 +1704,15 @@ pub(crate) fn reads_of_expr(expr: &IRExpr, out: &mut Vec<ColumnRef>) {
             }
             IRExpr::Aggregate { func, arg, .. } => match (func, arg.as_ref()) {
                 (AggFunc::Count, IRExpr::Variable(variable, ty)) => {
-                    // An edge over several types is identified by its type and
-                    // its id together.
-                    if ty.selects_several_edge_types() {
-                        out.push(ColumnRef::property(variable, EDGE_TYPE_MEMBER));
-                    }
-                    out.push(ColumnRef::property(variable, IDENTITY_MEMBER));
+                    // A reference is counted by its identity: its type and its
+                    // id where its static type spans several types.
+                    out.extend(
+                        omnigraph_compiler::identity::identity_members(
+                            ty.spans_several_types().unwrap_or(false),
+                        )
+                        .iter()
+                        .map(|member| ColumnRef::property(variable, member)),
+                    );
                 }
                 _ => reads_of_expr(arg, out),
             },
@@ -1718,6 +1741,7 @@ fn scan(
                 projection: None,
                 filter: None,
                 binding: None,
+                members: crate::logical::table_members(&side.table),
                 runtime_filter: None,
             }),
         },
@@ -2506,6 +2530,7 @@ fn node_reads(node: &LogicalNode) -> Vec<ColumnRef> {
                 projection: _,
                 filter,
                 binding: _,
+                members: _,
                 runtime_filter: _,
             } = spec.as_ref();
             if let Some(predicate) = filter {
@@ -2560,6 +2585,7 @@ fn node_reads(node: &LogicalNode) -> Vec<ColumnRef> {
         LogicalNode::Fuse {
             arms: _,
             target,
+            target_type: _,
             k: _,
             weights: _,
             reads,
@@ -3685,6 +3711,7 @@ impl Lowering<'_> {
             LogicalNode::Fuse {
                 arms,
                 target,
+                target_type,
                 k,
                 weights,
                 partition,
@@ -3700,6 +3727,7 @@ impl Lowering<'_> {
                 Ok(self.physical.add(PhysicalNode::Fuse {
                     arms: lowered,
                     target: target.clone(),
+                    target_type: target_type.clone(),
                     k: k.clone(),
                     weights: weights.clone(),
                     partition: partition.clone(),

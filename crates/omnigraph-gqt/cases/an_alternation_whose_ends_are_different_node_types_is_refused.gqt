@@ -33,4 +33,4 @@ query contacts() {
     return { $y.name }
 }
 
---- expect error: type error: T5: endpoint `$y` resolves to type `Person` but edge `WorksAt` expects `Company`
+--- expect error: type error: T5: the edge alternation reaches more than one node type at `$y` (`Person` and `Company`); every member of an alternation reaches one node type at each end

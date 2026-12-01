@@ -1,5 +1,6 @@
 # issue: none
-# notes: A binding names one type; a type-variable binding `$x: $t` is refused with the form it names. Polymorphism starts at a text this release refuses, so adding it later changes no text that compiles now. The compiler test every_form_polymorphism_adds_is_refused_at_its_construct pins the refusal's position.
+# notes: A binding names one type; a type-variable binding `$x: $t` is refused with the form it names. The body reads
+# notes: only `$x.@id`, which every node type has, so the stage that admits the form flips this case to rows. Polymorphism starts at a text this release refuses, so adding it later changes no text that compiles now. The compiler test every_form_polymorphism_adds_is_refused_at_its_construct pins the refusal's position.
 
 --- runner
 timeout_ms: 10000
@@ -30,7 +31,7 @@ edge WorksAt: Person -> Company
 --- query
 query any_type() {
     match { $x: $t }
-    return { $x.name }
+    return { $x.@id }
 }
 
 --- expect error: parse error: Q015: this release does not support a type-variable binding `$x: $t` yet; a binding names one type

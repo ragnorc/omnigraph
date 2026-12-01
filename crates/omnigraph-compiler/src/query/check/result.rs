@@ -50,16 +50,10 @@ pub fn projection_field(catalog: &Catalog, name: &str, ty: &ExprType) -> Result<
             type_name,
             nullable,
         } => {
-            let node_type = catalog.query_node_type(type_name).ok_or_else(|| {
+            let fields = catalog.node_object_fields(type_name).ok_or_else(|| {
                 CompilerError::typed(T51, format!("type `{}` not found in catalog", type_name))
             })?;
-            let fields: Vec<Field> = node_type
-                .node_object_members()
-                .map(|(member, field)| {
-                    Field::new(member, field.data_type().clone(), field.is_nullable())
-                })
-                .collect();
-            (DataType::Struct(fields.into()), *nullable)
+            (DataType::Struct(fields), *nullable)
         }
     };
     Ok(Field::new(name, data_type, nullable))

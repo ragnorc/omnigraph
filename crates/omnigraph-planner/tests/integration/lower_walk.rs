@@ -364,6 +364,7 @@ fn a_hash_join_lowers_its_probe_then_its_build_scan_then_itself() {
             projection: None,
             filter: None,
             binding: Some("d".to_string()),
+            members: vec!["Doc".to_string()],
             runtime_filter: None,
         }),
         ordered: false,
@@ -469,6 +470,7 @@ fn a_fuse_lowers_each_arm_once_in_written_order() {
             })
             .collect(),
         target: "d".to_string(),
+        target_type: "Doc".to_string(),
         k: None,
         weights: None,
         partition: None,
@@ -540,6 +542,7 @@ fn a_node_with_two_consumers_refuses_the_lowering() {
     let fuse = plan.add(PhysicalNode::Fuse {
         arms: vec![arm(), arm()],
         target: "d".to_string(),
+        target_type: "Doc".to_string(),
         k: None,
         weights: None,
         partition: None,

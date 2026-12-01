@@ -34,6 +34,9 @@ fn source() -> MemorySource {
         "Doc",
         NodeTypeSpec {
             table: TableRef::dataset("node:Doc", "node/Doc", None),
+            members: omnigraph_planner::logical::table_members(&TableRef::dataset(
+                "node:Doc", "node/Doc", None,
+            )),
             version: Some(3),
             columns: SYSTEM_COLUMNS_V3,
             schema,

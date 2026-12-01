@@ -12,7 +12,7 @@ the construct to use, not the rule broken; with no fix, the decision is named.
 | `end` | Where the refused construct ends, exclusive, in the same form: `position` to `end` is its span. |
 | `stage` and `expression` | For a refusal after parsing: the stage (`typecheck` or `plan`) and, when the site can render it, the expression it refused. |
 | `expected` | What was expected or violated, one line, without a position. |
-| `fix` | One concrete fix, absent when `expected` names the decision. |
+| `fix` | One concrete fix, absent when `expected` names the decision. Where a refusal lists what is allowed instead (the meta-fields a binding has), the list is here, not in the message, so the message stays the same as the language grows. |
 | `suggestion` | Optional source edits with `applicability`, plus `start`, `end` and `replacement` for each edit. |
 | `related` | Other spans the refusal names, each a `position`, an `end` and a `message`: `T83` names the first declaration of the repeated name. |
 | `further` | The other refusals of the same compile pass, in source order, each in this shape. |
@@ -192,7 +192,7 @@ expected format instead, without an edit.
 | `Q012` | A respelling the language refuses (`not { … }`, a chained comparison, a one-name edge group `(knows)`, an annotation's empty parentheses `@name()`); the fix prints the legal form. |
 | `Q013` | A write's elements are written without `match { }`, or after a statement; the fix is the group's `match`. |
 | `Q014` | A spelling from another language (`==`, `&&`, `!`, `count(*)`, `like`, …); the fix prints the GQ form. `case`, `\|\|`, `<>`, single quotes and another letter case are accepted ([other spellings](functions.md#other-accepted-spellings)). |
-| `Q015` | A form the language does not have yet; the message names it: a type test `$x is T` or `$x is not T`, a union binding `$x: A \| B`, a type-variable binding `$x: $t`, `offset`, `returning`, … |
+| `Q015` | A form the language does not have yet; the message names it: a type test `$x is T` or `$x is not T`, a union binding `$x: A \| B`, a type-variable binding `$x: $t`, `offset`, `returning`, …. Other such forms have a message of their own under their type code: a binding to an interface (`T1`), `@type` on a node binding and `@type_id` (`T6`), `union` arms binding two node types (`T73`), and an edge alternation reaching two node types (`T5`). |
 | `Q016` | Two elements, return items, order keys, call arguments or assignments are separated by whitespace alone; the fix is the comma. |
 | `Q017` | A filter, a `where` or a comparison inside the `match` braces; the fix moves it to the `where` after them, joined with `and`. A block that holds only filters binds nothing: the fix writes the scalar it folds to over the row it tests, `if(coalesce(φ, false), 1, 0)` for `count { φ }`. A block that names a variable only a later element binds stays where it was written, as `let $block = …`. |
 | `Q018` | A bare name where a value is read; a bare name is a return alias in `order` only. |

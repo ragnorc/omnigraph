@@ -57,6 +57,7 @@ fn node_type(type_name: &str, row_count: Option<u64>) -> NodeTypeSpec {
     let mut object_columns = vec![SYSTEM_COLUMNS_V3.id.to_string()];
     object_columns.extend(PROPERTIES.iter().map(|name| name.to_string()));
     NodeTypeSpec {
+        members: vec![type_name.to_string()],
         table: TableRef::dataset(
             format!("node:{type_name}"),
             format!("node/{type_name}"),

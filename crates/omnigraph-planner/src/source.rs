@@ -51,6 +51,11 @@ impl SideId {
 #[derive(Debug, Clone)]
 pub struct NodeTypeSpec {
     pub table: TableRef,
+    /// The node types whose rows a scan of this spec reads, in stable type
+    /// id order: the one type its table holds today. A scan's plan entry
+    /// names them ([`crate::logical::ScanSpec::members`]), and the tie rule
+    /// reads its identity's type part from their number.
+    pub members: Vec<String>,
     /// The pinned dataset version, absent when the snapshot predates this type.
     pub version: Option<u64>,
     pub columns: SystemColumns,
@@ -429,6 +434,7 @@ impl MemorySource {
             name.to_string(),
             NodeTypeSpec {
                 table: TableRef::catalogue(type_key),
+                members: vec![name.to_string()],
                 version: None,
                 columns,
                 schema: node.arrow_schema.clone(),

@@ -365,6 +365,7 @@ pub enum NodeMirror {
     Fuse {
         arms: Vec<FuseArm>,
         target: String,
+        target_type: String,
         k: Option<ExprMirror>,
         weights: Option<ExprMirror>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -640,12 +641,14 @@ impl From<&PhysicalNode> for NodeMirror {
             PhysicalNode::Fuse {
                 arms,
                 target,
+                target_type,
                 k,
                 weights,
                 partition,
             } => Self::Fuse {
                 arms: arms.clone(),
                 target: target.clone(),
+                target_type: target_type.clone(),
                 k: k.as_ref().map(ExprMirror::from),
                 weights: weights.as_ref().map(ExprMirror::from),
                 partition: partition.clone(),
@@ -936,12 +939,14 @@ impl TryFrom<NodeMirror> for PhysicalNode {
             NodeMirror::Fuse {
                 arms,
                 target,
+                target_type,
                 k,
                 weights,
                 partition,
             } => Self::Fuse {
                 arms,
                 target,
+                target_type,
                 k: k.map(IRExpr::from),
                 weights: weights.map(IRExpr::from),
                 partition,
@@ -1152,6 +1157,8 @@ pub struct ScanSpecMirror {
     pub projection: Option<Vec<String>>,
     pub filter: Option<PredicateMirror>,
     pub binding: Option<String>,
+    /// The types whose rows the scan reads ([`ScanSpec::members`]).
+    pub members: Vec<String>,
     #[serde(default)]
     pub runtime_filter: Option<RuntimeFilterSpec>,
 }
@@ -1168,6 +1175,7 @@ impl From<&ScanSpec> for ScanSpecMirror {
             projection: spec.projection.clone(),
             filter: spec.filter.as_ref().map(PredicateMirror::from),
             binding: spec.binding.clone(),
+            members: spec.members.clone(),
             runtime_filter: spec.runtime_filter.clone(),
         }
     }
@@ -1187,6 +1195,7 @@ impl TryFrom<ScanSpecMirror> for ScanSpec {
             projection: mirror.projection,
             filter: mirror.filter.map(Predicate::from),
             binding: mirror.binding,
+            members: mirror.members,
             runtime_filter: mirror.runtime_filter,
         })
     }

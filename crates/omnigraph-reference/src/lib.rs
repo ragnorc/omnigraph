@@ -982,6 +982,7 @@ impl<'a> Interpreter<'a> {
                 Term::Score {
                     input,
                     column,
+                    corpus,
                     property,
                     kind,
                     query,
@@ -1005,7 +1006,7 @@ impl<'a> Interpreter<'a> {
                         // analysis.
                         (ScoreKind::Bm25, ScoreQuery::Lexical(_)) if input.rows.is_empty() => {}
                         (ScoreKind::Bm25, ScoreQuery::Lexical(lex)) => {
-                            let scorer = self.bm25(&input.rows, column, property, lex, env)?;
+                            let scorer = self.bm25(corpus, property, lex, env)?;
                             for mut row in input.rows {
                                 if let Some(s) = scorer.score(self, &row, column, property)? {
                                     row.push((out.clone(), Value::Float(s)));
@@ -1466,33 +1467,18 @@ impl<'a> Interpreter<'a> {
             .map(str::to_string)
     }
 
-    fn bm25(
-        &self,
-        rows: &[Row],
-        column: &str,
-        property: &str,
-        lex: &LexicalQuery,
-        env: &Row,
-    ) -> R<Bm25> {
+    fn bm25(&self, corpus_type: &str, property: &str, lex: &LexicalQuery, env: &Row) -> R<Bm25> {
         let text = match self.expr(&lex.text, &Vec::new(), env)? {
             Value::Str(s) => s,
             other => return Err(Refusal::Input(format!("a lexical query is {other:?}"))),
         };
         let max_edits = self.max_edits(Some(&lex.max_edits), 0, &Vec::new(), env)?;
-        // The field corpus: every entity of the type owning the property
-        // with a non-empty analyzed value, not only the population.
-        let type_name = rows.iter().find_map(|r| match get(r, column) {
-            Some(Value::Ref { type_name, .. }) => Some(type_name.clone()),
-            _ => None,
-        });
-        let analysis = Analysis::of(self.catalog, type_name.as_deref(), property)?;
+        // The field corpus: every entity of the term's corpus type with a
+        // non-empty analyzed value, not only the population. The type is
+        // the one the `Score` records, never one read from a row.
+        let analysis = Analysis::of(self.catalog, Some(corpus_type), property)?;
         let mut corpus = Vec::new();
-        for e in type_name
-            .as_deref()
-            .and_then(|t| self.graph.nodes.get(t))
-            .into_iter()
-            .flatten()
-        {
+        for e in self.graph.nodes.get(corpus_type).into_iter().flatten() {
             if let Some(text) = e.props.get(property).and_then(Json::as_str) {
                 let doc = analysis.tokens(text)?;
                 if !doc.is_empty() {

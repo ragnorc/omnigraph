@@ -332,8 +332,13 @@ fn flatten_in<'p>(
 /// order (see `optimizer::tie_rule`).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TieColumn {
-    /// A reference: its `@id`, after its `@type` when it is a selected edge.
-    Identity { binding: String, selected: bool },
+    /// A reference: its identity under the tie rule, its type first where
+    /// its static type spans several types
+    /// ([`crate::logical::identity_columns`]).
+    Identity {
+        binding: String,
+        several_types: bool,
+    },
     /// A value column of a correlated read or a union, `binding.column`.
     Value { binding: String, column: String },
 }
@@ -363,15 +368,19 @@ pub(crate) fn tie_columns(steps: &[PatternStep], out: &mut Vec<TieColumn>) {
     }
     for step in steps {
         match step {
-            PatternStep::NodeScan { variable, .. } => push(
+            PatternStep::NodeScan {
+                variable,
+                type_name,
+            } => push(
                 out,
                 TieColumn::Identity {
                     binding: variable.clone(),
-                    selected: false,
+                    several_types: omnigraph_compiler::identity::spans_several_types(type_name),
                 },
             ),
             PatternStep::Expand {
                 dst_var,
+                dst_type,
                 edges,
                 edge_binding,
                 ..
@@ -380,7 +389,7 @@ pub(crate) fn tie_columns(steps: &[PatternStep], out: &mut Vec<TieColumn>) {
                     out,
                     TieColumn::Identity {
                         binding: dst_var.clone(),
-                        selected: false,
+                        several_types: omnigraph_compiler::identity::spans_several_types(dst_type),
                     },
                 );
                 if let Some(edge) = edge_binding {
@@ -388,7 +397,7 @@ pub(crate) fn tie_columns(steps: &[PatternStep], out: &mut Vec<TieColumn>) {
                         out,
                         TieColumn::Identity {
                             binding: edge.clone(),
-                            selected: edges.named().is_none(),
+                            several_types: edges.members().len() > 1,
                         },
                     );
                 }
@@ -430,11 +439,15 @@ pub(crate) fn tie_columns(steps: &[PatternStep], out: &mut Vec<TieColumn>) {
                 }
             }
             // A fusion's rows are its targets.
-            PatternStep::Fuse { target, .. } => push(
+            PatternStep::Fuse {
+                target,
+                target_type,
+                ..
+            } => push(
                 out,
                 TieColumn::Identity {
                     binding: target.clone(),
-                    selected: false,
+                    several_types: omnigraph_compiler::identity::spans_several_types(target_type),
                 },
             ),
             PatternStep::Filter { .. }

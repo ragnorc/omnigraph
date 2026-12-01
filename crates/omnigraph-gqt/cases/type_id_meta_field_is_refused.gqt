@@ -33,4 +33,4 @@ query node_type_id() {
     return { $x.@type_id }
 }
 
---- expect error: type error: T6: binding `$x` has no meta-field `@type_id`; its meta-fields are `@id`
+--- expect error: type error: T6: binding `$x` has no `@type_id`: this release does not support a stable type id as a value yet
