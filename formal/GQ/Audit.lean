@@ -1,5 +1,6 @@
 import Lean
 import GQ.Spec.Run
+import GQ.Proof.Bind
 import GQ.Proof.Bounds
 import GQ.Wire.Schema
 

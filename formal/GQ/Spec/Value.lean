@@ -100,6 +100,23 @@ order reads `totalKey`. -/
 def numericKey (bits : UInt64) : Int :=
   if isZero bits then 0 else totalKey bits
 
+/-- The integer a binary64 is, when it is finite and has no fractional
+part; both zeros are 0. -/
+def whole? (bits : UInt64) : Option Int :=
+  let exponent := ((bits &&& exponentMask) >>> 52).toNat
+  let fraction := (bits &&& fractionMask).toNat
+  let magnitude : Option Nat :=
+    if exponent = 2047 then none
+    else if exponent = 0 then (if fraction = 0 then some 0 else none)
+    else
+      -- The value is `(2^52 + fraction) · 2^(exponent - 1075)`.
+      let significand := 2 ^ 52 + fraction
+      if exponent ≥ 1075 then some (significand * 2 ^ (exponent - 1075))
+      else if significand % 2 ^ (1075 - exponent) = 0 then
+        some (significand / 2 ^ (1075 - exponent))
+      else none
+  magnitude.map fun m => if bits &&& signBit = 0 then (m : Int) else -(m : Int)
+
 theorem totalKey_injective {a b : UInt64} (h : totalKey a = totalKey b) : a = b := by
   have ha := a.toNat_lt
   have hb := b.toNat_lt

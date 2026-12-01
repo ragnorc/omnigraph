@@ -31,10 +31,9 @@ use crate::query::syntax::ArithOp;
 use crate::query::value::{AggFunc, BinaryOp, CompOp, Literal};
 use crate::traversal::{EdgeMember, EdgeSelection};
 use crate::types::{AggSignature, Direction, ExprType, PropType, ScalarType};
-use crate::{date_literal_days, datetime_literal_millis};
+use crate::{check_datetime_literal, date_literal_days, datetime_literal_millis};
 
-/// A value the encoding cannot carry: an integer outside 64 bits, or a
-/// `Date` or `DateTime` literal the compiler's parse refuses.
+/// A value the encoding cannot carry: an integer outside 64 bits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unrepresentable(pub String);
 
@@ -321,9 +320,20 @@ wire_record! {
 
 // --------------------------------------------------------------- expressions
 
+/// The instant a `DateTime` spelling names, to the millisecond: `None` for
+/// one the compiler's parse refuses or that carries a finer precision.
+fn instant_millis(text: &str) -> Option<i64> {
+    check_datetime_literal(text)
+        .and_then(|()| datetime_literal_millis(text))
+        .ok()
+}
+
 wire_sum! {
-    /// A written constant. A `Date` and a `DateTime` are encoded as the
-    /// instant the compiler's one parse reads from the spelling.
+    /// A written constant, as written: nothing here judges it against a
+    /// type. A `Date` and a `DateTime` are encoded as the instant the
+    /// compiler's one parse reads from the spelling, and as no instant
+    /// (`null`) where that parse refuses it, which only a caller's argument
+    /// can be: the type checker admits no such literal in a term.
     pub fn literal(literal: &Literal) as LITERAL = "Literal" {
         Literal::Null => "null" {},
         Literal::String(value) => "string" { "value": string(value) },
@@ -331,14 +341,10 @@ wire_sum! {
         Literal::Float(value) => "float" { "bits": float_bits(*value) },
         Literal::Bool(value) => "bool" { "value": flag(*value) },
         Literal::Date(text) => "date" {
-            "days": integer(i128::from(date_literal_days(text).map_err(|e| {
-                Unrepresentable(format!("the Date literal `{text}`: {e}"))
-            })?))?,
+            "days": date_literal_days(text).map_or(Json::Null, |days| Json::Number(days.into())),
         },
         Literal::DateTime(text) => "dateTime" {
-            "millis": integer(i128::from(datetime_literal_millis(text).map_err(|e| {
-                Unrepresentable(format!("the DateTime literal `{text}`: {e}"))
-            })?))?,
+            "millis": instant_millis(text).map_or(Json::Null, |millis| Json::Number(millis.into())),
         },
         Literal::List(items) => "list" { "items": list(items, self::literal)? },
     }

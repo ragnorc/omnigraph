@@ -77,7 +77,8 @@
   "abs": []},
  "Request":
  {"witness": ["name", "snapshot", "reads", "clock"],
-  "read": ["read", "snapshot", "args", "clock"]},
+  "read": ["read", "snapshot", "args", "clock"],
+  "binding": ["params", "defaults", "args", "clock"]},
  "RelTy": {"mk": ["cols"]},
  "Read": {"mk": ["name", "params", "defaults", "term", "result"]},
  "PropType": {"mk": ["scalar", "nullable", "list", "enumValues"]},
@@ -148,7 +149,8 @@
   "rows": ["rows", "ordered"],
   "malformed": ["what"],
   "input": ["what"],
-  "claims": ["failed"]},
+  "claims": ["failed"],
+  "binding": ["accepted", "why"]},
  "AggSignature": {"mk": ["arg", "result"]},
  "AggFunc":
  {"sum": [],

@@ -20,6 +20,10 @@ inductive Request where
   /-- The reads of the witness `name`, compiled, on its graph: each is
   evaluated and the witness's claims are checked over the answers. -/
   | witness (name : String) (snapshot : Snapshot) (reads : List Read) (clock : String)
+  /-- The binding rule alone (`GQ.Spec.Bind`): whether these declarations,
+  with their defaults, accept these arguments. -/
+  | binding (params : List (String × PropType)) (defaults : List (String × Literal))
+      (args : List (String × Literal)) (clock : String)
   deriving FromJson
 
 inductive Answer where
@@ -31,6 +35,9 @@ inductive Answer where
   /-- A witness's claims that do not hold; none when the witness shows what
   it states. -/
   | claims (failed : List String)
+  /-- The binding rule's verdict on a set of arguments, with its reason
+  where it refuses them. -/
+  | binding (accepted : Bool) (why : String)
   /-- The request did not decode: a defect of the bridge, never a verdict. -/
   | malformed (what : String)
   deriving ToJson
@@ -51,6 +58,12 @@ def answer : Request → Answer
     | some witness =>
       .claims (witness.failedClaims (reads.map fun read =>
         (read.name, (run kernels snapshot clock read []).map (·.1))))
+  | .binding params defaults args clock =>
+    match bindParams kernels clock params defaults args with
+    | .ok _ => .binding true ""
+    | .error (.input why) => .binding false why
+    | .error (.unsupported what) => .unsupported what
+    | .error (.runtime code what) => .runtime code.code what
 
 def answerLine (line : String) : String :=
   let answer := match Json.parse line >>= FromJson.fromJson? (α := Request) with

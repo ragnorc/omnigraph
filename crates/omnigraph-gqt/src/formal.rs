@@ -24,12 +24,10 @@ use omnigraph_compiler::ParamMap;
 use omnigraph_compiler::catalog::Catalog;
 use omnigraph_compiler::ir::core::CoreRead;
 use omnigraph_compiler::ir::wire::{self, Unrepresentable, WireType};
-use omnigraph_compiler::query::value::{Literal, NOW_PARAM_NAME};
+use omnigraph_compiler::query::value::NOW_PARAM_NAME;
 use omnigraph_compiler::traversal::EDGE_TYPE_COLUMN;
 use omnigraph_compiler::types::{PropType, ScalarType};
-use omnigraph_compiler::{
-    check_datetime_literal, date_literal_days, datetime_literal_millis, wire_record, wire_sum,
-};
+use omnigraph_compiler::{date_literal_days, datetime_literal_millis, wire_record, wire_sum};
 use omnigraph_gqt_core::ReferenceRefusal;
 use omnigraph_reference::{Graph, Interpreter, StoredRow, Value};
 use serde_json::{Value as Json, json};
@@ -70,6 +68,7 @@ pub const ANSWER: WireType = WireType {
         ("input", &["what"]),
         ("unsupported", &["what"]),
         ("claims", &["failed"]),
+        ("binding", &["accepted", "why"]),
         ("malformed", &["what"]),
     ],
 };
@@ -414,39 +413,6 @@ wire_record! {
 
 // --------------------------------------------------------------- arguments
 
-/// A caller's argument as a literal of its parameter's declared type: a
-/// `Date` or `DateTime` parameter's spelling is the instant the compiler's
-/// one parse reads from it. A spelling that parse refuses stays a String,
-/// which the binder refuses for that parameter.
-fn argument(value: &Literal, declared: Option<&PropType>) -> Result<Json, Unrepresentable> {
-    let instant = |text: &str| match declared.map(|p| p.scalar) {
-        Some(ScalarType::Date) => date_literal_days(text)
-            .ok()
-            .map(|_| Literal::Date(text.to_string())),
-        Some(ScalarType::DateTime) => check_datetime_literal(text)
-            .and_then(|()| datetime_literal_millis(text))
-            .ok()
-            .map(|_| Literal::DateTime(text.to_string())),
-        _ => None,
-    };
-    match value {
-        Literal::String(text) | Literal::Date(text) | Literal::DateTime(text) => {
-            match instant(text) {
-                Some(parsed) => wire::literal(&parsed),
-                None => wire::literal(&Literal::String(text.clone())),
-            }
-        }
-        Literal::List(items) => {
-            let items = items
-                .iter()
-                .map(|item| argument(item, declared))
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(json!({"list": {"items": items}}))
-        }
-        other => wire::literal(other),
-    }
-}
-
 /// What the oracle is asked.
 enum Asked<'a> {
     /// One read with its caller's arguments.
@@ -461,23 +427,47 @@ enum Asked<'a> {
         name: &'a str,
         reads: &'a [CoreRead],
     },
+    /// The binding rule alone: whether a read's declarations accept a
+    /// caller's arguments.
+    Binding {
+        read: &'a CoreRead,
+        params: &'a ParamMap,
+    },
 }
 
-/// The caller's arguments, in name order, each at its parameter's declared
-/// type.
-fn arguments(read: &CoreRead, params: &ParamMap) -> Result<Json, Unrepresentable> {
+/// The caller's arguments, in name order, each as it is written. Nothing
+/// here reads a declared type: whether a declaration accepts an argument is
+/// the binding rule's to say (`formal/GQ/Spec/Bind.lean`), and it is said
+/// there only.
+fn arguments(params: &ParamMap) -> Result<Json, Unrepresentable> {
     let mut names: Vec<&String> = params.keys().collect();
     names.sort();
     let mut args = Vec::with_capacity(names.len());
     for name in names {
-        let declared = read
-            .params
-            .iter()
-            .find(|(n, _)| n == name)
-            .map(|(_, ty)| ty);
-        args.push(json!([name, argument(&params[name], declared)?]));
+        args.push(json!([name, wire::literal(&params[name])?]));
     }
     Ok(Json::Array(args))
+}
+
+/// A read's declarations and their defaults, as [`wire::read`] writes them.
+fn declarations(read: &CoreRead) -> Result<(Json, Json), Unrepresentable> {
+    let pairs = |items: Vec<(&String, Json)>| {
+        Json::Array(
+            items
+                .into_iter()
+                .map(|(name, value)| json!([name, value]))
+                .collect(),
+        )
+    };
+    let mut params = Vec::with_capacity(read.params.len());
+    for (name, ty) in &read.params {
+        params.push((name, wire::prop_type(ty)?));
+    }
+    let mut defaults = Vec::with_capacity(read.defaults.len());
+    for (name, default) in &read.defaults {
+        defaults.push((name, wire::literal(default)?));
+    }
+    Ok((pairs(params), pairs(defaults)))
 }
 
 wire_sum! {
@@ -486,13 +476,19 @@ wire_sum! {
         Asked::Read { stored, read, params } => "read" {
             "read": wire::read(read)?,
             "snapshot": snapshot(stored)?,
-            "args": arguments(read, params)?,
+            "args": arguments(params)?,
             "clock": json!(NOW_PARAM_NAME),
         },
         Asked::Witness { stored, name, reads } => "witness" {
             "name": json!(name),
             "snapshot": snapshot(stored)?,
             "reads": Json::Array(reads.iter().map(wire::read).collect::<Result<_, _>>()?),
+            "clock": json!(NOW_PARAM_NAME),
+        },
+        Asked::Binding { read, params } => "binding" {
+            "params": declarations(read)?.0,
+            "defaults": declarations(read)?.1,
+            "args": arguments(params)?,
             "clock": json!(NOW_PARAM_NAME),
         },
     }
@@ -537,7 +533,7 @@ fn decode_answer(
         }),
         "input" => FormalAnswer::Refused(ReferenceRefusal::Input(what()?)),
         "unsupported" => FormalAnswer::Unsupported(what()?),
-        "claims" => return Err(malformed("claims in answer to a read")),
+        "claims" | "binding" => return Err(malformed(format!("`{name}` in answer to a read"))),
         "malformed" => {
             return Err(format!(
                 "the oracle could not decode the request: {}",
@@ -664,6 +660,35 @@ impl Oracle {
         decode_answer(&self.exchange(&line)?, catalog, graph, read)
     }
 
+    /// The binding rule's verdict on `params` for `read`'s declarations
+    /// (`formal/GQ/Spec/Bind.lean`): `Ok(())` where every declaration takes a
+    /// value its type accepts, the rule's reason where one does not. The
+    /// read's term is not evaluated.
+    pub fn binding(&self, read: &CoreRead, params: &ParamMap) -> Result<BindingVerdict, String> {
+        let line = match request(&Asked::Binding { read, params }) {
+            Ok(request) => request.to_string(),
+            Err(unrepresentable) => return Ok(BindingVerdict::NoRow(unrepresentable.to_string())),
+        };
+        let answer: Json = serde_json::from_str(&self.exchange(&line)?).map_err(malformed)?;
+        let (constructor, fields) = constructor_of(&answer)?;
+        match constructor {
+            "binding" => {
+                let accepted = field(fields, "accepted")?
+                    .as_bool()
+                    .ok_or_else(|| malformed("a verdict that is none"))?;
+                Ok(if accepted {
+                    BindingVerdict::Accepts
+                } else {
+                    BindingVerdict::Refuses(text(field(fields, "why")?)?)
+                })
+            }
+            "unsupported" => Ok(BindingVerdict::NoRow(text(field(fields, "what")?)?)),
+            other => Err(format!(
+                "the oracle answered a binding request with `{other}`: {answer}"
+            )),
+        }
+    }
+
     /// Every witness the Lean library defines (`gq-oracle --witnesses`).
     pub fn witnesses(&self) -> Result<Vec<Witness>, String> {
         let printed = Self::command(&self.path)
@@ -704,6 +729,20 @@ impl Oracle {
             )),
         }
     }
+}
+
+/// What the binding rule says of a read's declarations and a caller's
+/// arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BindingVerdict {
+    /// Every declaration takes a value its declared type accepts.
+    Accepts,
+    /// A declaration does not, with the rule's reason.
+    Refuses(String),
+    /// The rule has no row for a declared type (a list of vectors or of
+    /// Blobs), or the wire cannot carry an argument (an integer outside 64
+    /// bits).
+    NoRow(String),
 }
 
 /// One witness of the Lean library: a graph, reads as GQ text, and what the

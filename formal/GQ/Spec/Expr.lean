@@ -86,38 +86,46 @@ def param (scope : Scope) (name : String) : Except Error Value :=
 
 end Scope
 
-def ExprType.isFloat : ExprType → Bool
-  | .value .f32 _ _ | .value .f64 _ _ => true
-  | _ => false
+/-- The float width of a scalar expression's type: an `F32` or an `F64`
+scalar's. A list and a vector are no float scalar. -/
+def ExprType.floatScalar? : ExprType → Option FloatWidth
+  | .value scalar false _ => scalar.floatWidth?
+  | _ => none
 
-def ExprType.isSingle : ExprType → Bool
-  | .value .f32 _ _ => true
-  | _ => false
+/-- The width of the floats a value of this type is made of: its own when it
+is a float scalar, its elements' when it is a list of floats or a vector. -/
+def ExprType.floatElements? : ExprType → Option FloatWidth
+  | .value scalar _ _ => scalar.elementFloatWidth?
+  | _ => none
 
-/-- The integer range of an arithmetic result's type. -/
+/-- The integer range of an arithmetic result's type: its own when it is an
+integer scalar, `I64`'s otherwise. -/
 def ExprType.intRange : ExprType → Int × Int
-  | .value .i32 _ _ => (-(2 ^ 31), 2 ^ 31 - 1)
-  | .value .u32 _ _ => (0, 2 ^ 32 - 1)
-  | .value .u64 _ _ => (0, 2 ^ 64 - 1)
+  | .value scalar _ _ => scalar.integerRange?.getD (-(2 ^ 63), 2 ^ 63 - 1)
   | _ => (-(2 ^ 63), 2 ^ 63 - 1)
 
 /-! ### Literals -/
 
-/-- A literal's atom: an integer written at a float type is that float. -/
-def Literal.atom (kernels : Kernels) (float : Bool) : Literal → Except Error Atom
+/-- A literal's atom. `floats` says the literal is written where floats are
+held (a float scalar, a list of floats, a vector): an integer written there
+is that float. -/
+def Literal.atom (kernels : Kernels) (floats : Bool) : Literal → Except Error Atom
   | .null => pure .null
   | .string s => pure (.str s)
-  | .integer i => if float then do pure (.float (← kernels.floatOfInt false i)) else pure (.int i)
+  | .integer i => if floats then do pure (.float (← kernels.floatOfInt false i)) else pure (.int i)
   | .float bits => pure (.float bits)
   | .bool b => pure (.bool b)
-  | .date days => pure (.date days)
-  | .dateTime millis => pure (.dateTime millis)
+  | .date (some days) => pure (.date days)
+  | .dateTime (some millis) => pure (.dateTime millis)
+  | .date none | .dateTime none =>
+    unsupported "a Date or DateTime literal whose spelling is no instant"
   | .list _ => unsupported "a list literal that holds a list"
 
 def literalValue (kernels : Kernels) (lit : Literal) (ty : ExprType) : Except Error Value :=
+  let floats := ty.floatElements?.isSome
   match lit with
-  | .list items => do pure (.list (← mapExcept (Literal.atom kernels ty.isFloat) items))
-  | other => do pure (.atom (← other.atom kernels ty.isFloat))
+  | .list items => do pure (.list (← mapExcept (Literal.atom kernels floats) items))
+  | other => do pure (.atom (← other.atom kernels floats))
 
 /-! ### Property access -/
 
@@ -216,7 +224,7 @@ def arith (kernels : Kernels) (op : ArithOp) (l r : Value) (ty : ExprType) :
     Except Error Value :=
   if l.isNull || r.isNull then pure .null
   else
-    match l, r, ty.isFloat with
+    match l, r, ty.floatScalar?.isSome with
     | .int a, .int b, false =>
       if (op == .div || op == .rem) && b == 0 then
         .error (.runtime .zeroDivisor "a divisor is zero")
@@ -236,7 +244,7 @@ def arith (kernels : Kernels) (op : ArithOp) (l r : Value) (ty : ExprType) :
         if (op == .div || op == .rem) && Bits.isZero b then
           .error (.runtime .zeroDivisor "a divisor is zero")
         else
-          let out ← kernels.floatArith ty.isSingle op a b
+          let out ← kernels.floatArith (ty.floatScalar? == some .single) op a b
           if Bits.isFinite out then pure (.float out)
           else .error (.runtime .nonFinite "a float result is not finite")
       | _, _ => pure .null
@@ -270,9 +278,12 @@ def castValue (kernels : Kernels) (v : Value) (ty : ExprType) : Except Error Val
 `F32` list at single precision. -/
 def listElement (kernels : Kernels) (ty : ExprType) : Value → Except Error Atom
   | .atom (.int i) =>
-    if ty.isFloat then do pure (.float (← kernels.floatOfInt ty.isSingle i)) else pure (.int i)
+    match ty.floatElements? with
+    | some width => do pure (.float (← kernels.floatOfInt (width == .single) i))
+    | none => pure (.int i)
   | .atom (.float bits) =>
-    if ty.isSingle then do pure (.float (← kernels.floatToSingle bits)) else pure (.float bits)
+    if ty.floatElements? == some .single then do pure (.float (← kernels.floatToSingle bits))
+    else pure (.float bits)
   | .atom a => pure a
   | .list _ => unsupported "a list that holds a list"
 

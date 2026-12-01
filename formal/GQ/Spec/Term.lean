@@ -23,6 +23,37 @@ inductive ScalarType where
   | blob
   deriving DecidableEq, Repr, Inhabited
 
+/-- A float's width: binary32 or binary64. -/
+inductive FloatWidth where
+  | single | double
+  deriving DecidableEq, Repr, Inhabited
+
+namespace ScalarType
+
+/-- The width of a float scalar, `F32` or `F64`. No other scalar is a float
+scalar: a vector holds floats and is not one. -/
+def floatWidth? : ScalarType → Option FloatWidth
+  | .f32 => some .single
+  | .f64 => some .double
+  | _ => none
+
+/-- The width of the floats a list of this scalar holds as elements, or a
+vector holds as components: a float scalar's own, and binary32 for a vector. -/
+def elementFloatWidth? : ScalarType → Option FloatWidth
+  | .vector _ => some .single
+  | scalar => scalar.floatWidth?
+
+/-- The values an integer scalar holds, first to last. No other scalar is an
+integer scalar. -/
+def integerRange? : ScalarType → Option (Int × Int)
+  | .i32 => some (-(2 ^ 31), 2 ^ 31 - 1)
+  | .i64 => some (-(2 ^ 63), 2 ^ 63 - 1)
+  | .u32 => some (0, 2 ^ 32 - 1)
+  | .u64 => some (0, 2 ^ 64 - 1)
+  | _ => none
+
+end ScalarType
+
 /-- A property's or a parameter's declared type. -/
 structure PropType where
   scalar : ScalarType
@@ -60,15 +91,17 @@ structure RelTy where
 
 /-- A written constant. A `Date` and a `DateTime` are the instant the
 compiler's one parse reads from the spelling, so two spellings of one instant
-are one literal. -/
+are one literal; one whose spelling that parse refuses holds no instant. The
+type checker admits no such literal in a term, so only a caller's argument
+can be one. -/
 inductive Literal where
   | null
   | string (value : String)
   | integer (value : Int)
   | float (bits : UInt64)
   | bool (value : Bool)
-  | date (days : Int)
-  | dateTime (millis : Int)
+  | date (days : Option Int)
+  | dateTime (millis : Option Int)
   | list (items : List Literal)
   deriving Repr, Inhabited
 
