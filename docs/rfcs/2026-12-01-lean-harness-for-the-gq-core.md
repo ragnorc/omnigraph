@@ -495,6 +495,88 @@ export reading moved out of `omnigraph-reference`. Until then a change to
 the core's meaning changes the RFC, the reference and the Lean specification
 in one pull request, and the three-way law is what says they moved together.
 
+### 12. The binding rule is one table, and every binder is held to it
+
+A read's arguments are bound before its term is evaluated, and three
+programs bind them: the engine, the reference interpreter and the Lean
+specification. Invariant 9 says binding validates every declared parameter;
+nothing said which written values a declared type accepts.
+
+The first slice gave Lean a binder written as code beside the evaluator. A
+review of that slice found that it bound a list to a parameter declared
+`F64`, which the engine refuses. One predicate, `isFloat`, answered both
+"is a float scalar" and "is a vector", and the arm that takes a list asked
+it. No law saw it: every generator drew an argument of its parameter's
+declared type, so the three binders were only ever compared on arguments
+they all accept.
+
+Two forms were open.
+
+- *Specific:* correct the predicate and add a case for a list given to an
+  `F64` parameter. It costs little. It leaves three binders, compared with
+  each other and only on well-typed arguments, so the next disagreement of
+  this kind is as invisible as this one was.
+- *General:* state the rule once as data, make the Lean binder an
+  interpretation of it, and hold every binder to it on every kind of
+  argument. It costs a table, a generator and a law.
+
+The general form is chosen. The tree has the cases it serves: three binders,
+and eleven scalar kinds in three declared forms whose accepted values
+differ. It also leaves fewer concepts: the old binder, its two predicates
+and the bridge's own conversion of an argument by its declared type, a
+fourth partial binder, are gone.
+
+- **The table** is `GQ/Spec/Bind.lean`. `ScalarType.accepts` lists, for each
+  scalar kind, the shapes of written value it takes. `Declared` has three
+  constructors, one value, a list and a vector, so the form is a case
+  analysis and no predicate decides it. `bindParams` gives each declaration
+  the caller's argument, else its default, else null where it is nullable.
+- **Predicates are named by what they select.** `floatWidth?` answers for
+  `F32` and `F64` only; `elementFloatWidth?` answers for those and for a
+  vector's elements. `isFloat` and `isSingle` are removed from the binder
+  and from expression evaluation.
+- **The bridge sends an argument as it was written.** A `Date` or `DateTime`
+  literal carries the instant the compiler's one parse reads from it, or
+  none where that parse refuses the spelling.
+- **What follows from the table is proved** for every declaration
+  (`GQ/Proof/Bind.lean`): a parameter declared as one value never binds a
+  list, so the reported defect is not expressible; a list parameter binds
+  only a list; a vector only a list of its dimension; null binds exactly
+  where the declaration is nullable; binding answers one value for each
+  declaration, used or not.
+- **The binding law** (`law_binding.rs`) asks the rule for its verdict
+  through the oracle's `binding` request and requires the engine, the
+  reference interpreter and Lean's own `run` each to accept exactly there.
+  A reader is compared with the table, never with another reader. A refusal
+  is a verdict, and a reader that gives none disagrees. Where all accept,
+  each must bind the value the rule binds: in a read that returns the
+  parameter, its rows are Lean's, with an integer and a float of one value
+  kept apart, since an `I64` that holds the float 2.0 answers a `limit` or
+  a division differently.
+- **The generator** (`omnigraph_compiler::arbitrary::args`) is three finite
+  lists, so coverage is a property of the lists and not of a draw: 64
+  declarations (each scalar kind, a list of each but `Blob`, a vector;
+  nullable and not; with a default), 49 shapes of written value, and the
+  cases built from them (a shape as the argument, no argument, a shape as
+  an undeclared argument, the clock's name). The engine-versus-reference
+  law draws one case per generated read as well, so a parameter used as a
+  `limit`, a ranking's vector or a list element is held to the same table.
+- **The verdicts are pinned** in `law_binding/accepted.tsv`, derived from
+  the Lean rule and refused when stale wherever an oracle runs. Without one,
+  the law reads the file, so the engine and the reference are held to the
+  table on a machine with no Lean toolchain.
+- **Open disagreements are listed cell by cell** in `law_binding/known.tsv`.
+  The law fails on one the file does not name and on a named one that no
+  longer occurs. Nothing writes a new line to the file.
+
+This trades three things away. The table states the engine's behaviour
+where the GQ 3 RFC is silent (a whole float for an integer parameter, a null
+element in a list, and the exceptions to it for `[Date]` and `[DateTime]`),
+so on those rows it is a description until the RFC decides them. The pinned
+file is a second copy of the rule's verdicts; it is derived and compared in
+the `Formal` job, not on a machine without Lean. And the law runs every
+cell, about 80 seconds, where a sampled law would run a few.
+
 ## Invariants
 
 No [architectural invariant](../dev/invariants.md) is weakened.
@@ -504,7 +586,8 @@ No [architectural invariant](../dev/invariants.md) is weakened.
   hold. A comparison of an integer with a float that reaches the Lean
   evaluator without the explicit `Cast` invariant 9 requires is refused as
   unsupported, so a term that breaks the invariant shows as a missing
-  verdict, not as an answer.
+  verdict, not as an answer. The invariant's binding clause gets its exact
+  form: the binding table of design choice 12, which the invariant now names.
 - **12, one source of truth.** The Lean specification is a second reading of
   the RFC's operator table, held to the first by the three-way law. It is not
   a shadow of the engine's state, and nothing in a product path reads it.
@@ -559,6 +642,8 @@ Owners, per [the testing map](../dev/testing.md):
 | Engine, reference and Lean agree on generated reads | `omnigraph-gqt`, `tests/integration/law_engine_reference.rs` |
 | Each witness is answered alike three ways, holds its claims, and is its checked-in case | `omnigraph-gqt`, `tests/integration/formal_witnesses.rs` |
 | Lean and the reference agree on recursion | `omnigraph-gqt`, `tests/integration/formal_reference.rs` |
+| The engine, the reference and Lean bind arguments as the binding table does, and return the same rows where they bind | `omnigraph-gqt`, `tests/integration/law_binding.rs`; one case per generated read in `law_engine_reference.rs` |
+| The generator's lists hold each declaration and shape once, and every generated binding read type-checks | `omnigraph-compiler`, `arbitrary::args::tests` |
 | The engine returns the witnesses' rows | the GQT corpus, `cases/formal_*.gqt` |
 
 **Proved in this slice,** each for every snapshot, row, term and `Kernels`:
@@ -582,6 +667,13 @@ Owners, per [the testing map](../dev/testing.md):
 - The operator table's row bounds for `Filter`, `Project`, `Group`, `Union`,
   `Order`, `Cut`, `Correlate` and `Expand` with its edge bound, on `eval`
   (`GQ/Proof/Bounds.lean`).
+- Of the binding table, for every declaration: one value never binds a list
+  (`bindValue_one_list`, `bindValue_float_scalar_list`), a list parameter
+  binds only a list (`bindValue_many_not_list`), a vector only a list of its
+  dimension (`bindValue_vector_length`), null binds exactly where the
+  declaration is nullable (`bindValue_null`), binding answers one value for
+  each declared parameter in order (`bindParams_names`), and the clock's
+  name is never bound (`bindParams_clock`).
 
 **Tested, not proved:** that the engine and the reference implement the
 specification. On 2026-12-01, over both laws at their gate and nightly
@@ -590,14 +682,40 @@ Lean reached a verdict on 11,266 of 17,825 judgments and agreed with the
 reference on every one. The other 6,559 were unsupported: rankings, and
 registry rows the executable has no kernel for.
 
+The binding law, on the same day: 64 declarations against 49 shapes of
+written value make 12,500 cases at the gate, of which the table accepts
+4,426 and refuses 8,074. Of 12,500 verdicts each, the engine's agree with
+the table on 12,372, Lean's on all, and the reference's on 5,454. Where
+every reader binds, 8,512 of 8,596 row sets hold the value the table binds.
+Every disagreement falls in 2,522 cells that `law_binding/known.tsv` names:
+2,436 where the reference accepts what the table refuses, 84 where it binds
+another value, and 2 where the engine refuses an undeclared argument
+(findings 1 and 7). With every value of every shape, 50,000 cases, the
+cells are the same. The engine-versus-reference law at both breadths
+replaced one argument in each of 2,100 generated reads: the table refused
+the arguments of 685, which every reader with no open disagreement there
+refused too, and accepted those of 1,029, which were judged as reads.
+
 **What the harness found.**
 
-1. *The reference interpreter binds an argument of the wrong kind.* For a
-   parameter declared `I64`, the String `"2"` binds as the integer 2 and the
-   read answers a row; the engine and Lean refuse the input. The generated
-   laws draw arguments of the declared kind, so none reached it.
-   `formal_reference::an_argument_of_another_kind_is_refused_by_every_reader`
-   holds it as a `hunt:` test.
+1. *The reference interpreter binds arguments its declarations do not
+   accept.* For a parameter declared `I64`, the String `"2"` binds as the
+   integer 2 and the read answers a row; the engine and Lean refuse the
+   input. The first slice found that one case. The binding law finds the
+   whole of it: the reference checks an argument's null, integer range,
+   float finiteness and date spelling, and no kind or form, so it also binds
+   a Bool to a number, a list to a scalar, a scalar to a list, a vector of
+   another length and a fractional float to an integer. That is 2,436 of the
+   table's cells, each named under `reference accepts` in
+   `law_binding/known.tsv`, with
+   `law_binding::an_argument_of_another_kind_is_refused_by_every_reader` as
+   the `hunt:` test that shows one alone. The engine and Lean refuse every
+   one of them. Where it binds an argument the table accepts, it keeps the
+   value as written: an integer for an `F64` parameter stays an integer and
+   a whole float for an integer parameter stays a float, 84 cells under
+   `reference binds another value`. A generated read showed it: `limit
+   $lim` with `$lim: I64` given 2.0 answers on the engine and in Lean, and
+   the reference refuses the limit as no count.
 2. *The reference interpreter's value order is not transitive across
    integers and floats.* It compares a mixed pair through `f64`, so
    `2^53 + 1` and `2^53` are both equal to the float `2^53` and unequal to
@@ -620,8 +738,37 @@ registry rows the executable has no kernel for.
    namespace; the implementation's codes are `E1`, `E2`, `E3`, `E5` and
    `E6`.
 
-Findings 2 to 5 change no answer today. None is fixed here: the GQ 3 branch
-and its semantics are not this RFC's to change.
+6. *The Lean specification's first binder accepted a list for a float
+   scalar.* An independent review of the first slice found it by reading
+   the code; no law could, since none drew an argument its declaration does
+   not accept. Design choice 12 is the fix and the fix of that gap.
+7. *The engine judges two undeclared arguments and ignores every other.* It
+   checks the spelling of every `Date` and `DateTime` literal among the
+   arguments before it looks at the declarations, and that check covers
+   only a `Date` with a time of day and a `DateTime` finer than a
+   millisecond. So an argument no declaration names refuses the read when
+   it is one of those two, and is ignored when it is anything else, a
+   `DateTime` that spells nothing included. Only a caller of the engine API
+   reaches it: the JSON doors give an undeclared name no `Date` or
+   `DateTime`. The table judges no undeclared argument; the two cells are
+   named under `engine refuses` in `law_binding/known.tsv`, with
+   `law_binding::an_undeclared_argument_is_not_judged` as the `hunt:` test.
+   The other consistent rule, that every written `Date` and `DateTime` must
+   spell one, would change the table's row and the engine's check alike.
+8. *A list of Blobs can be declared as a parameter, and no value is one.*
+   The checker accepts `$x: [Blob]`; the engine then binds an empty list or
+   a list of nulls and refuses every other argument. The binding table
+   gives the declaration no row, Lean answers `unsupported` for it, and the
+   generator does not draw it. Whether the checker should refuse the
+   declaration is the GQ 3 RFC's to decide.
+9. *Three rows of the table are the engine's behaviour where the GQ 3 RFC
+   says nothing:* an integer parameter accepts a float with no fractional
+   part; a list accepts a null element whether or not it is nullable; and
+   `[DateTime]` never does, while `[Date]` does only where the list itself
+   is nullable. The three readers are held to these rows as they stand.
+
+Findings 2 to 5, 8 and 9 change no answer today. None is fixed here but 6:
+the GQ 3 branch and its semantics are not this RFC's to change.
 
 ## Rollout
 
@@ -661,3 +808,9 @@ moves to `partial` when stage 0 merges.
   second reading beside the reference interpreter, not its replacement; the
   bridge is a child process and derived JSON; the wire's constructor sets
   are derived on both sides and pinned to one file; Mathlib is not used.
+- 2026-12-01: after a review found the Lean binder accepting a list for a
+  float scalar, the binding rule became one table that the Lean binder
+  interprets, with its consequences proved, and a law that holds the engine,
+  the reference and Lean to the table on every declaration and every shape
+  of argument (design choice 12). Open disagreements are listed by cell and
+  cannot grow unseen.

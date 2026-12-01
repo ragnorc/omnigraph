@@ -161,9 +161,10 @@ which checks every proof and runs the library's audit, and compares the
 schema the built oracle prints with `formal/wire-schema.json`; it builds
 without a cache, because the audit reads the directory and a cold build
 takes seconds. `Lean Oracle Law` builds the oracle and runs the
-engine-versus-reference laws and the `formal_` tests with
+engine-versus-reference laws, the binding law and the `formal_` tests with
 `OMNIGRAPH_FORMAL_ORACLE` set and `OMNIGRAPH_FORMAL_REQUIRE=1`, so a law that
-reaches no Lean verdict fails. The workflow runs on a pull request or a push
+reaches no Lean verdict fails, and so does a pinned binding table that is not
+the one the Lean rule derives. The workflow runs on a pull request or a push
 to `main` that touches `formal/**`, `crates/**`, the Cargo manifests, the
 toolchain pin, `.cargo/**` or the workflow itself. It is not a required
 context and has no `merge_group` trigger. Observed on 2026-12-01, with no

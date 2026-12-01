@@ -42,12 +42,16 @@ under `GQ/` that nothing imports (`GQ/Audit.lean`).
 ```bash
 # from the repository root
 export OMNIGRAPH_FORMAL_ORACLE="$PWD/formal/.lake/build/bin/gq-oracle"
-cargo test -p omnigraph-gqt --locked --test integration -- law_engine_reference:: formal_
+cargo test -p omnigraph-gqt --locked --test integration -- law_engine_reference:: law_binding:: formal_
 ```
 
 - `law_engine_reference::` is the engine-versus-reference law over generated
   schemas, graphs and reads. With the variable set, Lean answers every judged
   read too and must equal the reference.
+- `law_binding::` is the binding law: every reader accepts and refuses a
+  read's arguments as [the binding table](#the-binding-table) does. With the
+  variable set, the table is derived from `GQ/Spec/Bind.lean` and must be the
+  pinned one.
 - `formal_witnesses::` runs each witness of `GQ/Witness.lean` on the engine,
   the reference and Lean, and checks that
   `crates/omnigraph-gqt/cases/formal_*.gqt` is what the witness emits.
@@ -80,7 +84,8 @@ kernel for.
 | `GQ/Spec/Snapshot.lean` | one snapshot: nodes, edges, type ids, rows |
 | `GQ/Spec/Expr.lean` | scalar expressions: three-valued logic, guards, arithmetic, errors |
 | `GQ/Spec/Eval.lean` | the operators and `eval` |
-| `GQ/Spec/Run.lean` | parameter binding and a read's answer |
+| `GQ/Spec/Bind.lean` | the binding rule: the written values each declared parameter accepts, as one table |
+| `GQ/Spec/Run.lean` | a read's answer: its arguments bound, its term evaluated |
 | `GQ/Spec/Observe.lean` | the three observations (list, bag, set) and agreement |
 | `GQ/Proof/` | the proofs, one file per subject |
 | `GQ/Witness.lean` | witnesses: a graph and reads, as GQ text, per theorem |
@@ -108,6 +113,46 @@ only by the executable.
 | Edge collapse: the same bag exactly when no source has two edges to one neighbour | `edge_collapse_bag_iff` | `Proof/Expand.lean` |
 | Row bounds of `Filter`, `Project`, `Group`, `Union`, `Order`, `Cut`, `Correlate`, `Expand` | `eval_filter_length`, `eval_cut_length`, … | `Proof/Bounds.lean` |
 | The computed agreement check decides the relation | `agrees_iff`, `Observation.same_iff` | `Spec/Observe.lean` |
+| A parameter declared as one value never binds a list, an `F32` or `F64` one included | `bindValue_one_list`, `bindValue_float_scalar_list` | `Proof/Bind.lean` |
+| A list parameter binds only a list, and a vector only a list of its dimension | `bindValue_many_not_list`, `bindValue_vector_length` | `Proof/Bind.lean` |
+| Null binds exactly where the declaration is nullable | `bindValue_null` | `Proof/Bind.lean` |
+| Binding judges every declaration, used or not, and never binds the clock's name | `bindParams_names`, `bindParams_clock` | `Proof/Bind.lean` |
+
+## The binding table
+
+Which written value a declared parameter accepts is stated once, in
+`GQ/Spec/Bind.lean`: `ScalarType.accepts` lists the shapes each scalar kind
+takes, `Declared` keeps one value, a list and a vector apart as three
+constructors, and `bindParams` gives each declaration its argument, its
+default or null. `run` binds through it and nothing else decides whether an
+argument binds. The bridge sends each argument as it was written, so no
+conversion happens on the way.
+
+The engine and the reference interpreter each have a binder of their own. The
+binding law (`crates/omnigraph-gqt/tests/integration/law_binding.rs`) holds
+all three readers to the table, never to each other. It crosses every
+declaration with every shape of written value
+(`omnigraph_compiler::arbitrary::args`), asks the rule for each verdict
+through the oracle's `binding` request, and requires each reader to accept
+exactly there. Where all accept, each must bind the value the rule binds: a
+read that returns the parameter answers Lean's rows, with an integer and a
+float of one value kept apart.
+
+The verdicts over the generator's shapes are pinned in
+`law_binding/accepted.tsv` beside the law, so the engine and the reference
+are held to the table where no Lean toolchain is installed. To change the
+rule, change `GQ/Spec/Bind.lean` and derive the file again:
+
+```bash
+cd formal && lake build --wfail && cd ..
+OMNIGRAPH_FORMAL_ORACLE="$PWD/formal/.lake/build/bin/gq-oracle" OMNIGRAPH_GQ_BLESS=1 \
+  cargo test -p omnigraph-gqt --locked --test integration law_binding::
+```
+
+The diff of `accepted.tsv` is the change to the rule, one shape per word. A
+reader that then binds otherwise fails the law. `law_binding/known.tsv` lists
+the disagreements that are open, cell by cell; nothing writes a new line to
+it, and the law fails on a line that no longer occurs.
 
 ## Change the core IR
 

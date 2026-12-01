@@ -45,6 +45,7 @@ in [lance.md](lance.md).
 | A bound plan reproducing its run | `integration/plan_replay.rs`, `scrubbed_replay.rs` | [Plan replay](test-ownership.md#plan-replay) |
 | The core IR's semantics: an operator, a lowered form, a lexical rule | `crates/omnigraph-reference`, updated in the same change; GQT compares every read step on the direct engine with it | [Test layout](test-ownership.md#test-layout), [GQT README](../../crates/omnigraph-gqt/README.md#reference-comparison) |
 | A law over generated schemas, graphs and reads | The law's owner, with its nightly twin | [Generated laws](test-ownership.md#generated-laws) |
+| Which arguments a declared parameter accepts | The binding table, `formal/GQ/Spec/Bind.lean`, changed first; the binding law holds the engine, the reference interpreter and Lean to it | [Generated laws](test-ownership.md#generated-laws), law 1c |
 | How the respelled corpus answers against GQ 2 | `scripts/cross-version.py` and `crates/omnigraph-gqt/cross-version.tsv` | [Cross-version comparison](test-ownership.md#cross-version-comparison) |
 | What an operation reads or writes in storage | The DST golden and the engine `integration/*_cost.rs` curve tests | [DST storage-cost golden](#dst-storage-cost-golden) |
 | The tokens an analyzer profile emits | The full-text fingerprint golden, never refreshed alone | [Full-text fingerprint golden](test-ownership.md#full-text-fingerprint-golden) |
