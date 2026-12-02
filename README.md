@@ -1,5 +1,7 @@
 # Keyed merge on the indexed route: before/after
 
+Object-storage measurements are in [s3/README.md](s3/README.md); the tables below are local disk, measured on the first revision of the change.
+
 Release builds (`RUSTFLAGS= cargo build --release -p omnigraph-cli`), local disk
 (32-core gVisor sandbox, 64 GiB), `omnigraph load --stats`, direct target.
 "before" is `origin/main` at c87de9c2; "after" is the branch.
