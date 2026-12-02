@@ -760,10 +760,29 @@ cell. With every value of every shape, 51,000 cases, the same holds.
    `2^62 + 2^38 + 1`, which rounds once to `2^62 + 2^39` and through `F64`
    to `2^62`; no generated argument was one, so no law saw it. Fixed here,
    with that integer as an argument shape of the binding law.
+11. *The engine's `min` and `max` over a keyed group holding `-0.0` and
+   `0.0` return the zero they met first.* The reference and Lean return the
+   least and greatest value in the fixed value order, `-0.0` and `0.0`;
+   the engine lowers them to DataFusion's `min` and `max`, which compare the
+   two zeros as IEEE 754 does, equal, so on its grouped path the answer
+   depends on the order rows arrive in (without a group key it returns
+   `-0.0`). The GQ 3 RFC states the fixed value order for `Order`,
+   `distinct` and grouping, and leaves `min` and `max` unstated. Seen on the
+   GQ 3 branch at `40d45263` (DataFusion 55.3); whether DataFusion 54 did
+   the same is not established. Open, held by the `hunt:` test
+   `law_engine_reference::min_and_max_over_both_zeros_follow_the_fixed_value_order`.
+12. *No row comparison saw the sign of a zero.* The corpus's comparison
+   (`omnigraph_gqt_core::canonical_json`) folds `-0` into `0` and rounds a
+   float to twelve decimals, which is why no law reported finding 11. The
+   harness's own comparisons, Lean against the reference and each reader's
+   bound value against Lean's, used it too; they now compare a float by its
+   bit pattern (`formal::exact_row`), and the two readers agree bit for bit.
+   The engine-versus-reference comparison is the GQ 3 branch's and is
+   unchanged.
 
-Findings 8 and 9 change no answer today and stay open. Findings 6 and 10 are
-fixed here; findings 1 to 5 and 7 on the GQ 3 branch by the commits named,
-and this RFC changes none of its semantics.
+Findings 8, 9 and 11 stay open. Findings 6, 10 and 12 are fixed here;
+findings 1 to 5 and 7 on the GQ 3 branch by the commits named, and this RFC
+changes none of its semantics.
 
 ## Rollout
 
@@ -815,3 +834,8 @@ moves to `partial` when stage 0 merges.
 - 2026-12-02: rebased on the GQ 3 branch at `91d8624a`. The Lean binder and
   typed literals round an `F32` value once, as the compiler's binder does
   (finding 10), and the findings name the commits that settled them.
+- 2026-12-02: rebased on the GQ 3 branch at `40d45263` (main's Lance 15 and
+  DataFusion 55). The engine now keeps `-0.0` and `0.0` apart in every
+  grouping path (`f213c345`), as Lean's grouping and `distinct` already did
+  by bit pattern; nothing in the model changed for it. Lean's comparisons
+  became exact (finding 12), which exposed finding 11.

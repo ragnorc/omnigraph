@@ -47,7 +47,8 @@ cargo test -p omnigraph-gqt --locked --test integration -- law_engine_reference:
 
 - `law_engine_reference::` is the engine-versus-reference law over generated
   schemas, graphs and reads. With the variable set, Lean answers every judged
-  read too and must equal the reference.
+  read too and must equal the reference exactly: a float by its bit pattern,
+  so `-0.0` is not `0.0` (`formal::exact_row`).
 - `law_binding::` is the binding law: every reader accepts and refuses a
   read's arguments as [the binding table](#the-binding-table) does. With the
   variable set, the table is derived from `GQ/Spec/Bind.lean` and must be the
