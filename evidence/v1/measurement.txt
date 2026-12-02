@@ -1,0 +1,34 @@
+# Measurement: index build beside point reads (release builds, 32-core host, cpu_threads=8, compute_inflight_max=8, 12 closed-loop readers, 1M rows x 64-d, graph with scalar+FTS+vector index declared)
+# BEFORE = main 2a84c713 binaries; AFTER = this branch. Run 1 of each:
+BEFORE (main 2a84c71): compute_inflight_max=8 bulk_compute_max=None cpu_threads=8 clients=12
+  reads alone                        reads ok=  9102 refused=  610 other=0 p50=    7.0ms p99=     9.3ms avg_cores= 8.49 wall=  8.0s
+  reads while optimize builds indexes reads ok=  1535 refused=  101 other=0 p50=    7.1ms p99=    29.3ms avg_cores=10.54 wall=  1.4s optimize=succeeded queued_ms=1 compute_ms=1231
+  reads while one export streams     reads ok=  5296 refused=  179 other=0 p50=    4.9ms p99=     8.0ms avg_cores= 7.55 wall=  3.0s export=[(200, 595426201)]
+AFTER (this change): compute_inflight_max=8 bulk_compute_max=4 cpu_threads=8 clients=12
+  reads alone                        reads ok=  9151 refused=  612 other=0 p50=    7.0ms p99=     9.1ms avg_cores= 8.45 wall=  8.0s
+  reads while optimize builds indexes reads ok=   971 refused=  203 other=0 p50=    6.4ms p99=    26.5ms avg_cores= 7.06 wall=  1.4s optimize=succeeded queued_ms=4 compute_ms=1237
+  optimize tables: [('node:Doc', 'optimized', None, 1230)]
+  reads while one export streams     reads ok=  5101 refused=  235 other=0 p50=    4.3ms p99=     7.4ms avg_cores= 7.36 wall=  2.9s export=[(200, 595426201)]
+
+# Runs 2 and 3, alternating:
+BEFORE run 2: compute_inflight_max=8 bulk_compute_max=None cpu_threads=8 clients=12
+  reads alone                        reads ok=  9081 refused=  610 other=0 p50=    7.0ms p99=     9.4ms avg_cores= 8.38 wall=  8.0s
+  reads while optimize builds indexes reads ok=  1417 refused=  110 other=0 p50=    7.6ms p99=    39.2ms avg_cores=10.80 wall=  1.5s optimize=succeeded queued_ms=1 compute_ms=1342
+  optimize tables: [('node:Doc', 'optimized', None, 1334)]
+  reads while one export streams     reads ok=  5162 refused=  204 other=0 p50=    4.8ms p99=     8.7ms avg_cores= 7.41 wall=  3.0s export=[(200, 595426201)]
+AFTER run 2: compute_inflight_max=8 bulk_compute_max=4 cpu_threads=8 clients=12
+  reads alone                        reads ok=  9314 refused=  610 other=0 p50=    6.8ms p99=     9.2ms avg_cores= 8.40 wall=  8.0s
+  reads while optimize builds indexes reads ok=   956 refused=  202 other=0 p50=    6.7ms p99=    23.4ms avg_cores= 6.63 wall=  1.4s optimize=succeeded queued_ms=7 compute_ms=1231
+  optimize tables: [('node:Doc', 'optimized', None, 1224)]
+  reads while one export streams     reads ok=  5187 refused=  230 other=0 p50=    4.3ms p99=     7.3ms avg_cores= 7.51 wall=  2.9s export=[(200, 595426201)]
+BEFORE run 3: compute_inflight_max=8 bulk_compute_max=None cpu_threads=8 clients=12
+  reads alone                        reads ok=  9050 refused=  611 other=0 p50=    7.0ms p99=     9.3ms avg_cores= 8.64 wall=  8.0s
+  reads while optimize builds indexes reads ok=  1464 refused=  104 other=0 p50=    7.3ms p99=    40.1ms avg_cores= 9.86 wall=  1.4s optimize=succeeded queued_ms=0 compute_ms=1238
+  optimize tables: [('node:Doc', 'optimized', None, 1229)]
+  reads while one export streams     reads ok=  5290 refused=  148 other=0 p50=    5.2ms p99=     8.3ms avg_cores= 7.89 wall=  3.0s export=[(200, 595426201)]
+AFTER run 3: compute_inflight_max=8 bulk_compute_max=4 cpu_threads=8 clients=12
+  reads alone                        reads ok=  9061 refused=  612 other=0 p50=    7.0ms p99=     9.4ms avg_cores= 8.48 wall=  8.0s
+  reads while optimize builds indexes reads ok=   917 refused=  206 other=0 p50=    6.6ms p99=    29.6ms avg_cores= 6.19 wall=  1.4s optimize=succeeded queued_ms=0 compute_ms=1279
+  optimize tables: [('node:Doc', 'optimized', None, 1272)]
+  reads while one export streams     reads ok=  5267 refused=  229 other=0 p50=    4.5ms p99=     7.7ms avg_cores= 7.62 wall=  3.1s export=[(200, 595426201)]
+REPEATS-DONE

@@ -1,0 +1,4 @@
+omnigraph-server lib+integration+operation_routes: all passed (303 integration, 47 operation_routes, 253 lib)
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 380 filtered out; finished in 1.18s
+test result: ok. 56 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.96s
