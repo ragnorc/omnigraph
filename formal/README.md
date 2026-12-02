@@ -71,8 +71,8 @@ built binary directly; never start it through `lake exe`, which sets
 A read the specification does not evaluate yet answers `unsupported`. That is
 never agreement: the law counts it apart and fails when fewer than a quarter
 of its judgments reach a Lean verdict. The measured share on the generated
-reads is 63% (11,266 of 17,825 judgments at the nightly breadth, on
-2026-12-01); the rest are rankings and registry rows the executable has no
+reads is 63% (11,934 of 18,928 judgments at both breadths, on
+2026-12-02); the rest are rankings and registry rows the executable has no
 kernel for.
 
 ## Layout

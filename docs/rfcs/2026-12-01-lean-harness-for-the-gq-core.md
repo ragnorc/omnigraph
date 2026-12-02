@@ -7,7 +7,7 @@ implementation: in-progress
 authors:
   - Ragnor Comerford (@ragnorc)
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-02
 discussion: "https://github.com/ragnorc/omnigraph/pull/3"
 supersedes: []
 superseded_by: []
@@ -556,7 +556,7 @@ fourth partial binder, are gone.
 - **The generator** (`omnigraph_compiler::arbitrary::args`) is three finite
   lists, so coverage is a property of the lists and not of a draw: 64
   declarations (each scalar kind, a list of each but `Blob`, a vector;
-  nullable and not; with a default), 49 shapes of written value, and the
+  nullable and not; with a default), 50 shapes of written value, and the
   cases built from them (a shape as the argument, no argument, a shape as
   an undeclared argument, the clock's name). The engine-versus-reference
   law draws one case per generated read as well, so a parameter used as a
@@ -676,22 +676,23 @@ Owners, per [the testing map](../dev/testing.md):
   name is never bound (`bindParams_clock`).
 
 **Tested, not proved:** that the engine and the reference implement the
-specification. On 2026-12-01, over both laws at their gate and nightly
-breadths together (4,166 generated samples, with every metamorphic variant),
-Lean reached a verdict on 11,266 of 17,825 judgments and agreed with the
-reference on every one. The other 6,559 were unsupported: rankings, and
-registry rows the executable has no kernel for.
+specification. On 2026-12-02, over the engine-versus-reference law at its
+gate and nightly breadths together (4,170 generated reads, with every
+metamorphic variant), Lean reached a verdict on 11,934 of 18,928 judgments
+and agreed with the reference on every one. The other 6,994 were
+unsupported: rankings, and registry rows the executable has no kernel for.
 
-The binding law: 64 declarations against 49 shapes of written value make
-12,500 cases at the gate, of which the table accepts 4,426 and refuses
-8,074. On 2026-12-01, before the engine and the reference interpreter shared
-a binder, the engine's verdicts agreed with the table on 12,372 of 12,500,
+The binding law: 64 declarations against 50 shapes of written value make
+12,750 cases at the gate, of which the table accepts 4,538 and refuses
+8,212. On 2026-12-01, with 49 shapes and before the engine and the reference
+interpreter shared a binder, the engine's verdicts agreed with the table on
+12,372 of 12,500,
 Lean's on all, and the reference's on 5,454; every disagreement fell in
 2,522 cells `law_binding/known.tsv` named (findings 1 and 7). Since both bind
 through the compiler's one binder (`omnigraph_compiler::query::bind`), each
-reader agrees with the table on all 12,500, where every reader binds 8,852
-of 8,852 row sets hold the value the table binds, and `known.tsv` names no
-cell. With every value of every shape, 50,000 cases, the same holds.
+reader agrees with the table on all 12,750, where every reader binds 9,076
+of 9,076 row sets hold the value the table binds, and `known.tsv` names no
+cell. With every value of every shape, 51,000 cases, the same holds.
 
 **What the harness found.**
 
@@ -703,23 +704,28 @@ cell. With every value of every shape, 50,000 cases, the same holds.
    Bool for a number, a list for a scalar, a scalar for a list, a vector of
    another length, a fractional float for an integer), and 84 where it kept
    an accepted value as written (an integer for `F64`, a whole float for an
-   integer type), which a `limit` showed. Fixed on the GQ 3 branch: the
-   engine and the reference bind through the compiler's one binder.
+   integer type), which a `limit` showed. Settled on the GQ 3 branch by
+   `41e614bb`: the engine and the reference bind through the compiler's one
+   binder (`omnigraph_compiler::query::bind`).
 2. *The reference interpreter's value order was not transitive across
-   integers and floats.* It compared a mixed pair through `f64`. Fixed on
-   the GQ 3 branch: it compares two values of one type only.
+   integers and floats.* It compared a mixed pair through `f64`. Settled by
+   `58ddea69`: it compares two values of one type only, and a mixed pair is
+   an internal error that fails the case.
 3. *The reference interpreter's `Fix` was ahead of its specification in one
    way and behind in two.* It ignored the lattice columns and stopped
-   silently at its round limit. Fixed on the GQ 3 branch: a round budget
-   overrun is `E7` and a lattice `Fix` is unsupported, as in Lean, whose
-   `fixLoop` now refuses a declared budget's overrun with `E7` too.
-4. *The RFC did not fix the order a float `sum` adds in.* Decided on the GQ
-   3 branch: a float sum is the exact sum rounded once to `F64`, and a mean
-   that exact sum divided by the count, rounded once. The Lean
-   specification follows (`GQ/Spec/ExactSum.lean`): its first slice added
-   in row order.
-5. *The RFC named two run-time refusals without codes.* Decided on the GQ 3
-   branch: the round budget overrun is `E7` and the write conflict found
+   silently at its round limit. Settled by `b0377bf7`: a declared round
+   budget's overrun is `E7` and a lattice `Fix` is unsupported. Lean's
+   `fixLoop` refuses the same overrun with `E7`, counting rounds as the
+   reference does (the `n`-th round may add rows, the `n + 1`-th may not
+   start).
+4. *The RFC did not fix the order a float `sum` adds in.* Settled by
+   `611a9515`: a `sum` is the exact total rounded once to `F64`, and an
+   `avg` that total divided by the count, rounded once; a zero total is
+   `-0.0` only where every value is, and a total past the `F64` range is
+   `E3` (contract `read:10`). The Lean specification follows
+   (`GQ/Spec/ExactSum.lean`); its first slice added in row order.
+5. *The RFC named two run-time refusals without codes.* Settled by
+   `b0377bf7`: the round budget overrun is `E7` and the write conflict found
    through rows the existing `E4`.
 
 6. *The Lean specification's first binder accepted a list for a float
@@ -731,23 +737,33 @@ cell. With every value of every shape, 50,000 cases, the same holds.
    the declarations, so an undeclared `Date` with a time of day or
    `DateTime` finer than a millisecond refused the read, while any other
    undeclared argument, a misspelled `DateTime` included, bound. The shared
-   binder kept the check, so the reference did the same. Fixed on the GQ 3
-   branch: the binder judges declared arguments only, as the table does.
+   binder kept the check, so the reference did the same. Settled by
+   `0a5cffa3`: the binder judges declared arguments only, as the table
+   does.
 8. *A list of Blobs can be declared as a parameter, and no value is one.*
    The checker accepts `$x: [Blob]`; the engine then binds an empty list or
    a list of nulls and refuses every other argument. The binding table
    gives the declaration no row, Lean answers `unsupported` for it, and the
    generator does not draw it. Whether the checker should refuse the
    declaration is the GQ 3 RFC's to decide.
-9. *Three rows of the table are the engine's behaviour where the GQ 3 RFC
+9. *Three rows of the table are the binder's behaviour where the GQ 3 RFC
    says nothing:* an integer parameter accepts a float with no fractional
    part; a list accepts a null element whether or not it is nullable; and
    `[DateTime]` never does, while `[Date]` does only where the list itself
-   is nullable. The three readers are held to these rows as they stand.
+   is nullable. The user guide states the first since `41e614bb`; the RFC
+   states none. The three readers are held to these rows as they stand.
+10. *The Lean specification rounded an `F32` value twice.* Its binder took
+   an integer argument for an `F32` parameter to `F64` and then to `F32`,
+   and its typed literals held an `F32` literal at `F64`. The compiler's
+   binder (`41e614bb`) and the reference's literals round once, from the
+   written value, to `F32`. The two differ on an integer such as
+   `2^62 + 2^38 + 1`, which rounds once to `2^62 + 2^39` and through `F64`
+   to `2^62`; no generated argument was one, so no law saw it. Fixed here,
+   with that integer as an argument shape of the binding law.
 
-Findings 8 and 9 change no answer today and stay open. Finding 6 is fixed
-here; findings 1 to 5 and 7 on the GQ 3 branch, whose semantics this RFC
-does not change.
+Findings 8 and 9 change no answer today and stay open. Findings 6 and 10 are
+fixed here; findings 1 to 5 and 7 on the GQ 3 branch by the commits named,
+and this RFC changes none of its semantics.
 
 ## Rollout
 
@@ -796,3 +812,6 @@ moves to `partial` when stage 0 merges.
 - 2026-12-01: rebased on the GQ 3 branch's shared binder, exact float sums
   and `E7`. Every listed disagreement closed, and the Lean specification
   follows the decided sum, mean and round budget.
+- 2026-12-02: rebased on the GQ 3 branch at `91d8624a`. The Lean binder and
+  typed literals round an `F32` value once, as the compiler's binder does
+  (finding 10), and the findings name the commits that settled them.
