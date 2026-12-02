@@ -1,0 +1,9 @@
+$ cargo test -p omnigraph-gqt --locked --test gq_logic_tests issue_1650   # 8d132e7d + this fix
+running 1 test
+ok issue_1650_mixed_list_literal_narrows_its_written_members 0.84s
+test case::issue_1650_mixed_list_literal_narrows_its_written_members.gqt ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 525 filtered out; finished in 0.85s
+
+$ cargo test -p omnigraph-gqt --locked   # whole GQT corpus, v1 parity and DST environments included
+test result: ok. 526 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.36s

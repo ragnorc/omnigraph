@@ -1,0 +1,16 @@
+$ git rev-parse --short HEAD   # ModernRelay/omnigraph main, plus only the new GQT case
+8d132e7d
+$ cargo test -p omnigraph-gqt --locked --test gq_logic_tests issue_1650
+running 1 test
+FAIL issue_1650_mixed_list_literal_narrows_its_written_members 0.82s
+test case::issue_1650_mixed_list_literal_narrows_its_written_members.gqt ... FAILED
+
+---- case::issue_1650_mixed_list_literal_narrows_its_written_members.gqt ----
+"step 2 (query): row mismatch (1 rows)
+expected:
+  {"p.slug":"a"}
+actual:
+  {"p.slug":"b"}
+; environment={"target":"omnigraph-engine","storage":"local-filesystem"} seed=None replay=0"
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 525 filtered out; finished in 0.82s
