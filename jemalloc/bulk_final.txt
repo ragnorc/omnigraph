@@ -1,0 +1,6 @@
+system rc=0 wall=4.78s user=4.3s sys=0.6s maxrss_mb=1184
+final rc=0 wall=2.67s user=2.6s sys=0.2s maxrss_mb=1158
+system rc=0 wall=4.25s user=3.8s sys=0.5s maxrss_mb=1181
+final rc=0 wall=2.69s user=2.7s sys=0.1s maxrss_mb=1168
+system rc=0 wall=4.20s user=3.9s sys=0.4s maxrss_mb=1183
+final rc=0 wall=2.64s user=20.3s sys=2.6s maxrss_mb=1184
