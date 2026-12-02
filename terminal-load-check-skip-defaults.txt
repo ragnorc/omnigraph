@@ -1,0 +1,60 @@
+$ omnigraph load --mode merge --data batch.jsonl --target ./g            # default: all-or-nothing
+invalid strict JSON at line 2: expected ident at line 1 column 2
+disposition: {"effects":"none","action":"fix"}
+
+$ omnigraph load --mode merge --check --on-error skip --data batch.jsonl --target ./g
+checked /tmp/demo4/g on branch main with merge: 2 entities across 1 node types and 0 edge types would load; nothing was written
+3 records rejected:
+  line 2: invalid strict JSON at line 2: expected ident at line 1 column 2
+  line 3: line 3: unknown node type 'Nope'
+  line 4: strict property 'age' expects Int32, got "old"
+timings: parse 1 ms, validate 4 ms, commit 0 ms, total 6 ms
+
+$ omnigraph snapshot --target ./g   # the check wrote nothing
+graph_branch: main
+graph_manifest_version: 1
+internal_schema_version: 19
+edge type 'Knows' published_dataset_version=1 native_dataset_branch=main entities=0
+node type 'Person' published_dataset_version=1 native_dataset_branch=main entities=0
+
+$ omnigraph load --mode merge --on-error skip --json --data batch.jsonl --target ./g | jq "{check,commit:(.commit!=null),total_entities,rejected_count,rejected,timings}"
+{
+ "check": false,
+ "commit": true,
+ "total_entities": 2,
+ "rejected_count": 3,
+ "rejected": [
+  {
+   "line": 2,
+   "reason": "invalid strict JSON at line 2: expected ident at line 1 column 2"
+  },
+  {
+   "line": 3,
+   "reason": "line 3: unknown node type 'Nope'"
+  },
+  {
+   "line": 4,
+   "reason": "strict property 'age' expects Int32, got \"old\""
+  }
+ ],
+ "timings": {
+  "parse_ms": 1,
+  "validate_ms": 4,
+  "commit_ms": 32,
+  "total_ms": 38
+ }
+}
+
+$ omnigraph load --mode overwrite --on-error skip --yes --data batch.jsonl --target ./g
+--on-error skip is refused with --mode overwrite: overwrite makes each type exactly the batch's rows, so a rejected record would delete the stored entity it was meant to replace
+disposition: {"effects":"none","action":"refresh"}
+
+### defaults: 100,000-node CSV (27 MB), nothing set
+$ omnigraph mutate --target ./g -e 'load csv "file:///tmp/exp1data/people.csv" into node:Person mode overwrite header'
+changed main via load csv: 100000 nodes, 0 edges
+
+### the same load with the operator's explicit 150 MiB (previously the default): the refusal names its fix
+$ OMNIGRAPH_QUERY_MEMORY_BYTES=157286400 omnigraph mutate ... (same statement)
+resource limit exceeded for query_memory_bytes: actual 221716773, limit 157286400; the limit is the `query_memory_bytes` setting: set it to at least 332575159 w
+ith OMNIGRAPH_QUERY_MEMORY_BYTES or `--set query_memory_bytes=332575159` (a served request only up to its server's ceiling)
+disposition: {"effects":"none","action":"fix"}
