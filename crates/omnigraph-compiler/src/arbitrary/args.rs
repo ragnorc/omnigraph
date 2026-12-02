@@ -309,6 +309,10 @@ pub enum ArgShape {
     AboveI64,
     /// An integer below `I32`'s range and within `I64`'s.
     BelowI32,
+    /// A positive integer within `I64`'s range whose nearest binary32 is not the
+    /// nearest binary32 of its nearest binary64: rounding it twice to `F32`
+    /// gives another value than rounding it once.
+    DoubleRoundingInteger,
     /// A float with no fractional part, from 0 to 100.
     WholeFloat,
     NegativeZero,
@@ -369,7 +373,7 @@ pub enum ArgShape {
 }
 
 impl ArgShape {
-    pub const ALL: [ArgShape; 49] = [
+    pub const ALL: [ArgShape; 50] = [
         ArgShape::Null,
         ArgShape::Bool,
         ArgShape::Text,
@@ -382,6 +386,7 @@ impl ArgShape {
         ArgShape::AboveU32,
         ArgShape::AboveI64,
         ArgShape::BelowI32,
+        ArgShape::DoubleRoundingInteger,
         ArgShape::WholeFloat,
         ArgShape::NegativeZero,
         ArgShape::NegativeWholeFloat,
@@ -436,6 +441,7 @@ impl ArgShape {
             ArgShape::AboveU32 => "above_u32",
             ArgShape::AboveI64 => "above_i64",
             ArgShape::BelowI32 => "below_i32",
+            ArgShape::DoubleRoundingInteger => "double_rounding_integer",
             ArgShape::WholeFloat => "whole_float",
             ArgShape::NegativeZero => "negative_zero",
             ArgShape::NegativeWholeFloat => "negative_whole_float",
@@ -506,6 +512,13 @@ impl ArgShape {
             }
             ArgShape::AboveI64 => int([i128::from(i64::MAX) + 1, i128::from(u64::MAX)][c.below(2)]),
             ArgShape::BelowI32 => int([i128::from(i32::MIN) - 1, i128::from(i64::MIN)][c.below(2)]),
+            // 2^62 + 2^38 + 1 rounds once to 2^62 + 2^39; through binary64
+            // it is 2^62 + 2^38, a binary32 tie that rounds to even, 2^62.
+            // 2^61 + 2^37 + 1 does the same an octave lower. Both are
+            // positive, so every integer type judges them alike.
+            ArgShape::DoubleRoundingInteger => {
+                int([(1 << 62) + (1 << 38) + 1, (1 << 61) + (1 << 37) + 1][c.below(2)])
+            }
             ArgShape::WholeFloat => float([2.0, 0.0, 1.0, 100.0][c.below(4)]),
             ArgShape::NegativeZero => float(-0.0),
             ArgShape::NegativeWholeFloat => float([-1.0, -2.0, -100.0][c.below(3)]),
