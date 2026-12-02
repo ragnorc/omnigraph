@@ -1,0 +1,48 @@
+$ omnigraph init --schema s.pg ./g.omni
+initialized /tmp/demo2/g.omni
+$ omnigraph load --mode overwrite --data p.jsonl --target ./g.omni
+loaded /tmp/demo2/g.omni on branch main with overwrite: 2 entities across 1 node types and 0 edge types
+4 declared indexes have no index built, so lookups on them scan until `omnigraph index build` runs (a served cluster: the `optimize` operation):
+  node:Person.__id (btree, 2 rows not covered)
+  node:Person.age (btree, 2 rows not covered)
+  node:Person.name (full_text, 2 rows not covered)
+  node:Person.id (btree, 2 rows not covered)
+
+$ omnigraph load ... --json | jq .unindexed_indexes
+[
+ {
+  "type_key": "node:Person",
+  "property": "__id",
+  "kind": "btree",
+  "rows": 2
+ },
+ {
+  "type_key": "node:Person",
+  "property": "age",
+  "kind": "btree",
+  "rows": 2
+ },
+ {
+  "type_key": "node:Person",
+  "property": "name",
+  "kind": "full_text",
+  "rows": 2
+ },
+ {
+  "type_key": "node:Person",
+  "property": "id",
+  "kind": "btree",
+  "rows": 2
+ }
+]
+
+$ omnigraph index build --target ./g.omni
+index build /tmp/demo2/g.omni — branch main, 4 indexes built or refreshed
+  node type 'Person', property '__id': btree built
+  node type 'Person', property 'age': btree built
+  node type 'Person', property 'id': btree built
+  node type 'Person', property 'name': full_text built
+graph commit: hb1.01M8T5F6GKKA8T9X3CB19MPZDP.3.01M8T5F6QJCV49FPXXTCQYYGVA
+
+$ omnigraph load --mode merge --data p.jsonl --target ./g.omni   # after index build
+loaded /tmp/demo2/g.omni on branch main with merge: 2 entities across 1 node types and 0 edge types
