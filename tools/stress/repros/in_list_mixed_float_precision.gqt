@@ -1,0 +1,50 @@
+# issue: none
+# notes: A list literal that mixes an integer above 2^53 with a float must match the rows
+# notes: of the equivalent `or` of equalities (docs/user/queries/index.md: a literal keeps the
+# notes: property's type when exactly representable, also in list membership).
+
+--- runner
+timeout_ms: 10000
+environments:
+  - target: omnigraph-engine
+    storage: local-filesystem
+
+--- schema
+node P {
+    slug: String @key
+    n: I64?
+}
+
+--- seed
+{"type":"P","data":{"slug":"a","n":9007199254740993}}
+{"type":"P","data":{"slug":"b","n":9007199254740992}}
+
+--- query
+query or_of_equalities() {
+    match {
+        $p: P
+        $p.n = 9007199254740993 or $p.n = 2.0
+    }
+    return { $p.slug }
+}
+
+--- expect unordered
+{"p.slug": "a"}
+
+--- expect shape
+p.slug: String
+
+--- query
+query mixed_list_membership() {
+    match {
+        $p: P
+        $p.n in [9007199254740993, 2.0]
+    }
+    return { $p.slug }
+}
+
+--- expect unordered
+{"p.slug": "a"}
+
+--- expect shape
+p.slug: String
