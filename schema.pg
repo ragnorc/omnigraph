@@ -1,0 +1,5 @@
+node Item {
+  slug: String @key
+  title: String
+  n: I32
+}
