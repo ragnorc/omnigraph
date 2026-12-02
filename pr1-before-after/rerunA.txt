@@ -1,0 +1,40 @@
+## before rerun 1
+A unlimited, 8 clients: compute_inflight_max=None bulk_compute_max=None cpu_threads=None clients=8
+  reads alone                        reads ok=  6109 refused=    0 other=0 p50=   10.3ms p99=    14.7ms avg_cores=11.57 wall=  8.0s
+  reads while optimize builds indexes reads ok=   773 refused=    0 other=0 p50=   10.1ms p99=    40.7ms avg_cores=15.03 wall=  1.0s optimize=succeeded queued_ms=2 compute_ms=882
+  reads while one export streams     reads ok=  3601 refused=    0 other=0 p50=    6.1ms p99=    10.3ms avg_cores= 7.77 wall=  2.9s export=[(200, 358957070)]
+## after rerun 1
+A unlimited, 8 clients: cpu_claim_cores=None batch_cpu_claim_cores=None cpu_cores=None clients=8
+  reads alone                        reads ok=  6484 refused=    0 other=0 p50=    9.7ms p99=    14.1ms avg_cores=10.90 wall=  8.0s
+  reads while optimize builds indexes reads ok=   689 refused=    0 other=0 p50=   10.0ms p99=    57.7ms avg_cores=15.55 wall=  1.0s optimize=succeeded queued_ms=2 compute_ms=916
+  reads while one export streams     reads ok=  3697 refused=    0 other=0 p50=    5.7ms p99=     9.4ms avg_cores= 7.25 wall=  2.9s export=[(200, 358957070)]
+## before rerun 2
+A unlimited, 8 clients: compute_inflight_max=None bulk_compute_max=None cpu_threads=None clients=8
+  reads alone                        reads ok=  6004 refused=    0 other=0 p50=   10.5ms p99=    14.8ms avg_cores=11.23 wall=  8.0s
+  reads while optimize builds indexes reads ok=   635 refused=    0 other=0 p50=   11.4ms p99=    52.8ms avg_cores=15.33 wall=  1.0s optimize=succeeded queued_ms=1 compute_ms=928
+  reads while one export streams     reads ok=  3577 refused=    0 other=0 p50=    6.4ms p99=    11.9ms avg_cores= 7.64 wall=  3.1s export=[(200, 358957070)]
+## after rerun 2
+A unlimited, 8 clients: cpu_claim_cores=None batch_cpu_claim_cores=None cpu_cores=None clients=8
+  reads alone                        reads ok=  5702 refused=    0 other=0 p50=   11.0ms p99=    15.5ms avg_cores=10.59 wall=  8.0s
+  reads while optimize builds indexes reads ok=   801 refused=    0 other=0 p50=   11.4ms p99=    44.5ms avg_cores=13.86 wall=  1.2s optimize=succeeded queued_ms=1 compute_ms=1020
+  reads while one export streams     reads ok=  3599 refused=    0 other=0 p50=    6.5ms p99=    10.3ms avg_cores= 7.91 wall=  3.1s export=[(200, 358957070)]
+## before rerun 3
+A unlimited, 8 clients: compute_inflight_max=None bulk_compute_max=None cpu_threads=None clients=8
+  reads alone                        reads ok=  5897 refused=    0 other=0 p50=   10.5ms p99=    16.9ms avg_cores=11.67 wall=  8.0s
+  reads while optimize builds indexes reads ok=   576 refused=    0 other=0 p50=   11.5ms p99=    57.5ms avg_cores=16.73 wall=  1.0s optimize=succeeded queued_ms=1 compute_ms=992
+  reads while one export streams     reads ok=  3725 refused=    0 other=0 p50=    5.9ms p99=     9.9ms avg_cores= 7.59 wall=  2.9s export=[(200, 358957070)]
+## after rerun 3
+A unlimited, 8 clients: cpu_claim_cores=None batch_cpu_claim_cores=None cpu_cores=None clients=8
+  reads alone                        reads ok=  6248 refused=    0 other=0 p50=   10.0ms p99=    14.8ms avg_cores=11.31 wall=  8.0s
+  reads while optimize builds indexes reads ok=   776 refused=    0 other=0 p50=    9.5ms p99=    41.2ms avg_cores=15.47 wall=  1.0s optimize=succeeded queued_ms=1 compute_ms=862
+  reads while one export streams     reads ok=  3711 refused=    0 other=0 p50=    5.6ms p99=     9.8ms avg_cores= 7.37 wall=  2.8s export=[(200, 358957070)]
+## before rerun 4
+A unlimited, 8 clients: compute_inflight_max=None bulk_compute_max=None cpu_threads=None clients=8
+  reads alone                        reads ok=  5728 refused=    0 other=0 p50=   11.0ms p99=    15.4ms avg_cores=11.49 wall=  8.0s
+  reads while optimize builds indexes reads ok=   762 refused=    0 other=0 p50=   11.7ms p99=    54.6ms avg_cores=15.20 wall=  1.2s optimize=succeeded queued_ms=1 compute_ms=1080
+  reads while one export streams     reads ok=  3659 refused=    0 other=0 p50=    6.0ms p99=    10.2ms avg_cores= 7.73 wall=  2.9s export=[(200, 358957070)]
+## after rerun 4
+A unlimited, 8 clients: cpu_claim_cores=None batch_cpu_claim_cores=None cpu_cores=None clients=8
+  reads alone                        reads ok=  5817 refused=    0 other=0 p50=   10.7ms p99=    16.0ms avg_cores=10.77 wall=  8.0s
+  reads while optimize builds indexes reads ok=   691 refused=    0 other=0 p50=   10.5ms p99=    48.3ms avg_cores=14.82 wall=  1.0s optimize=succeeded queued_ms=1 compute_ms=906
+  reads while one export streams     reads ok=  3537 refused=    0 other=0 p50=    6.6ms p99=    10.9ms avg_cores= 7.64 wall=  3.1s export=[(200, 358957070)]

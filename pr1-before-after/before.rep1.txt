@@ -1,0 +1,32 @@
+## before rep 1: measure-cpu-budget.py (1.5M unindexed rows, contains scan, 10 s)
+unset, 12 clients                  clients=12 ok=18394 refused=   0 error=0 qps=1835.7 avg_cores= 5.81 peak_threads= 49 budget=None pools={'tokio_workers': 32, 'lance_cpu': 30, 'lance_io': None, 'rayon': None, 'scan_partitions': 30, 'maintenance_concurrency': None, 'load_concurrency': None}
+OMNIGRAPH_CPU_THREADS=4 only, 12 clients clients=12 ok=19988 refused=   0 error=0 qps=1989.6 avg_cores= 4.61 peak_threads= 16 budget=4 pools={'tokio_workers': 4, 'lance_cpu': 2, 'lance_io': None, 'rayon': 4, 'scan_partitions': 2, 'maintenance_concurrency': 4, 'load_concurrency': 4}
+OMNIGRAPH_COMPUTE_INFLIGHT_MAX=4 only, 12 clients clients=12 ok=15183 refused=1442 error=0 qps=1509.6 avg_cores= 3.20 peak_threads= 43 budget=None pools={'tokio_workers': 32, 'lance_cpu': 30, 'lance_io': None, 'rayon': None, 'scan_partitions': 30, 'maintenance_concurrency': None, 'load_concurrency': None}
+OMNIGRAPH_CPU_THREADS=4 and OMNIGRAPH_COMPUTE_INFLIGHT_MAX=4, 12 clients clients=12 ok=15578 refused=1467 error=0 qps=1548.7 avg_cores= 2.96 peak_threads= 12 budget=4 pools={'tokio_workers': 4, 'lance_cpu': 2, 'lance_io': None, 'rayon': 4, 'scan_partitions': 2, 'maintenance_concurrency': 4, 'load_concurrency': 4}
+OMNIGRAPH_COMPUTE_INFLIGHT_MAX=4, 4 clients clients= 4 ok=13101 refused=   0 error=0 qps=1309.7 avg_cores= 2.87 peak_threads= 43 budget=None pools={'tokio_workers': 32, 'lance_cpu': 30, 'lance_io': None, 'rayon': None, 'scan_partitions': 30, 'maintenance_concurrency': None, 'load_concurrency': None}
+## before rep 1: measure-compute-classes.py (600k rows x 64-d; reads by key; optimize and export in the background)
+A unlimited, 8 clients: compute_inflight_max=None bulk_compute_max=None cpu_threads=None clients=8
+  reads alone                        reads ok=  5392 refused=    0 other=0 p50=   11.7ms p99=    16.1ms avg_cores=10.73 wall=  8.0s
+  reads while optimize builds indexes reads ok=   540 refused=    0 other=0 p50=   12.5ms p99=    51.7ms avg_cores=15.94 wall=  1.0s optimize=succeeded queued_ms=2 compute_ms=1002
+  reads while one export streams     reads ok=  3601 refused=    0 other=0 p50=    6.4ms p99=    11.0ms avg_cores= 7.59 wall=  3.1s export=[(200, 358957070)]
+
+B OMNIGRAPH_COMPUTE_INFLIGHT_MAX=8, 8 clients: compute_inflight_max=8 bulk_compute_max=4 cpu_threads=None clients=8
+  reads alone                        reads ok=  5558 refused=    0 other=0 p50=   11.3ms p99=    16.0ms avg_cores=11.10 wall=  8.0s
+  reads while optimize builds indexes reads ok=   414 refused=   72 other=0 p50=   10.0ms p99=    42.6ms avg_cores= 9.18 wall=  1.0s optimize=succeeded queued_ms=6 compute_ms=912
+  reads while one export streams     reads ok=  3222 refused=   45 other=0 p50=    6.9ms p99=    12.0ms avg_cores= 7.42 wall=  3.3s export=[(200, 358957070)]
+
+D OMNIGRAPH_COMPUTE_INFLIGHT_MAX=4, 8 clients: compute_inflight_max=4 bulk_compute_max=2 cpu_threads=None clients=8
+  reads alone                        reads ok=  3232 refused=  615 other=0 p50=    9.9ms p99=    13.0ms avg_cores= 4.74 wall=  8.0s
+  reads while optimize builds indexes reads ok=   182 refused=  113 other=0 p50=   10.3ms p99=    42.0ms avg_cores= 7.69 wall=  1.0s optimize=succeeded queued_ms=4 compute_ms=967
+  reads while one export streams     reads ok=  2222 refused=  368 other=0 p50=    5.4ms p99=     8.4ms avg_cores= 4.36 wall=  4.1s export=[(200, 358957070)]
+
+F OMNIGRAPH_COMPUTE_INFLIGHT_MAX=8, 32 clients: compute_inflight_max=8 bulk_compute_max=4 cpu_threads=None clients=32
+  reads alone                        reads ok=  5016 refused= 3433 other=0 p50=   13.7ms p99=    20.6ms avg_cores=12.17 wall=  8.0s
+  reads while optimize builds indexes reads ok=   512 refused=  592 other=0 p50=   12.1ms p99=    47.9ms avg_cores=11.23 wall=  1.3s optimize=succeeded queued_ms=7 compute_ms=1064
+  reads while one export streams     reads ok=  4823 refused=  758 other=0 p50=   19.6ms p99=    30.8ms avg_cores= 8.92 wall=  4.4s export=[(200, 358957070)]
+
+G OMNIGRAPH_COMPUTE_INFLIGHT_MAX=8 OMNIGRAPH_CPU_THREADS=4, 8 clients: compute_inflight_max=8 bulk_compute_max=4 cpu_threads=4 clients=8
+  reads alone                        reads ok=  4031 refused=    0 other=0 p50=   15.7ms p99=    21.2ms avg_cores= 6.24 wall=  8.0s
+  reads while optimize builds indexes reads ok=   286 refused=   59 other=0 p50=   11.4ms p99=    53.6ms avg_cores= 5.50 wall=  0.8s optimize=succeeded queued_ms=8 compute_ms=758
+  reads while one export streams     reads ok=  2719 refused=   45 other=0 p50=    8.8ms p99=    15.7ms avg_cores= 5.01 wall=  3.5s export=[(200, 358957070)]
+

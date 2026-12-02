@@ -1,0 +1,32 @@
+## after rep 1: measure-cpu-budget.py (1.5M unindexed rows, contains scan, 10 s)
+unset, 12 clients                  clients=12 ok=15281 refused=   0 error=0 qps=1521.1 avg_cores= 5.78 peak_threads= 49 budget=None pools={'tokio_workers': 32, 'lance_cpu': 30, 'lance_io': None, 'rayon': None, 'scan_partitions': 30, 'maintenance_concurrency': None, 'load_concurrency': None}
+OMNIGRAPH_CPU_CORES=4 only, 12 clients clients=12 ok=16387 refused=   0 error=0 qps=1630.4 avg_cores= 4.57 peak_threads= 18 budget=4 pools={'tokio_workers': 4, 'lance_cpu': 2, 'lance_io': None, 'rayon': 4, 'scan_partitions': 2, 'maintenance_concurrency': 4, 'load_concurrency': 4}
+OMNIGRAPH_CPU_CLAIM_CORES=4 only, 12 clients clients=12 ok=13997 refused=1452 error=0 qps=1388.9 avg_cores= 3.17 peak_threads= 43 budget=None pools={'tokio_workers': 32, 'lance_cpu': 30, 'lance_io': None, 'rayon': None, 'scan_partitions': 30, 'maintenance_concurrency': None, 'load_concurrency': None}
+OMNIGRAPH_CPU_CORES=4 and OMNIGRAPH_CPU_CLAIM_CORES=4, 12 clients clients=12 ok=13249 refused=1412 error=0 qps=1315.4 avg_cores= 3.46 peak_threads= 12 budget=4 pools={'tokio_workers': 4, 'lance_cpu': 2, 'lance_io': None, 'rayon': 4, 'scan_partitions': 2, 'maintenance_concurrency': 4, 'load_concurrency': 4}
+OMNIGRAPH_CPU_CLAIM_CORES=4, 4 clients clients= 4 ok=13411 refused=   0 error=0 qps=1335.3 avg_cores= 2.78 peak_threads= 42 budget=None pools={'tokio_workers': 32, 'lance_cpu': 30, 'lance_io': None, 'rayon': None, 'scan_partitions': 30, 'maintenance_concurrency': None, 'load_concurrency': None}
+## after rep 1: measure-compute-classes.py (600k rows x 64-d; reads by key; optimize and export in the background)
+A unlimited, 8 clients: cpu_claim_cores=None batch_cpu_claim_cores=None cpu_cores=None clients=8
+  reads alone                        reads ok=  5690 refused=    0 other=0 p50=   11.0ms p99=    15.5ms avg_cores=10.83 wall=  8.0s
+  reads while optimize builds indexes reads ok=   691 refused=    0 other=0 p50=   12.7ms p99=    66.4ms avg_cores=14.97 wall=  1.2s optimize=succeeded queued_ms=2 compute_ms=1119
+  reads while one export streams     reads ok=  3329 refused=    0 other=0 p50=    7.2ms p99=    12.2ms avg_cores= 7.69 wall=  3.2s export=[(200, 358957070)]
+
+B OMNIGRAPH_CPU_CLAIM_CORES=8, 8 clients: cpu_claim_cores=8 batch_cpu_claim_cores=4 cpu_cores=None clients=8
+  reads alone                        reads ok=  5576 refused=    0 other=0 p50=   11.2ms p99=    16.2ms avg_cores=10.50 wall=  8.0s
+  reads while optimize builds indexes reads ok=   346 refused=   76 other=0 p50=   10.3ms p99=    51.1ms avg_cores= 9.36 wall=  1.0s optimize=succeeded queued_ms=4 compute_ms=981
+  reads while one export streams     reads ok=  3244 refused=   43 other=0 p50=    7.1ms p99=    12.8ms avg_cores= 7.66 wall=  3.3s export=[(200, 358957070)]
+
+D OMNIGRAPH_CPU_CLAIM_CORES=4, 8 clients: cpu_claim_cores=4 batch_cpu_claim_cores=2 cpu_cores=None clients=8
+  reads alone                        reads ok=  3706 refused=  616 other=0 p50=    8.5ms p99=    11.8ms avg_cores= 4.81 wall=  8.0s
+  reads while optimize builds indexes reads ok=   253 refused=  111 other=0 p50=    9.0ms p99=    27.5ms avg_cores= 6.87 wall=  1.0s optimize=succeeded queued_ms=3 compute_ms=893
+  reads while one export streams     reads ok=  1878 refused=  261 other=0 p50=    4.5ms p99=     6.9ms avg_cores= 4.20 wall=  2.9s export=[(200, 358957070)]
+
+F OMNIGRAPH_CPU_CLAIM_CORES=8, 32 clients: cpu_claim_cores=8 batch_cpu_claim_cores=4 cpu_cores=None clients=32
+  reads alone                        reads ok=  6134 refused= 3546 other=0 p50=   10.9ms p99=    17.1ms avg_cores=11.68 wall=  8.0s
+  reads while optimize builds indexes reads ok=   766 refused=  948 other=0 p50=    9.4ms p99=    34.0ms avg_cores= 8.88 wall=  1.9s optimize=succeeded queued_ms=15 compute_ms=1786
+  reads while one export streams     reads ok=  7156 refused= 1112 other=0 p50=   15.4ms p99=    25.0ms avg_cores= 9.04 wall=  5.6s export=[(200, 358957070)]
+
+G OMNIGRAPH_CPU_CLAIM_CORES=8 OMNIGRAPH_CPU_CORES=4, 8 clients: cpu_claim_cores=8 batch_cpu_claim_cores=4 cpu_cores=4 clients=8
+  reads alone                        reads ok=  4669 refused=    0 other=0 p50=   13.5ms p99=    18.3ms avg_cores= 6.30 wall=  8.0s
+  reads while optimize builds indexes reads ok=   272 refused=   60 other=0 p50=   11.5ms p99=    38.7ms avg_cores= 5.78 wall=  0.8s optimize=succeeded queued_ms=8 compute_ms=758
+  reads while one export streams     reads ok=  2828 refused=   40 other=0 p50=    7.6ms p99=    12.1ms avg_cores= 5.22 wall=  3.1s export=[(200, 358957070)]
+

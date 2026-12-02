@@ -1,0 +1,30 @@
+## before rerun 1
+B OMNIGRAPH_COMPUTE_INFLIGHT_MAX=8, 8 clients: compute_inflight_max=8 bulk_compute_max=4 cpu_threads=None clients=8
+  reads alone                        reads ok=  5983 refused=    0 other=0 p50=   10.4ms p99=    15.6ms avg_cores=11.18 wall=  8.0s
+  reads while optimize builds indexes reads ok=   338 refused=   76 other=0 p50=   10.4ms p99=    50.5ms avg_cores=10.85 wall=  1.0s optimize=succeeded queued_ms=4 compute_ms=1010
+  reads while one export streams     reads ok=  3389 refused=   49 other=0 p50=    5.9ms p99=     9.9ms avg_cores= 7.02 wall=  3.0s export=[(200, 358957070)]
+## after rerun 1
+B OMNIGRAPH_CPU_CLAIM_CORES=8, 8 clients: cpu_claim_cores=8 batch_cpu_claim_cores=4 cpu_cores=None clients=8
+  reads alone                        reads ok=  5732 refused=    0 other=0 p50=   10.9ms p99=    16.6ms avg_cores=10.89 wall=  8.0s
+  reads while optimize builds indexes reads ok=   383 refused=   72 other=0 p50=   10.0ms p99=    57.4ms avg_cores= 9.46 wall=  1.0s optimize=succeeded queued_ms=2 compute_ms=954
+  reads while one export streams     reads ok=  3227 refused=   51 other=0 p50=    6.8ms p99=    11.8ms avg_cores= 7.11 wall=  3.2s export=[(200, 358957070)]
+## before rerun 2
+B OMNIGRAPH_COMPUTE_INFLIGHT_MAX=8, 8 clients: compute_inflight_max=8 bulk_compute_max=4 cpu_threads=None clients=8
+  reads alone                        reads ok=  5441 refused=    0 other=0 p50=   11.4ms p99=    18.1ms avg_cores=10.75 wall=  8.0s
+  reads while optimize builds indexes reads ok=   466 refused=   68 other=0 p50=    9.2ms p99=    36.4ms avg_cores=10.38 wall=  1.0s optimize=succeeded queued_ms=6 compute_ms=891
+  reads while one export streams     reads ok=  3477 refused=   45 other=0 p50=    5.7ms p99=     9.6ms avg_cores= 7.25 wall=  2.9s export=[(200, 358957070)]
+## after rerun 2
+B OMNIGRAPH_CPU_CLAIM_CORES=8, 8 clients: cpu_claim_cores=8 batch_cpu_claim_cores=4 cpu_cores=None clients=8
+  reads alone                        reads ok=  6204 refused=    0 other=0 p50=   10.1ms p99=    14.4ms avg_cores=10.91 wall=  8.0s
+  reads while optimize builds indexes reads ok=   322 refused=   75 other=0 p50=   10.8ms p99=    54.1ms avg_cores=10.86 wall=  1.0s optimize=succeeded queued_ms=4 compute_ms=991
+  reads while one export streams     reads ok=  3532 refused=   47 other=0 p50=    5.8ms p99=     9.3ms avg_cores= 7.15 wall=  3.0s export=[(200, 358957070)]
+## before rerun 3
+B OMNIGRAPH_COMPUTE_INFLIGHT_MAX=8, 8 clients: compute_inflight_max=8 bulk_compute_max=4 cpu_threads=None clients=8
+  reads alone                        reads ok=  6313 refused=    0 other=0 p50=    9.9ms p99=    14.1ms avg_cores=11.17 wall=  8.0s
+  reads while optimize builds indexes reads ok=   549 refused=   64 other=0 p50=    8.4ms p99=    37.9ms avg_cores= 9.72 wall=  1.0s optimize=succeeded queued_ms=7 compute_ms=825
+  reads while one export streams     reads ok=  3485 refused=   48 other=0 p50=    5.8ms p99=     9.7ms avg_cores= 7.19 wall=  3.0s export=[(200, 358957070)]
+## after rerun 3
+B OMNIGRAPH_CPU_CLAIM_CORES=8, 8 clients: cpu_claim_cores=8 batch_cpu_claim_cores=4 cpu_cores=None clients=8
+  reads alone                        reads ok=  6407 refused=    0 other=0 p50=    9.8ms p99=    14.2ms avg_cores=10.92 wall=  8.0s
+  reads while optimize builds indexes reads ok=   416 refused=   72 other=0 p50=    9.1ms p99=    51.3ms avg_cores= 9.12 wall=  1.0s optimize=succeeded queued_ms=3 compute_ms=937
+  reads while one export streams     reads ok=  3468 refused=   46 other=0 p50=    5.9ms p99=    10.0ms avg_cores= 7.43 wall=  3.0s export=[(200, 358957070)]
