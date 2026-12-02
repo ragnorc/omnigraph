@@ -1,51 +1,45 @@
 # How other systems schedule work and bound capacity, and what Omnigraph should do
 
 Follow-up to #1613 (`cpu_threads` sizes pools; `compute_inflight_max` admits compute operations
-with one guard type carrying a weight). Source was read, not docs, except Elasticsearch and
-Kubernetes (docs, marked). Per-system detail with `file:line` permalinks is in the three
-appendices below (Restate `faf55ab`, Lance `d66ff69` / 13.0.0, LanceDB `0abc7d4`, and the others'
-SHAs in appendix C). This part is the synthesis.
+with one guard type carrying a weight). Source was read, not docs, except Kubernetes (docs,
+marked). Per-system detail with `file:line` permalinks for the upstream libraries is in the two
+appendices below (Lance `d66ff69` / 13.0.0, LanceDB `0abc7d4` in appendix A; DataFusion, tokio, tower and
+Kubernetes in appendix B). Other systems were also read; their notes are not reproduced, and
+what they showed is stated here as generic patterns. This part is the synthesis.
 
 ## 1. What the systems do (unit, weight, queue or refuse, fairness, maintenance)
 
 | System | Unit of admission | Weighted? | Queue or refuse | Per-tenant fairness | Maintenance vs serving |
 |---|---|---|---|---|---|
-| Restate | a vqueue entry takes a compound permit: lock, scope/limit-key concurrency, one node-wide slot, optional start-rate token | entry weight 1 or 2 (resume vs new) in a deficit round robin; slots themselves flat | **queue** (RocksDB-backed, no depth cap found); ingress alone **refuses** (`try_acquire`, 429, no wait) | limit-key rules (`scope/*/L2 = 10`), concurrency only | cleaner flow charged 10x in a second DRR; RocksDB flush/compaction slots carved per DB; one thread per partition |
 | Lance 13.0.0 | `spawn_cpu` thread of one process pool; bytes inside one vector build | build-local only (512 MiB partition budget, oversized job runs alone) | queue (unbounded blocking queue); AIMD sleeps | none | none; Rayon is global and unbounded by it |
 | Lance main | same; `with_compute_concurrency` is a task-local width hint | no | no | no | `configure(ComputeConfig)` merged 2026-12-02 (lance#11714); memory admission (#10802, #11159) open |
 | LanceDB OSS | nothing | no | nothing | no | pass-through |
 | LanceDB Cloud | durable job (`Queued`, `InProgress`) per index build, compaction, cleanup | per fragment event (inferred) | **queue** for maintenance; **429 + client retry** for serving | not visible | separate executors (inferred; server not public) |
 | DataFusion | bytes (`MemoryReservation::try_grow`) | bytes | refuse; caller spills | among spillable operators only | embedder's job |
-| DuckDB | task quantum; bytes | no (rotate queries every 16 tasks) | no query admission (grep-verified); spill then OOM error | no | REGULAR vs I/O pools |
-| ClickHouse | query; CPU slot; bytes | yes (workload weight/priority, max-min fair slots) | **queue with bounded wait** (`queue_max_wait_ms`, default 0 = refuse; `workload_admission_timeout_ms`); `max_waiting_queries` | yes (`max_concurrent_queries_for_user`, workloads) | merges and mutations are workloads on the same scheduler; pool sizes |
-| Postgres | connection; worker; vacuum cost points | cost points | connections refuse; parallel workers **best-effort, fewer or zero, never wait**; vacuum sleeps | none in engine | autovacuum shares one cost budget; `maintenance_work_mem` |
-| FoundationDB | transaction start | priority classes with separate rates | queue per priority; **batch is rejected first** (`batch_transaction_throttled`); client bounds its own wait | tag throttling | batch priority is throttled before default |
-| TigerBeetle | client request | no | fixed ring, evict beyond | one request per client | compaction inline |
 | tokio / tower | permit | `acquire_many` (fair FIFO) | wait with no timeout; `load_shed` refuses; `spawn_blocking` queue unbounded | no | separate runtimes by convention |
+| Common designs in other systems (patterns, not named) | compound permits, CPU slots, cost points or transaction starts | priority classes or cost points | serving refuses at once or after a short bound; background work queues, or is shed first | per-key caps or tags | maintenance is a separate class on the same scheduler, or a shared cost budget |
 | Kubernetes (docs) | CPU millicores | requests are weights | limits throttle | per container | requests are a floor that idle capacity can borrow |
-| Scylla | CPU shares per scheduling group | yes, backlog-derived | `max_concurrent_requests_per_shard` sheds | unverified | compaction/streaming groups with a backlog controller |
-| Elasticsearch (docs) | task per thread pool | no | bounded queue, 429 | no | separate pools (merge, flush, force_merge) |
 
 ## 2. Findings that bear on the design
 
 1. **Weight = how much of the resource the work can take, and a permit that can never fit must
-   still run.** Weighted forms are tokio `acquire_many`, ClickHouse reservations, FDB
-   `transactionCount`, Lance's partition budget. The oversize rule is the same in Lance (an
-   oversized job is charged at the cap and runs alone) and Postgres (fewer workers, down to zero).
+   still run.** Weighted forms are tokio `acquire_many`, Lance's partition budget, and
+   reservations or transaction counts in other systems. The oversize rule is the same in Lance (an
+   oversized job is charged at the cap and runs alone) and in designs that run with fewer workers, down to zero.
    So the weight is clamped to the class capacity and the operation is then held to what it was
    granted.
-2. **Serving refuses, background waits, both bounded.** ClickHouse, FDB, Elasticsearch and Restate's
-   ingress refuse interactive work immediately or after a short bound. Background work queues
-   (Restate vqueues, LanceDB Cloud jobs, FDB batch, Scylla groups). Unbounded waiting is the failure
-   mode (tower `ConcurrencyLimit`, `spawn_blocking`). Postgres is the counter-case: a build that
-   cannot get workers runs smaller rather than waiting.
+2. **Serving refuses, background waits, both bounded.** Common designs refuse interactive work
+   immediately or after a short bound. Background work queues (LanceDB Cloud jobs and similar
+   job queues, batch priority classes, scheduling groups). Unbounded waiting is the failure
+   mode (tower `ConcurrencyLimit`, `spawn_blocking`). The counter-case is a build that
+   cannot get workers and runs smaller rather than waiting.
 3. **Maintenance is separated by a class with its own cap, not by a separate runtime**, in every
-   system that has a CPU-sharing problem (ClickHouse workloads, FDB priorities, Scylla shares,
-   Restate's cleaner multiplier). The cap on the background class is what reserves serving a
+   system that has a CPU-sharing problem (workload classes, priority classes, CPU shares, a cost
+   multiplier for the cleaner). The cap on the background class is what reserves serving a
    floor, and idle capacity stays borrowable (Kubernetes requests, not limits).
-4. **Per-tenant fairness is a per-key cap or a per-key queue** (ClickHouse per user, Restate
-   limit-key, FDB tags). It is always keyed by an identity the server already has. None of the
-   embedded engines (DataFusion, DuckDB, Lance, LanceDB OSS, Postgres) has it, because tenants are
+4. **Per-tenant fairness is a per-key cap or a per-key queue** (per user, per
+   limit-key, per tag). It is always keyed by an identity the server already has. None of the
+   embedded engines (DataFusion, Lance, LanceDB OSS) has it, because tenants are
    the server's concept.
 5. **Lance 13.0.0 cannot narrow a build to a number of cores.** Rayon (kmeans, HNSW, RQ) is global;
    FTS and NGram build on the caller's tokio workers; IVF training runs inline on a tokio worker.
@@ -94,118 +88,7 @@ time.
 
 ---
 
-# Appendix A: restate notes
-
-# Restate scheduling / admission — source notes
-
-Repo: https://github.com/restatedev/restate, commit `faf55ab140dc34fe479a8a3d6ebc5449c4f7eb0c` (workspace version 1.8.2-dev, `Cargo.toml:35`).
-Clone: /tmp/r/restate-src. Permalink base (B): `https://github.com/restatedev/restate/blob/faf55ab140dc34fe479a8a3d6ebc5449c4f7eb0c/`
-Paths below are relative to B; every `path:line` becomes `B + path + #L<line>`.
-Read from source only. "UNVERIFIED" marks things I did not trace end to end.
-
-Big picture: since v1.8.0 vqueues are the default admission/scheduling path (`worker/src/partition/leadership/mod.rs:575-582`; the FSM asserts `is_vqueues_enabled()` when leadership starts, `:833`). The invoker no longer decides admission: it only receives a `VQInvoke` command carrying already-acquired permits (`crates/invoker-impl/src/lib.rs:430`, `handle_vqueue_invoke` `:567`). The in-memory legacy `Invoke` path is gone from the invoker (only `VQInvoke` in `InputCommand`, `crates/invoker-impl/src/input_command.rs`).
-
-## 1. Unit of admission: the vqueue entry (invocation or state-mutation), keyed by a queue id derived from (partition key, scope, limit-key, exclusive?, service, key)
-
-- `generate_vqueue_id` hashes `partition_key || scope || limit_key || exclusive/shared || service || key` with SHA-256 (`crates/vqueues/src/util.rs:20-97`).
-- `infer_vqueue_id_from_invocation` (`util.rs:102-141`): plain service, workflow and *shared* object handlers share one queue per (scope, limit-key, service) — the source comment says the key is omitted "to reduce cardinality" at the cost of less fairness across objects (`util.rs:129-131`). *Exclusive* object handlers get one queue per object key (`util.rs:116-123`). So the fairness unit is "a queue", and a queue is per-VO-key for exclusive handlers and per-service otherwise.
-- Exclusive handlers also take a named lock (`LockName`): `poll_acquire_permit` checks `meta.lock_name()`; if locked, the queue parks on that lock's waiter list and returns `BlockedOn(ResourceKind::Lock)` (`crates/vqueues/src/scheduler/resource_manager.rs:216-250`, locks in `resource_manager/locks.rs`).
-- Entry kinds: Invocation needs an invoker permit + throttling token; StateMutation needs no system permit (`resource_manager.rs:291-322`, `EntryKind::StateMutation => {}`).
-
-## 2. Scheduler: deficit round robin (DRR) over vqueues; weighted, but only 1 vs 2
-
-- `DRRScheduler` (`crates/vqueues/src/scheduler/drr.rs:44-`) keeps an `EligibilityTracker` ring of ready queues. `poll_schedule_next` loops: pick next eligible queue, `try_pop`, and per result: `NeedsCredit` -> rotate; `Run`/`Yield` -> push to `Decisions`; `Blocked(resource)` -> park the queue on that resource (`drr.rs:124-190`).
-- Per-queue `deficit: i32`, `QUANTUM = 1` (`vqueue_state.rs:41`, `:246`). In `try_pop`: `item_weight = head.weight()`; if `deficit < weight` the queue gets +QUANTUM and goes to the back (`vqueue_state.rs:282-289`).
-- Weight is data on the entry: 2 for `New|Scheduled` entries, 1 otherwise (resumed ones). Source comment: resuming invocations get more priority than starting new ones; "provisional" (`crates/storage-api/src/vqueue_table/entry.rs:190-203`). Effect: a queue starting new work is charged double, so queues resuming existing work are admitted at twice the rate. Weights are NOT per tenant/service; no configurable weights.
-- Batch bounds per poll: at most 25 queues and 1000 items per decision (`crates/vqueues/src/scheduler.rs:163-165`), plus tokio coop budget (`drr.rs:132-137`). Decisions are proposed as a `SchedulerDecisionsCommand` to the partition log (`worker/src/partition/leadership/leader_state.rs:873`, scheduler flow `:509`), so admission is a replicated, deterministic log record, not just local state. `Yield` actions send items from the running stage back to inbox (e.g. leader change).
-- Head-of-line: only the queue *head* is considered; if it blocks on a resource the whole queue parks (`BlockedOn`, `vqueue_state.rs:340-355`). A queue blocked on resource R sits in R's FIFO waiter list (`Waiters = VecDeque<VQueueHandle>`, `resource_manager.rs:53`) and is woken by `poll_resources` one at a time (`resource_manager.rs:327-380`).
-- Per-partition single writer: each partition processor runs on its own dedicated OS thread with a `current_thread` tokio runtime (`crates/core/src/task_center.rs:855`, started via `start_runtime` from `worker/src/partition_processor_manager/spawn_processor_task.rs:132`). The invoker for the partition is spawned local onto that runtime (`worker/src/partition/leadership/mod.rs:775-777`).
-- Scheduler can be disabled per node: `worker.disable_scheduler` (`types/src/config/worker.rs:113`; `leadership/mod.rs:787`).
-
-## 3. Resources a queue head must acquire (ordered), all queue-not-refuse
-
-In `poll_acquire_permit` (`resource_manager.rs:216-322`), check-then-acquire is atomic because the scheduler is sole consumer (`ProvisionalPermit::secure`, `permit.rs`):
-1. Lock (exclusive handler). 
-2. User limit: hierarchical concurrency counter by (scope, L1, L2) limit key; check all levels, report the narrowest blocked level; else stage and increment (`resource_manager.rs:252-285`, `limiter/src/lib.rs` header comment; limit-key from `x-restate-limit-key` header or query param, requires scope: `ingress-http/src/handler/service_handler.rs:54,286-290,451-476`; limit-key components max 36 bytes `[a-zA-Z0-9_.-]`). Rules are wildcarded patterns (`SCOPE/*/L2 = 10`) from a replicated RuleBook (`limiter/src/lib.rs:1-50`, polled every 30 s `worker.rule_book_poll_interval`). The only limit kind today is `concurrency: Option<NonZeroU32>` (`limiter/src/user_limits.rs:39-47`). Unscoped entries cannot take user limits (`resource_manager.rs:252`).
-3. Node-wide invoker concurrency permit: a single `Concurrency` semaphore shared by every partition on the node (`worker/src/partition_processor_manager.rs:274-281` builds `InvokerCapacity`, handed to each leader's `ResourceManager::create` `leadership/mod.rs:800-806`). `InvokerConcurrencyLimiter` keeps FIFO `waiters`, and at most one `notified` queue holds a reserved permit at a time (`resource_manager/invoker.rs`).
-4. Optional node-wide token bucket for invocation start rate (`InvokerThrottlingLimiter`, `resource_manager/invoker_throttle.rs`; waiter gets an `estimated_retry_at`). Default: none (`worker.rs` Default `invocation_throttling: None`).
-5. Memory: `InvokerMemoryLimiter` exists but `poll_reserve` is `todo!()` and the file is `#![allow(dead_code)]` (`resource_manager/invoker_memory.rs:1,43`); `poll_acquire_permit` never calls it. So at this commit scheduler-time memory admission is NOT implemented (the lease is `take_memory_budget()` from `SystemPermit.memory_lease`, `worker-api/src/resources.rs:107`, which will be empty). `ResourceKind::DeploymentConcurrency => todo!()` also unimplemented (`resource_manager.rs:~151`).
-
-Eager suspension (preemption-ish): when a queue head starts blocking on a node-concurrency slot or a limit-key rule, the scheduler asks the invoker to suspend the longest-idle waiting invocation that holds such a slot (`vqueue_state.rs:340-348` -> `resource_manager.rs:112` -> `invoker-impl/src/lib.rs:895-899`). Opt-out `worker.invoker.disable_eager_suspension` (`worker.rs:541`); requires service protocol V7+.
-
-## 4. Invoker (crates/invoker-impl)
-
-- Not an admission point anymore (above); it owns running tasks, retry timers, and the journal/message flow.
-- Retry/backoff: per-invocation `RetryIter` from the schema's retry policy. Defaults: initial 500 ms, factor 2.0, max interval 60 s, max attempts 70 then Pause (`types/src/config/invocation.rs:201-241`). If next retry delay >= `invocation_yield_threshold` (default 2 s, `invocation.rs:17`) the invocation yields back to the scheduler with `resume_at` instead of holding its slot on a local timer (`invoker-impl/src/invocation_state_machine.rs:620-640`, `lib.rs:1422-1500`); shorter retries keep the slot and use an in-invoker timer. Consequence: long-backoff retries release concurrency and limit-key permits.
-- Timeouts: `inactivity_timeout` default 60 s -> asks the SDK to suspend; `abort_timeout` default 600 s -> aborts (`types/src/config/worker.rs:448-450`, `:471-482`; enforced in `invocation_task/service_protocol_runner_v4.rs:715,759`). Zero inactivity forces request/response protocol (`:165-166`).
-- Backpressure invoker task -> partition: `fair_channel` is a *soft-bounded, weighted, round-robin* mpsc. Each invocation task gets its own `SenderQueue` with capacity = `per_invocation_initial_memory` (default 32 KiB); `send` always enqueues even when over capacity; the producer is told to wait via `capacity().await` and stops reading from the deployment's HTTP stream while `!has_capacity` (`invoker-impl/src/fair_channel.rs:32-34,72,130-140,150-160`; `service_protocol_runner_v4.rs:691,711`). Receiver round-robins across senders so one chatty invocation cannot starve others (`fair_channel.rs:86-125`). Weight of a message = inline size + serialized payload length (`invocation_task/mod.rs:192-215`).
-- Per-invocation memory budget: `LocalMemoryPool` with initial lease and upper bound `per_invocation_memory_limit` (default = largest journal entry, i.e. `message_size_limit`+framing, `message-size-limit` default 32 MiB `types/src/config/networking.rs:23`) (`invoker-impl/src/lib.rs:1602-1616`; `worker.rs:587-617`). Global `memory_limit` default 1.5 GiB (`worker.rs:148-150`) is the "invoker" `MemoryPool` (`partition_processor_manager.rs:269-273`). Pool semantics: `try_reserve` (None if short), `reserve` (async wait), `force_reserve` (overdraft allowed, never waits) (`crates/memory/src/pool.rs:129,160,215`); capacity is hot-reloadable via `MemoryController::notify_config_update` (`memory/src/controller.rs:35-78`).
-- Entries bigger than the per-invocation limit cannot be sent; invocation is paused/killed per retry policy (`worker.rs:587-600`).
-
-## 5. Ingress
-
-- HTTP ingress: `LoadShedLayer` = tokio `Semaphore::try_acquire_owned`; if no permit, immediate HTTP 429 (`TooManyRequests`), no queueing, no wait (`ingress-http/src/layers/load_shed.rs:78-95,143-146`; `handler/error.rs:206`; layer installed `server.rs:266`). The permit is held until the response *body* is dropped (`PermittedBody`, `load_shed.rs:138-141`). Limit = `ingress.concurrent_api_requests_limit`, default unset (-> effectively unlimited, `Semaphore::MAX_PERMITS-1`) (`types/src/config/ingress.rs:103,224-228,267`). Snapshotted at startup (`server.rs:~150`).
-- The same layer guards the gRPC ingestion API with `max_concurrent_streams` default 1000 (`ingress.rs:57,83`; `server.rs:189`).
-- Dispatcher/RPC failures map to 503 (`error.rs:209-212`); `NotReady` is the non-standard 470.
-- Ingress -> partition leader RPC: the "partition-leader-rpc" `MemoryPool` (default `data_service_memory_limit` 256 MiB, `worker.rs:215,360`) with `BackPressureMode::PushBack` (waits asynchronously for memory) (`partition_processor_manager.rs:260-267`; mode enum `core/src/network/message_router.rs:366-375`). The PPM control service uses `Lossy` (immediate `CapacityExceeded`) (`:256`). So overload past the ingress semaphore is "wait for memory" (bounded only by client timeouts, UNVERIFIED whether the caller has a deadline), not refuse.
-- Accepted invocations are not refused for queue length: I found no max inbox/queue-depth limit (grep for `max_inbox|queue_depth|inbox_limit` found nothing). Queues are RocksDB-backed; admission control is on *running* concurrency, not *waiting* depth. (Negative finding by grep; UNVERIFIED that no cap exists elsewhere.)
-- Leader self-proposal queue memory: 64 MiB per partition (`worker.rs:252,365`), `ready!(self_proposer_capacity.poll_available(cx))` gates every flow including the scheduler (`leader_state.rs:441`). Scheduler decisions therefore also backpressure on log append capacity.
-- Query admission queue per partition: bounded mpsc of 32 (`spawn_processor_task.rs:33,127`).
-
-## 6. Fairness between internal flows (maintenance vs serving inside a partition)
-
-- `SelfProposerScheduler` is a second DRR: flows = Invoker, Timer, Shuffle, Cleaner, UpsertSchema, UpsertRuleBook, NetworkService, PartitionMaintenance, Scheduler. `QUANTUM = 1` record; deficit can go negative because proposals are charged after the fact; `cost_multiplier`: Cleaner = 10, all others 1 ("cleaner's records are expensive to process") (`worker/src/partition/leadership/self_proposer_scheduler.rs:119-133,67-72`). So background purge of completed invocations is deprioritised 10:1 against serving flows in the same partition's log-append budget. Optional congestion control (default disabled) `self_proposer_congestion_control` (`worker.rs:257-267`; `leadership/congestion_control.rs` UNVERIFIED contents).
-
-## 7. Process-level separation of background work
-
-- Tokio: default "worker" multi-thread runtime, size = CPU count (`core/src/task_center/builder.rs:89-95`; `common.rs:693,1514-1516`). Each partition processor has its own dedicated thread + current-thread runtime (`task_center.rs:855`). So no partition's serving loop is polled on a shared pool; blocking storage I/O goes through RocksDB's own executor.
-- RocksDB tasks go through an `IoExecutor` with `Priority::{High, Low}` (`crates/rocksdb/src/background.rs:36-40`; thread counts `storage_high_priority_bg_threads` / `storage_low_priority_bg_threads`, default CPU count each, `common.rs:753,760,1509-1523`). Doc: high = latency-sensitive tasks that miss in-memory caches; low = latency-insensitive. A third `storage_lifecycle_bg_threads` exists (`common.rs:1615`).
-- RocksDB env: one shared block cache + `WriteBufferManager` charged to the cache (`rocksdb/src/db_env.rs:106-110`), total `rocksdb_total_memory_size` default 2 GiB (min 256 MiB), memtables 85% (`common.rs:817,1620-1621`); shared write `RateLimiter` for flush/compaction (`KWritesOnly`, default auto-tuned, `rocksdb_max_write_rate_per_second` default 7 GiB/s) (`db_env.rs:114-119`, `common.rs:801,1617`).
-- Flush/compaction slots are carved per database: flush share reserved for log-server (2) and metadata-server (1), the rest to partition-store; compaction split ~65% partition-store / ~35% log-server (`types/src/config/mod.rs:101-170`, esp. `:158`). Rationale comment: latency-critical flushes must never queue behind partition-store flush bursts.
-- Snapshots/export: one snapshot export per partition at a time (comment `spawn_processor_task.rs:121`, commit-fence channel of 1). Which runtime/thread pool they run on: UNVERIFIED.
-
-## Defaults table (verified in source)
-
-| Knob | Default | Source |
-|---|---|---|
-| worker.invoker.concurrent_invocations_limit (per node, all partitions) | 24000 (was 1000 per partition pre-1.8) | worker.rs:142 (Default impl), doc :500-507 |
-| worker.invoker.memory_limit | 1.5 GiB | worker.rs:148-150 |
-| worker.invoker.per_invocation_initial_memory | 32 KiB | worker.rs:452-453 |
-| worker.invoker.per_invocation_memory_limit | = largest accepted entry (message-size-limit 32 MiB + framing) | worker.rs:587-603 |
-| worker.invoker.inactivity_timeout / abort_timeout | 60 s / 600 s | worker.rs:448-450 |
-| worker.invoker.invocation_throttling / action_throttling | none | worker.rs Default |
-| invocation_yield_threshold | 2 s | invocation.rs:17 |
-| default retry | 500 ms x2.0, cap 60 s, 70 attempts, then pause | invocation.rs:201-241 |
-| worker.data_service_memory_limit | 256 MiB | worker.rs:360 |
-| worker.self_proposal_queue_memory_limit | 64 MiB per partition | worker.rs:365 |
-| ingress.concurrent_api_requests_limit | unlimited | ingress.rs:267 |
-| ingestion_api.max_concurrent_streams | 1000 | ingress.rs:83 |
-| rocksdb_total_memory_size / memtable ratio | 2 GiB / 0.85 | common.rs:1620-1621 |
-| scheduler batch caps | 25 queues, 1000 items per decision (constants) | scheduler.rs:163-165 |
-| DRR QUANTUM / entry weights | 1 / new=2, resumed=1 (constants) | vqueue_state.rs:41; entry.rs:190 |
-
-## Summary table
-
-| Aspect | Restate (this commit) |
-|---|---|
-| Unit of admission | One vqueue entry (invocation) acquiring a compound permit: [exclusive-object lock] + [scope/limit-key concurrency counters] + [node-wide concurrency slot] + [optional start-rate token]. Queue identity = (partition key, scope, limit-key, exclusive?, service, object key for exclusive). HTTP ingress separately counts in-flight requests (semaphore). |
-| Weighted? | Mildly. DRR with per-entry weight 2 (new) vs 1 (resumed), constants, not configurable. Concurrency permits are flat 1 per invocation (no cost by size). Memory-by-bytes budget exists for in-flight journal data, but scheduler-time memory admission is `todo!()`. Internal log-append DRR weights cleaner records 10x. |
-| Queue or refuse | Invocations: queue (durable, RocksDB-backed inbox; no depth cap found). Ingress HTTP: refuse (429) over `concurrent_api_requests_limit`, default unlimited. Ingress->leader RPC: wait for memory (PushBack). PPM control: refuse (Lossy). Failed attempts with long backoff: yield back to queue (frees permits). |
-| Bounded wait | No scheduler-side wait deadline found; waiters are FIFO per resource. Wait is bounded only by invocation timeouts/caller deadlines (UNVERIFIED). Throttling waiters get an estimated retry time (observability, `ThrottlingAcquire::Blocked{estimated_retry_at}`). |
-| Per-tenant fairness | Yes: scope + 2-level limit-key give hierarchical concurrency caps via wildcard rules; each (scope, limit-key, service) is a separate DRR queue so tenants do not starve each other under node cap. Caveat: shared handlers of all VOs in a service share one queue. No per-tenant weights or rate limits (only concurrency). |
-| Maintenance separation | Per-partition dedicated thread/runtime; storage I/O on RocksDB executor with High/Low priority pools; flush/compaction slots partitioned per DB (log-server/metadata reserved); shared RocksDB memory budget + write rate limiter; cleaner flow cost x10 in the self-proposer DRR. Snapshot thread/pool: UNVERIFIED. |
-
-## Things I could not verify / caveats
-- Whether any queue-depth cap or inbox size limit exists outside grep hits (none found).
-- Exact run-time location of snapshot export and partition cleaner execution (only the cleaner's proposal-flow cost was read).
-- `congestion_control.rs` behaviour (default disabled).
-- Bifrost/log-server internals (not in scope).
-- Memory admission in scheduler is stubbed; docs describing it as active would be ahead of the code at this commit.
-
-
----
-
-# Appendix B: lance notes
+# Appendix A: lance notes
 
 # Lance / LanceDB scheduling and admission: source notes (extends cpu-research.md)
 
@@ -408,21 +291,15 @@ What the public client shows:
 
 ---
 
-# Appendix C: others notes
+# Appendix B: DataFusion, tokio, tower and Kubernetes notes
 
-# Admission control in other systems: notes for Omnigraph weighted admission
+# Admission control: notes for Omnigraph weighted admission
 
 Method: shallow clones under /tmp/r/<name>/src (HEAD at clone time, 2026-12-02). Paths below are relative to each clone.
 SHAs:
 - datafusion e53403f058b8a1dab4cb1570d389b1d4ae69c3b4
-- duckdb d1621457be7ef9bc09f6ee518d0b1cb3220be921
-- ClickHouse 9cb866e0e9a4943f3f20b19c93011a7b6dfca3a7
-- postgres dc168a83874fbf5cee4afb76a623e1349a539724
-- foundationdb fb585669c4dafb8085d038445ab296f240e08d9c
-- tigerbeetle 95e8ea13890517c59d61bac3d621cc304bc8582d
 - tokio bc38d827d2c0745120683e5e6a4e7fa2c4d32f98
 - tower df06d70dbea345facbffb5881fe8647f53bf424d
-- scylladb 2deed9f7a6ded90a546b644ce985cd36f94e1814
 Permalink form: https://github.com/<org>/<repo>/blob/<SHA>/<path>#L<n>.
 Source = read in the clone. Docs = fetched official doc. "UNVERIFIED" = not read in this run.
 
@@ -453,164 +330,6 @@ Source = read in the clone. Docs = fetched official doc. "UNVERIFIED" = not read
   fairness, no background-work separation. The embedder does all of that.
 - Lesson: a bytes pool with `try_grow` that refuses (never blocks) is a cheap primitive, and the caller
   chooses spill or fail. Fairness among consumers needs the pool to know the consumer set (`register`).
-
-## 2. DuckDB (source)
-
-- Threads: `threads` setting = "total background threads" (`src/include/duckdb/main/settings.hpp:2865`), global
-  only. `TaskScheduler::SetThreads` (`src/parallel/task_scheduler.cpp:423-437`). There are two pools,
-  `TaskSchedulerType {REGULAR, ASYNC}` (`src/include/duckdb/common/enums/task_scheduler_type.hpp:14`). The
-  `async_threads` setting is "tasks like I/O" (`settings.hpp:531-535`). Pool separation = CPU tasks vs I/O tasks,
-  not serving vs maintenance.
-- One scheduler per database instance. Each query/pipeline has a `ProducerToken` (`CreateProducer`,
-  task_scheduler.cpp:65). Tasks go into a moodycamel `ConcurrentQueue`. Workers dequeue with a
-  `ConsumerToken`. Consumers rotate to the next producer after 16 tasks
-  (`EXPLICIT_CONSUMER_CONSUMPTION_QUOTA_BEFORE_ROTATE = 16`, `src/parallel/task_scheduler_queue.cpp:20-23`).
-  So fairness between concurrent queries is approximate round-robin over producers. It is unweighted and not
-  per tenant.
-- A task returns `TASK_NOT_FINISHED` and is re-enqueued, so a long task yields between quanta
-  (task_scheduler.cpp:171-179, `SchedulerProcessPartialSetting`, :155-158). That is cooperative time slicing.
-- Admission: none for queries. Grep for `max_concurrent|concurrent_queries|max_queries` in `src/` returned
-  nothing (verified absent). Queries start immediately. The only concurrency limit is the worker count.
-- Memory: `max_memory`/`memory_limit` (`settings.hpp:2303`) defaults from system RAM, cgroup-aware
-  (`src/main/config.cpp:812-823`). `BufferPool::EvictBlocks` (`src/storage/buffer/buffer_pool.cpp:419-472`)
-  unloads (spills) evictable blocks until under the limit. If it cannot, `OutOfMemoryException`
-  (buffer_pool.cpp:587,598). So: refuse, after eviction/spill, never wait.
-- Lesson: no admission. Tasks are the unit of CPU. Fairness comes from per-query queues plus
-  rotation. Memory is a spill-then-fail pool.
-
-## 3. ClickHouse (source, richest design)
-
-Query count (unit = query):
-- `ProcessList::insert` (`src/Interpreters/ProcessList.cpp:195-330`). Server `max_concurrent_queries`
-  (`src/Core/ServerSettings.cpp:575`), plus `max_concurrent_insert_queries` (:590) and
-  `max_concurrent_select_queries` (:600). Flat count, not weighted.
-- Queue vs refuse: when the server limit is reached, wait on a condvar for `queue_max_wait_ms`
-  (`Settings.cpp:570`, default 0), then throw `TOO_MANY_SIMULTANEOUS_QUERIES` (ProcessList.cpp:250-259).
-  Default 0 = refuse at once. The wait is bounded. The per-user and all-users checks always refuse and never
-  queue (:295-330).
-- `max_concurrent_queries_for_user` / `_for_all_users` (`Settings.cpp:2958`, ProcessList.cpp:295-330): per-user
-  count caps with immediate reject. This is the per-tenant control. It is a cap, not a share.
-- Exempt queries (`is_unlimited_query`, :195) so operators can still get in. Comment at :277-293 describes
-  keeping headroom for DBAs.
-
-CPU threads (unit = thread slot, weighted by per-query demand):
-- `max_threads` = per-query thread request (`Settings.cpp:431`). Server-wide `ConcurrencyControl`
-  (`src/Common/ConcurrencyControl.{h,cpp}`) hands out CPU slots, capped by
-  `concurrent_threads_soft_limit_num` or `_ratio_to_cores` (`Context.cpp:3178-3190`). Slot lifecycle
-  free -> granted -> acquired (`ConcurrencyControl.h:21-24`).
-- `allocate(min, max)` grants exactly `min` slots unconditionally, then fills toward `max` from free capacity
-  (.h:26-31). Every query therefore keeps at least its min (one thread), which prevents starvation.
-  Because `min` is unconditional, the "round_robin" scheduler can oversubscribe (.h:49-51).
-- Three schedulers (.h:46-59): `round_robin`; `fair_round_robin` (min slots are non-competing, so no
-  oversubscription); `max_min_fair` (a released slot goes to the allocation with the fewest slots).
-  Default `concurrent_threads_scheduler = max_min_fair` (`ServerSettings.cpp:1084`). So this is max-min fairness
-  across queries, with the ceiling as a mutable demand signal (`setMax`).
-- Non-blocking: nothing waits. A query that gets fewer slots runs with fewer threads
-  ("delayed" counters, ConcurrencyControl.cpp:44-57).
-
-Workload scheduling (`CREATE WORKLOAD` / `CREATE RESOURCE`; `src/Common/Scheduler/`):
-- Per-workload settings (`WorkloadSettings.h:20-75`): `weight`, `priority`, `precedence` among siblings;
-  `max_bytes_per_second`, `max_cpus`, `max_queries_per_second`; `max_io_requests`, `max_bytes_inflight`,
-  `max_concurrent_threads`, `max_concurrent_queries`, `max_waiting_queries`, `max_memory`,
-  `max_memory_before_spill` (soft spill threshold) and `scheduler = fifo|fair|las|priority`.
-- Time-shared nodes: `FairPolicy`, `PriorityPolicy`, `SemaphoreConstraint`, `ThrottlerConstraint`
-  (`Nodes/TimeShared/`). Space-shared nodes (memory): `FairAllocation`, `PrecedenceAllocation`,
-  `AllocationLimit`, `AllocationQueue` (`Nodes/SpaceShared/`).
-- Admission: `ProcessList` takes a `QuerySlot` and a `MemoryReservation` through the workload classifier
-  (ProcessList.cpp:200-245), both under one deadline `workload_admission_timeout_ms`
-  (`Settings.cpp:9436`; 0 = unbounded; `max_waiting_queries` rejects at once when the wait queue is full).
-  Memory admission uses `reserve_memory` and `min_bytes_to_spill`. A memory admission can evict (kill)
-  other queries (ProcessList.cpp:201-203). The code comments say a combined slot-plus-memory admission is
-  planned, because the two sequential waits can reserve memory for a query that is then rejected.
-- Per-query `workload` and `weight` settings (`Settings.cpp:9409-9415`). Weight applies only under the `fair`
-  scheduler. Default scheduler is `fifo`.
-- CPU preemption: `CPULeaseAllocation.h:28-31` shows quantum 10 ms and a 1 s preemption timeout after which a
-  preempted thread must exit. CPU is leased in quanta and can be taken back.
-
-Background vs serving:
-- Separate pools. `background_pool_size = 16` (`ServerSettings.cpp:1093`) and
-  `background_merges_mutations_concurrency_ratio = 2` (:1118; "possible because background operations could be
-  suspended and postponed ... to give small merges more execution priority"). Also `background_move_pool_size`
-  (:1140), `background_schedule_pool_size` (:1144).
-- `MergeTreeBackgroundExecutor` (`src/Storages/MergeTree/MergeTreeBackgroundExecutor.h:296`) picks round-robin
-  or priority queue (.h:106-162, 284-287). Tasks are stepwise and can be suspended.
-- `merge_workload` and `mutation_workload` (`ServerSettings.cpp:1341,1347`) put merges and mutations into a
-  workload, so they are weighted against queries by the same scheduler.
-- Memory: `max_server_memory_usage` (:449) is a global tracker (a hard stop, throw
-  `MEMORY_LIMIT_EXCEEDED`). With workloads, a `MEMORY RESERVATION` resource can make it an admission
-  budget (:1385).
-- Lesson: three layers. (1) flat count, queue with bounded wait or reject. (2) a CPU slot allocator with
-  guaranteed min and max-min fairness. (3) optional hierarchical weighted workloads, with one deadline for the
-  combined wait. Background work gets its own pool and its own workload name.
-
-## 4. PostgreSQL (source)
-
-- `max_connections` is a hard slot count. A new backend past it gets "sorry, too many clients already"
-  (`src/backend/storage/lmgr/proc.c:459`, `src/backend/tcop/backend_startup.c:357`). Refuse, no queue
-  (poolers like PgBouncer queue outside the server). Unit = connection.
-- Vacuum cost budget (unit = abstract cost points): `vacuum_cost_page_hit/miss/dirty`,
-  `vacuum_cost_limit`, `vacuum_cost_delay` (`guc_parameters.dat:3356-3389`). `vacuum_delay_point`
-  (`src/backend/commands/vacuum.c:2504-2580`) accumulates `VacuumCostBalance`. At `>= vacuum_cost_limit` it
-  sleeps `vacuum_cost_delay * balance/limit`, capped at 4x delay (:2567-2576). The delay is not applied while
-  locks are held (:2513). So maintenance throttles itself, in-process, by cost.
-- Autovacuum shares one budget: `AutoVacuumUpdateCostLimit`
-  (`src/backend/postmaster/autovacuum.c:1746-1781`) sets each worker's limit to
-  `cost_limit / nworkers_for_balance`. More workers do not mean more total I/O. Workers with per-table
-  cost storage params are excluded from balancing (:1767). `autovacuum_max_workers` bounds the count
-  (`guc_parameters.dat:173`). Autovacuum has its own, separate cost parameters (`:207,217`).
-- Parallel workers (unit = worker process, best effort): `RegisterDynamicBackgroundWorker`
-  (`bgworker.c:1085-1110`) counts `parallel_register_count - parallel_terminate_count` and returns false
-  when `>= max_parallel_workers`. It never waits. `LaunchParallelWorkers`
-  (`src/backend/access/transam/parallel.c:579-648`) counts the successes into `nworkers_launched`. After the
-  first failure it skips the rest. The leader proceeds with fewer. For index builds
-  (`nbtsort.c:1586-1587`), zero launched means a serial build. So the request is a maximum, the grant is a
-  minimum-viable best effort, and zero is legal.
-- Planner side: `plan_create_index_workers` (`src/backend/optimizer/plan/planner.c:7274-7392`) caps by
-  `max_parallel_maintenance_workers` (:7363) and trims workers until each participant has at least 32 MB of
-  `maintenance_work_mem` (:7381-7392).
-- Memory is per operation, not pooled. `work_mem` is per sort/hash node. `maintenance_work_mem` (default
-  64 MB, `guc_parameters.dat:1978`) is for VACUUM and CREATE INDEX. A query's use is the sum over its nodes. So
-  there is no admission against total memory (a well-known weakness). `autovacuum_work_mem` overrides for
-  autovacuum (:286).
-- Lesson: maintenance gets its own knobs (memory, cost budget, worker count) separate from serving, and
-  a shared total cost budget is divided among active workers. Parallel grants are best-effort.
-
-## 5. FoundationDB and TigerBeetle
-
-FoundationDB (source)
-- Unit = transaction start (GRV request, weighted by `transactionCount`). Three priorities: system
-  (IMMEDIATE), default, batch. Three queues in the GRV proxy (`fdbserver/grvproxy/GrvProxyServer.cpp:1001-1003`).
-- Release order: system queue, then default, then batch (:1086-1091). System ignores the rate limits. Batch is
-  gated by `batchRateInfo.canStart`, default and batch by `normalRateInfo.canStart` (:1099-1104).
-- Ratekeeper computes two TPS limits, `normalLimits` and `batchLimits`
-  (`fdbserver/ratekeeper/Ratekeeper.cpp:549-560`, replies :380-381). The batch limit uses lower targets:
-  `TARGET_BYTES_PER_STORAGE_SERVER_BATCH = 750e6` vs `1000e6` for default (`fdbserver/core/ServerKnobs.cpp:1085,1089`).
-  So batch is throttled first as storage queues grow, by design.
-- Refusal (never silent queueing forever): batch requests are rejected at enqueue with
-  `batch_transaction_throttled` when the batch rate is `<= 1/#proxies` (GrvProxyServer.cpp:673-677). Queue cap
-  `START_TRANSACTION_MAX_QUEUE_SIZE = 1e6` (ServerKnobs.cpp:860): over it, a new batch request is dropped. A new
-  default request drops a queued batch request. A new system request drops batch first, then default
-  (:600-633). Dropped requests get `grv_proxy_memory_limit_exceeded` (:511). Clients can set
-  `maxGrvQueueDelayMS` and get `transaction_grv_queue_rejected` when the estimated queue delay exceeds it
-  (:545-577). That is a client-chosen bounded wait.
-- Per-tenant fairness: transaction tags. `TagThrottler` (`ratekeeper/TagThrottler.{h,cpp}`) keeps manual
-  and auto throttles per tag and priority (`RkTagThrottleCollection`). Rates go to clients. Error
-  `tag_throttled` (`flow/include/flow/error_definitions.h:132`). Auto-throttling picks the busiest tags on
-  overloaded storage servers (TagThrottler.cpp:149-150). Enforcement detail (client-side delay) UNVERIFIED in depth.
-- Separation: the control signal is storage and log queue depth, so background work (data movement,
-  backup/batch jobs) is expected to use batch priority.
-
-TigerBeetle (source, brief)
-- Static capacity in comptime config. `clients_max` (`src/config.zig:154,228`: 64 default),
-  `pipeline_prepare_queue_max = 8` (:155). `pipeline_request_queue_max = (clients_max + 1) - prepare_queue_max`
-  (`src/constants.zig:260`). Each client has one request in flight, so the queue cannot exceed client count
-  (`src/vsr/replica.zig:12156-12172`; the comment says the request queue "guards against clients starving one
-  another").
-- Back-pressure: a fixed ring buffer. Beyond the limit, requests are not accepted. Clients are evicted
-  with an eviction message (`replica.zig:6049-6081`). Unit = a batch of operations in one message. No weights,
-  no per-tenant share. Maintenance (LSM compaction) is interleaved on a fixed per-op schedule and not a
-  competing pool.
-- Lesson: capacity is a compile-time constant, so there is no overload path to design.
 
 ## 6. Tokio and tower (source)
 
@@ -646,68 +365,13 @@ TigerBeetle (source, brief)
   quota/period (`cpu.max`), a cap that throttles even when the machine is idle.
 - Lesson for an in-process "reserved share for serving": use the request model (a floor plus work
   conservation: idle share is borrowable, taken back under contention), not the limit model (a fixed cap
-  that wastes idle capacity and adds tail latency through throttling). ClickHouse's `min` slots plus
-  `max_min_fair` and Scylla's shares are in-process versions of the request model.
-
-## 8. Scylla and Elasticsearch
-
-ScyllaDB (source)
-- Seastar scheduling groups with shares, created in `main.cc:1042-1048,1314-1326`: `statement` 1000 (in a user
-  supergroup), `compaction` 1000, `memtable` 1000, `commitlog` 1000, `gossip` 1000, `maintenance` 200 and
-  `streaming` 200 (under a maintenance supergroup), `maintenance_compaction` 200, `memtable_to_cache` 200,
-  `background_reclaim` 50. The unit is CPU time share per shard. It is work-conserving, as in the k8s request model.
-- Backlog controller (`backlog_controller.hh`): "Goal is to consume the backlog as fast as we can, but not so
-  fast that we steal all the CPU from incoming requests" and keep the backlog's first derivative near 0. It
-  is a piecewise-linear map from backlog to shares. `compaction_controller` points:
-  `{0 -> 50, 1.5 -> 100, 30 -> max shares}` (:128-146). `flush_controller` maps dirty-memory fraction to
-  shares `{0->0, soft->10, mid->200, hard->1000}` (:116-126). The controller runs on a timer (`adjust`).
-  So background share is derived from a measured debt, not set statically. A static override exists (`_static_shares`).
-- Load shedding: `max_concurrent_requests_per_shard` (`db/config.cc:1649`, default unlimited). Past it,
-  requests are shed. Alternator returns `request_limit_exceeded` (`alternator/server.cc:795-800`). Flat count,
-  refuse.
-- UNVERIFIED: per-service-level shares (workload prioritization) and `reader_concurrency_semaphore`
-  (memory and count admission with timeouts). The files were not found in this partial tree.
-
-Elasticsearch (docs: https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/thread-pool-settings)
-- Fixed pools with bounded queues reject when full ("If a bounded queue is full then it will reject further
-  work", i.e. `es_rejected_execution_exception`, HTTP 429). Unit = task (a shard-level request).
-  `search`: size `int(procs*3/2)+1`, queue `1000*size`. `write`: size = procs, queue `max(10000, procs*750)`.
-  `get` queue 1000. `analyze`: 1 thread, queue 16. `search_throttled`: 1 thread, queue 100.
-- Scaling pools have unbounded queues (merge, flush, refresh, snapshot). `merge` max threads = procs.
-  `force_merge`: fixed, size `max(1, procs/8)`, queue unbounded.
-- Flat, not weighted. No per-tenant fairness in the pool (index-level or tenant-level limits are elsewhere,
-  UNVERIFIED). Maintenance is separate pools (merge, flush, force_merge, snapshot), so it cannot take
-  search threads, but it shares CPU and I/O at the OS level.
-
-## Cross-cutting observations for Omnigraph
-
-1. Weighted unit choice: permits proportional to cost (bytes or a cost estimate) gives a weighted
-   semaphore (tokio `acquire_many`; ClickHouse `reserve_memory`; FDB `transactionCount`). Flat counts are the
-   common default, but memory-style weighted admission is where the systems that care about overload end up.
-2. Refuse vs wait: the mature designs bound the wait (ClickHouse `queue_max_wait_ms`,
-   `workload_admission_timeout_ms`, `max_waiting_queries`; FDB `maxGrvQueueDelayMS`) and refuse on queue
-   cap with priority-aware dropping (FDB drops batch before default before system). Pure unbounded wait is
-   the failure mode in `tower::ConcurrencyLimit` and `spawn_blocking`.
-3. Guaranteed minimum: ClickHouse always grants `min` slots (starvation-free) and offers a no-oversubscription
-   variant. Postgres parallel grants can be zero and the work still proceeds serially. Both avoid deadlock
-   by making the extra capacity optional.
-4. Background work: separate pool or group with a derived or divided budget (Postgres cost budget split among
-   workers; Scylla backlog controller; ClickHouse merge pools plus `merge_workload`; FDB batch priority).
-   Static caps alone (ES pools, `background_pool_size`) are the weakest form.
-5. Per-tenant fairness appears only in ClickHouse (per-user caps, workloads), FDB (tag throttling), and
-   Scylla (UNVERIFIED service levels). DataFusion, DuckDB, Postgres, tokio and ES have none inside the engine.
+  that wastes idle capacity and adds tail latency through throttling). Minimum-slot guarantees with
+  fair sharing of the rest, and CPU shares, are in-process versions of the request model.
 
 ## Summary table
 
 | system | unit | weighted | queue / refuse (+ bounded wait) | per-tenant fairness | maintenance separation |
 |---|---|---|---|---|---|
 | DataFusion | bytes (MemoryReservation); partitions per query (plan-time) | bytes only; no query weights | refuse (`try_grow` error, caller spills or fails); no queue, no query admission (verified absent) | none; FairSpill is among spillable operators only | none; embedder's job |
-| DuckDB | task (CPU quantum); bytes for memory | no (round-robin over per-query producers, rotate every 16 tasks) | no admission (verified absent); memory: spill then OOM error | none (per query only) | REGULAR vs ASYNC (I/O) pools; no maintenance class |
-| ClickHouse | query; CPU thread slot; bytes (reservation) | yes: workload weight/priority, fair scheduler, `weight` per query, memory reservation | queue with bounded wait (`queue_max_wait_ms`, `workload_admission_timeout_ms`), else `TOO_MANY_SIMULTANEOUS_QUERIES`; `max_waiting_queries` | yes: `max_concurrent_queries_for_user`, workloads, max-min fair slots | yes: `background_pool_size`, merge ratio, `merge_workload`/`mutation_workload` |
-| Postgres | connection; worker process; cost points (vacuum); memory per node | cost points for vacuum, divided by active workers | connections: refuse; parallel workers: best-effort fewer or zero, never wait; vacuum: sleeps | none in engine (pooler/roles outside) | yes: autovacuum workers + shared cost budget, `maintenance_work_mem`, `max_parallel_maintenance_workers` |
-| FoundationDB | transaction start (by `transactionCount`) | priority classes + rate per class; tag rates | queue per priority, reject: `batch_transaction_throttled`, `grv_proxy_memory_limit_exceeded`, `transaction_grv_queue_rejected` (client `maxGrvQueueDelayMS`) | yes: tag throttling (manual and auto), `tag_throttled` (enforcement detail UNVERIFIED) | via batch priority, throttled first (lower storage/log targets) |
-| TigerBeetle | client request batch | no | fixed ring buffer at comptime capacity; evict beyond | per-client single in-flight request | compaction scheduled inline, not a competing pool |
 | tokio / tower | permit (any n) / request / blocking task | yes: `acquire_many` (fair FIFO) / flat | semaphore: FIFO wait, no timeout built in; `load_shed`: refuse; `spawn_blocking`: unbounded queue | none | separate runtimes/pools by convention |
 | Kubernetes | CPU millicores | requests = weights; limits = quota | limits throttle (no queue/refuse) | per container/namespace | requests give guaranteed floor |
-| Scylla | CPU shares per scheduling group; request count | yes: shares, backlog-derived | `max_concurrent_requests_per_shard` sheds (refuse) | service-level shares UNVERIFIED | yes: compaction/streaming/maintenance groups + backlog controller |
-| Elasticsearch | task per thread pool | no | bounded queues, 429 rejection; scaling pools unbounded | none in pool (UNVERIFIED elsewhere) | separate pools: merge, flush, force_merge, snapshot |
