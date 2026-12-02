@@ -1,0 +1,25 @@
+Each rule below was broken locally, the named tests run, and the change reverted (git diff clean after).
+cargo test -p omnigraph-server --lib workload  /  --lib recorded_operations  /  --test operation_routes a_recorded_optimize
+
+M1 remove the head-only rule (is_head = true)
+   FAILED workload::tests::a_light_bulk_waiter_does_not_pass_a_heavy_head
+M2 remove the hold-back for the queue head (reserved = 0)
+   FAILED workload::tests::sustained_serving_load_cannot_starve_the_bulk_queue
+M3 remove the unlimited short-circuit in compute_within
+   FAILED workload::tests::with_no_limits_bulk_work_is_admitted_at_once_through_no_queue
+M4 derive the bulk share with ceil (the old rule; a budget of one gives bulk the whole budget)
+   FAILED workload::tests::a_budget_of_one_admits_no_bulk_work_unless_it_is_set
+   FAILED workload::tests::bulk_weight_is_capped_and_serving_keeps_the_remainder
+R1 a refused run ends Cancelled instead of Failed
+   FAILED recorded_operations::tests::a_run_refused_its_weight_ends_failed_with_the_stable_prefix
+   FAILED recorded_operations::tests::a_run_under_a_budget_of_one_is_refused_at_once_naming_the_setting
+R2 drop the [bulk_compute_unavailable] prefix
+   FAILED recorded_operations::tests::a_run_refused_its_weight_ends_failed_with_the_stable_prefix
+R3 ignore a cancel while the run is queued
+   FAILED recorded_operations::tests::a_cancel_while_queued_ends_the_run_cancelled_with_its_reason
+R4 take the select without `biased` (a pending cancel no longer wins)
+   FAILED recorded_operations::tests::a_cancel_while_queued_ends_the_run_cancelled_with_its_reason
+R5 remove the weight from the run (ComputeWeight::NONE)
+   (unit tests pass: they call take_run_weight directly)
+   FAILED operation_routes::a_recorded_optimize_holds_bulk_weight_while_it_runs_and_releases_it
+   FAILED operation_routes::a_recorded_optimize_refused_its_weight_ends_failed_and_a_new_id_is_accepted
