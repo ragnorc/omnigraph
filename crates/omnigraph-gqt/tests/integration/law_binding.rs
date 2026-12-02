@@ -54,7 +54,7 @@ use omnigraph_compiler::arbitrary::args::{
 };
 use omnigraph_gqt::Answers;
 use omnigraph_gqt::formal::{self, BindingVerdict, FormalAnswer};
-use omnigraph_gqt_core::{EngineRefusal, ReferenceRefusal, canonical_json};
+use omnigraph_gqt_core::{EngineRefusal, ReferenceRefusal};
 
 /// The values drawn inside each shape: the gate draws each shape's first
 /// value, which the seed rows hold; the nightly twin draws four, which is
@@ -200,34 +200,13 @@ fn binds_another_value(reader: &str) -> String {
     format!("{reader} binds another value")
 }
 
-/// A reader's rows as a bag in which a number keeps its kind. The row
-/// comparison of a read takes `2` and `2.0` as one number, which is right
-/// for a column and wrong for a parameter: an `I64` that holds the float
-/// 2.0 is not bound as the table binds it, and a `limit` or a division
-/// shows it.
+/// A reader's rows as a bag compared exactly ([`formal::exact_row`]): a
+/// number keeps its kind and every bit. The corpus's row comparison takes
+/// `2` and `2.0` as one number and `-0.0` as `0.0`, which is right for a
+/// column and wrong for a parameter: an `I64` that holds the float 2.0, or
+/// an `F64` that lost its sign, is not bound as the table binds it.
 fn kinded_rows(rows: &[serde_json::Value]) -> Vec<String> {
-    use serde_json::Value;
-    fn kinded(value: &Value) -> Value {
-        match value {
-            Value::Number(number) => Value::String(format!(
-                "{} {}",
-                if number.is_f64() { "float" } else { "integer" },
-                canonical_json(value)
-            )),
-            Value::Array(items) => Value::Array(items.iter().map(kinded).collect()),
-            Value::Object(fields) => Value::Object(
-                fields
-                    .iter()
-                    .map(|(name, value)| (name.clone(), kinded(value)))
-                    .collect(),
-            ),
-            other => other.clone(),
-        }
-    }
-    let mut rows: Vec<String> = rows
-        .iter()
-        .map(|row| canonical_json(&kinded(row)))
-        .collect();
+    let mut rows: Vec<String> = rows.iter().map(formal::exact_row).collect();
     rows.sort_unstable();
     rows
 }
