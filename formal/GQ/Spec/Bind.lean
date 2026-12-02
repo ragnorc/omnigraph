@@ -16,7 +16,7 @@ it decides whether an argument binds.
 | `String` | a String |
 | `Bool` | a Bool |
 | `I32`, `I64`, `U32`, `U64` | an integer in the type's range, or a finite float with no fractional part in that range |
-| `F32` | an integer or a finite float whose nearest binary32 is finite |
+| `F32` | an integer or a finite float whose nearest binary32 is finite; it binds as that binary32, rounded once from the written value |
 | `F64` | an integer or a finite float |
 | `Date` | a Date literal whose spelling is a date |
 | `DateTime` | a DateTime literal whose spelling is an instant, to the millisecond |
@@ -107,7 +107,8 @@ def Shape.bind (kernels : Kernels) : Shape → Literal → Except Error (Option 
   | .integer lo hi, .integer i => pure (if lo ≤ i ∧ i ≤ hi then some (.int i) else none)
   | .wholeFloat lo hi, .float bits =>
     pure ((Bits.whole? bits).bind fun i => if lo ≤ i ∧ i ≤ hi then some (.int i) else none)
-  | .number width, .integer i => do finiteAt kernels width (← kernels.floatOfInt false i)
+  | .number width, .integer i => do
+    finiteAt kernels width (← kernels.floatOfInt (width == .single) i)
   | .number width, .float bits =>
     if Bits.isFinite bits then finiteAt kernels width bits else pure none
   | .date, .date (some days) => pure (some (.date days))

@@ -110,14 +110,20 @@ def ExprType.intRange : ExprType → Int × Int
 
 /-! ### Literals -/
 
-/-- A literal's atom. `floats` says the literal is written where floats are
-held (a float scalar, a list of floats, a vector): an integer written there
-is that float. -/
-def Literal.atom (kernels : Kernels) (floats : Bool) : Literal → Except Error Atom
+/-- A literal's atom. `floats` is the width of the floats held where the
+literal is written (a float scalar, a list of floats, a vector), none
+elsewhere: an integer written there is that float and a float is held at that
+width, each rounded once from its written value. -/
+def Literal.atom (kernels : Kernels) (floats : Option FloatWidth) : Literal → Except Error Atom
   | .null => pure .null
   | .string s => pure (.str s)
-  | .integer i => if floats then do pure (.float (← kernels.floatOfInt false i)) else pure (.int i)
-  | .float bits => pure (.float bits)
+  | .integer i =>
+    match floats with
+    | some width => do pure (.float (← kernels.floatOfInt (width == .single) i))
+    | none => pure (.int i)
+  | .float bits =>
+    if floats == some .single then do pure (.float (← kernels.floatToSingle bits))
+    else pure (.float bits)
   | .bool b => pure (.bool b)
   | .date (some days) => pure (.date days)
   | .dateTime (some millis) => pure (.dateTime millis)
@@ -126,7 +132,7 @@ def Literal.atom (kernels : Kernels) (floats : Bool) : Literal → Except Error 
   | .list _ => unsupported "a list literal that holds a list"
 
 def literalValue (kernels : Kernels) (lit : Literal) (ty : ExprType) : Except Error Value :=
-  let floats := ty.floatElements?.isSome
+  let floats := ty.floatElements?
   match lit with
   | .list items => do pure (.list (← mapExcept (Literal.atom kernels floats) items))
   | other => do pure (.atom (← other.atom kernels floats))
