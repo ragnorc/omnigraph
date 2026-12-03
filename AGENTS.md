@@ -85,6 +85,10 @@ Workspace members live under `crates/`, plus `skills/` and
   `.cargo/config.toml` for every build; the workspace test gate excludes the
   crate by name), `omnigraph-bench` (benchmark harness).
 
+`formal/` is a Lean 4 package, not a Cargo member: a specification of the
+core IR, proofs over it, and the evaluator the engine-versus-reference law
+uses as a third answer ([formal/README.md](formal/README.md)).
+
 See [architecture](docs/dev/architecture.md) for the current component and
 authority model.
 
@@ -99,6 +103,7 @@ authority model.
 | Review architectural rules | [Invariants](docs/dev/invariants.md) |
 | Align with Lance | [Lance guide](docs/dev/lance.md) and [compatibility fences](docs/dev/lance-fences.md) |
 | Find test ownership | [Testing guide](docs/dev/testing.md) and [test ownership](docs/dev/test-ownership.md) |
+| Prove a law of the core IR, or change the core IR | [The Lean specification](formal/README.md) |
 | Keep builds warm across features and worktrees | [Local builds](docs/dev/local-builds.md) |
 | Understand atomic writes and crashes | [Write path](docs/dev/writes.md) and [recovery](docs/dev/recovery.md) |
 | Understand query execution | [Execution](docs/dev/execution.md) |

@@ -246,7 +246,7 @@ fn cmp_values(a: &Value, b: &Value) -> Ordering {
 /// A catalog no graph accepted (a parsed schema) has none yet; its types take
 /// the ids accepting it would allocate, within a kind in name order, so a
 /// reference interpreted over it orders as the accepted graph's does.
-fn type_orders(catalog: &Catalog) -> HashMap<(bool, String), u64> {
+pub fn type_orders(catalog: &Catalog) -> HashMap<(bool, String), u64> {
     let mut orders = HashMap::new();
     for (edge, names) in [
         (false, catalog.node_types.keys().collect::<Vec<_>>()),
@@ -366,6 +366,44 @@ impl Graph {
         Ok(graph)
     }
 
+    /// Every entity of node (`edge` false) or edge type `type_name`, in
+    /// export order, as the interpreter reads it: its id, an edge's endpoint
+    /// ids, and each property it carries at its declared type. This is the
+    /// snapshot a second reader of the core IR is given, so that both read
+    /// one export one way.
+    pub fn rows(&self, catalog: &Catalog, edge: bool, type_name: &str) -> Vec<StoredRow<'_>> {
+        let (entities, declared) = if edge {
+            (
+                self.edges.get(type_name),
+                catalog.edge_types.get(type_name).map(|t| &t.properties),
+            )
+        } else {
+            (
+                self.nodes.get(type_name),
+                catalog.node_types.get(type_name).map(|t| &t.properties),
+            )
+        };
+        entities
+            .into_iter()
+            .flatten()
+            .map(|entity| StoredRow {
+                id: &entity.id,
+                ends: entity
+                    .ends
+                    .as_ref()
+                    .map(|(src, dst)| (src.as_str(), dst.as_str())),
+                properties: entity
+                    .props
+                    .iter()
+                    .map(|(name, json)| {
+                        let scalar = declared.and_then(|p| p.get(name)).map(|p| p.scalar);
+                        (name.as_str(), typed(Value::from_json(json), scalar))
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
     fn entity(&self, edge: bool, type_name: &str, id: &str) -> Option<&Entity> {
         let position = *self
             .positions
@@ -382,6 +420,15 @@ impl Graph {
     fn edge(&self, type_name: &str, id: &str) -> Option<&Entity> {
         self.entity(true, type_name, id)
     }
+}
+
+/// One stored entity ([`Graph::rows`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredRow<'g> {
+    pub id: &'g str,
+    /// An edge's endpoint ids.
+    pub ends: Option<(&'g str, &'g str)>,
+    pub properties: Vec<(&'g str, Value)>,
 }
 
 type Row = Vec<(String, Value)>;
@@ -494,6 +541,23 @@ impl<'a> Interpreter<'a> {
             .map(|row| self.render(row, &read.result))
             .collect();
         Ok((rows, rel.ordered))
+    }
+
+    /// Rows of `result`'s columns, each its cells in column order, rendered
+    /// as [`Interpreter::run`] renders its own: the one rendering every
+    /// reader of the core IR is compared through.
+    pub fn render_rows(&self, rows: &[Vec<Value>], result: &RelTy) -> Vec<Json> {
+        rows.iter()
+            .map(|cells| {
+                let row: Row = result
+                    .cols
+                    .iter()
+                    .map(|col| col.name.clone())
+                    .zip(cells.iter().cloned())
+                    .collect();
+                self.render(&row, result)
+            })
+            .collect()
     }
 
     fn render(&self, row: &Row, result: &RelTy) -> Json {
@@ -1804,9 +1868,12 @@ fn finite_distance(d: f64) -> R<f64> {
 /// two spellings of one instant are one value and compare as one. `None`
 /// for a string that names no instant, or a year outside `0..=9999`.
 pub(crate) fn canonical_datetime(s: &str) -> Option<String> {
-    let millis = datetime_literal_millis(s).ok()?;
-    let (days, of_day) = (millis.div_euclid(86_400_000), millis.rem_euclid(86_400_000));
-    // Days since 1970-01-01 to the civil date (H. Hinnant's algorithm).
+    datetime_text(datetime_literal_millis(s).ok()?)
+}
+
+/// The civil date of a day count since 1970-01-01 (H. Hinnant's algorithm);
+/// `None` for a year outside `0..=9999`.
+fn civil_date(days: i64) -> Option<(i64, i64, i64)> {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -1816,9 +1883,21 @@ pub(crate) fn canonical_datetime(s: &str) -> Option<String> {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    if !(0..=9999).contains(&year) {
-        return None;
-    }
+    (0..=9999).contains(&year).then_some((year, month, day))
+}
+
+/// A `Date` as the engine renders it, `YYYY-MM-DD`, from its day count since
+/// 1970-01-01.
+pub fn date_text(days: i64) -> Option<String> {
+    let (year, month, day) = civil_date(days)?;
+    Some(format!("{year:04}-{month:02}-{day:02}"))
+}
+
+/// A `DateTime` as the engine renders it, from its milliseconds since
+/// 1970-01-01T00:00:00 UTC ([`canonical_datetime`]'s spelling).
+pub fn datetime_text(millis: i64) -> Option<String> {
+    let (days, of_day) = (millis.div_euclid(86_400_000), millis.rem_euclid(86_400_000));
+    let (year, month, day) = civil_date(days)?;
     let (hour, minute, second, ms) = (
         of_day / 3_600_000,
         of_day / 60_000 % 60,

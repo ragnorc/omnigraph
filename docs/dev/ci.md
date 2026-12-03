@@ -155,6 +155,24 @@ altering one fails `Check Workflow Action Pins` and this job. The 120-minute
 budget covers a cold predecessor cache, two source builds of about 25 minutes
 each, then the current tree's test targets.
 
+`Formal` (`formal.yml`) owns the Lean specification of the core IR
+(`formal/`). `Lean Proofs` builds the package with `lake build --wfail`,
+which checks every proof and runs the library's audit, and compares the
+schema the built oracle prints with `formal/wire-schema.json`; it builds
+without a cache, because the audit reads the directory and a cold build
+takes seconds. `Lean Oracle Law` builds the oracle and runs the
+engine-versus-reference laws, the binding law and the `formal_` tests with
+`OMNIGRAPH_FORMAL_ORACLE` set and `OMNIGRAPH_FORMAL_REQUIRE=1`, so a law that
+reaches no Lean verdict fails, and so does a pinned binding table that is not
+the one the Lean rule derives. The workflow runs on a pull request or a push
+to `main` that touches `formal/**`, `crates/**`, the Cargo manifests, the
+toolchain pin, `.cargo/**` or the workflow itself. It is not a required
+context and has no `merge_group` trigger. Observed on 2026-12-01, with no
+Rust cache to read: `Lean Proofs` 31 s, of which the Lean build is about
+10 s; `Lean Oracle Law` 27 min 40 s, of which 25 min 51 s is the cold build
+of the GQT test binary and 13 s the laws. Its 90-minute budget covers that
+build three times over.
+
 `Cross-Version Comparison` (`cross_version` in `ci.yml`) runs wherever
 `run_gqt` is true and blocks `main` through `CI Gate`. It builds the GQT runner
 of `GQ_2_SOURCE_COMMIT`, the merge base with `main` that the GQ 3 break

@@ -41,6 +41,22 @@
 //! arms swapped with their weights (the fusion is invariant under
 //! permuting its arms).
 //!
+//! Where a Lean oracle is configured (`OMNIGRAPH_FORMAL_ORACLE`, the
+//! executable `formal/` builds), the Lean specification of the core answers
+//! every judged read too, from the compiler's export of the same term, and
+//! its answer must equal the reference's under the same rule. A read the
+//! specification does not evaluate yet (a ranking, a registry row its
+//! executable has no kernel for) is counted apart, never as agreement, and
+//! the law fails when too few reads reach a Lean verdict.
+//!
+//! The arguments a read is generated with are of its declared types. Each
+//! read is judged once more with one argument replaced by a case of the
+//! binding law's catalogue (`arbitrary::args`: a value of another kind or
+//! form, no argument, an undeclared one, the clock's name), against the
+//! binding table that law pins (`law_binding.rs`): every reader refuses the
+//! input where the table does, however the read uses the parameter, and
+//! where the table accepts, the read is judged as any other.
+//!
 //! A failure prints the shrunk read, the schema, the graph and both
 //! answers. Seeds are deterministic; a failing case's seed is written to
 //! `tests/regressions/law_engine_reference.txt`, which every run replays
@@ -48,11 +64,13 @@
 
 use std::sync::Arc;
 
+use super::law_binding::{Pinned, verdicts};
 use omnigraph::Session;
 use omnigraph::db::Omnigraph;
 use omnigraph::loader::LoadMode;
 use omnigraph::settings::{SessionSettings, Traversal};
 use omnigraph_compiler::ParamMap;
+use omnigraph_compiler::arbitrary::args::{ArgCase, Declaration};
 use omnigraph_compiler::arbitrary::{
     Choices, GenGraph, GenRead, GenSchema, ReadOptions, SchemaOptions, Spelling, choices,
     respell_spellings,
@@ -161,16 +179,74 @@ async fn judge(
     source: &str,
     label: &str,
 ) -> Result<bool, String> {
+    judge_with(session, sample, source, &sample.params(), label).await
+}
+
+/// [`judge`] with `params` as the read's arguments.
+async fn judge_with(
+    session: &Session,
+    sample: &Sample,
+    source: &str,
+    params: &ParamMap,
+    label: &str,
+) -> Result<bool, String> {
     let judgment = omnigraph_gqt::judge_read_against_reference(
         session,
         source,
         "q",
-        &sample.params(),
+        params,
         sample.read.ordered,
     )
     .await
     .map_err(|e| format!("{label}: {e}\n{}", sample.describe()))?;
     let rows = judgment.engine.starts_with("[{");
+    // The Lean specification's answer against the reference's.
+    if let Some(formal) = &judgment.formal {
+        use omnigraph_gqt::formal::Agreement;
+        use std::sync::atomic::Ordering::Relaxed;
+        let disagreement = match &formal.agreement {
+            None => {
+                FORMAL_UNSUPPORTED.fetch_add(1, Relaxed);
+                if std::env::var_os("OMNIGRAPH_LAW_TRACE").is_some() {
+                    eprintln!("LEAN {}", formal.answer);
+                }
+                None
+            }
+            Some(Agreement::Agrees) => {
+                FORMAL_AGREED.fetch_add(1, Relaxed);
+                None
+            }
+            // Two run-time refusals with different codes agree when the
+            // read can raise each, as they do between the engine and the
+            // reference.
+            Some(Agreement::RefusedOtherwise {
+                formal: lean,
+                reference,
+            }) if raises(&source.to_lowercase(), lean)
+                && raises(&source.to_lowercase(), reference) =>
+            {
+                FORMAL_AGREED.fetch_add(1, Relaxed);
+                None
+            }
+            Some(Agreement::RefusedOtherwise {
+                formal: lean,
+                reference,
+            }) => Some(format!(
+                "Lean refused with {lean}, the reference with {reference}"
+            )),
+            Some(Agreement::Disagrees(why)) => Some(why.clone()),
+        };
+        if let Some(why) = disagreement {
+            return Err(format!(
+                "{label}: the Lean specification and the reference disagree: {why}\n{}\n--- \
+                 judged query\n{source}\n--- lean\n{}\n--- reference\n{}\n--- engine\n{}",
+                sample.describe(),
+                formal.answer,
+                judgment.reference,
+                judgment.engine
+            ));
+        }
+    }
     // A respelled read may write a registry name in another letter case.
     if judgment.verdict.is_err() && refused_in_two_ways(&source.to_lowercase(), &judgment) {
         MIXED_REFUSALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -189,6 +265,46 @@ async fn judge(
 /// Reads both sides refused at run time with different codes, each one the
 /// read's text can raise.
 static MIXED_REFUSALS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Judgments the Lean specification answered as the reference did, and
+/// judgments it does not evaluate yet.
+static FORMAL_AGREED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static FORMAL_UNSUPPORTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The share of judgments, in a hundred, the Lean specification must reach a
+/// verdict on wherever an oracle takes part: below it the law would pass
+/// while judging almost nothing. The generated reads leave it far above
+/// this floor (`formal/README.md` records the measured share).
+const FORMAL_VERDICT_FLOOR: usize = 25;
+
+/// The Lean side of a finished law: its counts printed, and its floor held.
+fn report_formal(law: &str) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (agreed, unsupported) = (
+        FORMAL_AGREED.load(Relaxed),
+        FORMAL_UNSUPPORTED.load(Relaxed),
+    );
+    let judged = agreed + unsupported;
+    if judged == 0 {
+        assert!(
+            !omnigraph_gqt::formal::required(),
+            "{law}: the Lean oracle is required and judged nothing"
+        );
+        eprintln!(
+            "{law}: no Lean oracle took part ({} is unset)",
+            omnigraph_gqt::formal::ORACLE_ENV
+        );
+        return;
+    }
+    eprintln!(
+        "{law}: the Lean specification agreed with the reference on {agreed} of {judged} \
+         judgments and does not evaluate the other {unsupported} yet"
+    );
+    assert!(
+        agreed * 100 >= judged * FORMAL_VERDICT_FLOOR,
+        "{law}: the Lean specification reached a verdict on only {agreed} of {judged} judgments"
+    );
+}
 
 /// Whether the engine and the reference refused at run time with two
 /// different codes the read can each raise. The RFC fixes each row's
@@ -211,42 +327,46 @@ fn refused_in_two_ways(source: &str, judgment: &omnigraph_gqt::ReferenceJudgment
     let (Some(engine), Some(reference)) = (engine, reference) else {
         return false;
     };
-    let markers: &[(&str, &[&str])] = &[
-        (
-            "E1",
-            &[" + ", " - ", " * ", "(-", "abs(", "round(", "sum(", "avg("],
-        ),
-        ("E2", &[" / ", " % "]),
-        (
-            "E3",
-            &[
-                " / ", " + ", " - ", " * ", "(-", "exp(", "power(", "round(", "sqrt(", "ln(",
-                "log10(", "sum(", "avg(",
-            ],
-        ),
-        (
-            "E5",
-            &[
-                "sqrt(",
-                "ln(",
-                "log10(",
-                "left(",
-                "right(",
-                "substring(",
-                "round(",
-                "power(",
-                "percentile(",
-            ],
-        ),
-        ("E6", &["cast("]),
-    ];
-    let raises = |code: &str| {
-        markers
-            .iter()
-            .find(|(c, _)| *c == code)
-            .is_some_and(|(_, m)| m.iter().any(|m| source.contains(m)))
-    };
-    engine != reference && raises(engine) && raises(reference)
+    engine != reference && raises(source, engine) && raises(source, reference)
+}
+
+/// The forms whose evaluation can raise each run-time refusal.
+const REFUSAL_MARKERS: &[(&str, &[&str])] = &[
+    (
+        "E1",
+        &[" + ", " - ", " * ", "(-", "abs(", "round(", "sum(", "avg("],
+    ),
+    ("E2", &[" / ", " % "]),
+    (
+        "E3",
+        &[
+            " / ", " + ", " - ", " * ", "(-", "exp(", "power(", "round(", "sqrt(", "ln(", "log10(",
+            "sum(", "avg(",
+        ],
+    ),
+    (
+        "E5",
+        &[
+            "sqrt(",
+            "ln(",
+            "log10(",
+            "left(",
+            "right(",
+            "substring(",
+            "round(",
+            "power(",
+            "percentile(",
+        ],
+    ),
+    ("E6", &["cast("]),
+];
+
+/// Whether `source` holds a form that can raise the run-time refusal `code`.
+fn raises(source: &str, code: &str) -> bool {
+    REFUSAL_MARKERS
+        .iter()
+        .find(|(c, _)| *c == code)
+        .is_some_and(|(_, m)| m.iter().any(|m| source.contains(m)))
 }
 
 /// The read with `extra` conjoined to its `where` (one is added when it
@@ -403,6 +523,103 @@ static TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::n
 /// Samples whose read the respelling step rewrote.
 static RESPELLED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Reads judged with one argument replaced: where the binding table
+/// refuses the arguments, and where it accepts them; and the verdicts not
+/// judged here because their reader's disagreement at the cell is open
+/// (`law_binding/known.tsv`), which the binding law judges.
+static ARGUMENTS_REFUSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static ARGUMENTS_ACCEPTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static ARGUMENTS_OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The binding table the binding law pins.
+static BINDING: std::sync::LazyLock<Pinned> = std::sync::LazyLock::new(Pinned::read);
+
+/// Judges the sample's read with one argument replaced by a case of the
+/// binding law's catalogue, the case and the parameter chosen by the
+/// read's text. The read uses its parameters as the generator drew them
+/// (a `limit`, a ranking's vector, a list element, arithmetic), where the
+/// binding law's own reads compare and return theirs.
+async fn judge_another_argument(session: &Session, sample: &Sample) -> Result<(), String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let source = &sample.read.source;
+    let read = omnigraph_gqt::checked_read(session, source, "q")
+        .map_err(|e| format!("{e}\n{}", sample.describe()))?;
+    // The declared parameters the binding table has a row for.
+    let listed: Vec<(&str, String)> = read
+        .params
+        .iter()
+        .filter(|(name, _)| read.defaults.iter().all(|(defaulted, _)| defaulted != name))
+        .filter_map(|(name, ty)| Some((name.as_str(), Declaration::of(ty)?.spelling())))
+        .collect();
+    let seed = spelling_seed(source);
+    let cases = ArgCase::all();
+    let case = cases[(seed % cases.len() as u64) as usize];
+    let (name, row) = match listed.get(((seed >> 32) % listed.len().max(1) as u64) as usize) {
+        Some((name, row)) => (*name, row.as_str()),
+        // No declaration to replace the argument of.
+        None if case.concerns_the_declaration() => return Ok(()),
+        None => ("", ""),
+    };
+    let mut params = sample.read.params.clone();
+    case.apply(&mut Choices::new(&[]), name, &mut params);
+    let cell = case.cell(row);
+    let describe = || {
+        format!(
+            "{}\n--- arguments with `{name}` replaced ({}, {})\n{params:?}",
+            sample.describe(),
+            cell.0,
+            cell.1
+        )
+    };
+    let accepts = BINDING
+        .accepts(&cell)
+        .ok_or_else(|| format!("the binding table has no row `{}`\n{}", cell.0, describe()))?;
+    let params: ParamMap = params.iter().cloned().collect();
+    if accepts {
+        // A reader that is known to refuse or answer otherwise here leaves
+        // no read to judge.
+        if BINDING.open(&cell) {
+            ARGUMENTS_OPEN.fetch_add(1, Relaxed);
+            return Ok(());
+        }
+        ARGUMENTS_ACCEPTED.fetch_add(1, Relaxed);
+        return judge_with(
+            session,
+            sample,
+            source,
+            &params,
+            &format!("`{name}` given another argument it accepts ({})", cell.1),
+        )
+        .await
+        .map(|_| ());
+    }
+    ARGUMENTS_REFUSED.fetch_add(1, Relaxed);
+    let answers = omnigraph_gqt::answers(session, source, "q", &params)
+        .await
+        .map_err(|e| format!("{e}\n{}", describe()))?;
+    for (reader, verdict) in verdicts(&answers) {
+        if verdict == Some(false) {
+            continue;
+        }
+        // A reader known to bind these arguments goes on to answer the
+        // read or to give no verdict on it (the reference, of a vector
+        // parameter that holds no vector).
+        if BINDING.known(&format!("{reader} accepts"), &cell) {
+            ARGUMENTS_OPEN.fetch_add(1, Relaxed);
+            continue;
+        }
+        return Err(format!(
+            "the binding table refuses these arguments and the {reader} does not\n{}\n--- \
+             engine\n{:?}\n--- reference\n{:?}\n--- lean\n{:?}",
+            describe(),
+            answers.engine,
+            answers.reference,
+            answers.formal
+        ));
+    }
+    Ok(())
+}
+
 async fn check(sample: &Sample) -> Result<(), String> {
     TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (_dir, session) = load(sample).await?;
@@ -448,6 +665,8 @@ async fn check(sample: &Sample) -> Result<(), String> {
     if let Some(permuted) = rrf_arms_swapped(source) {
         judge(&session, sample, &permuted, "rrf arms swapped").await?;
     }
+    // One argument of another kind, form or name.
+    judge_another_argument(&session, sample).await?;
     // Every declared index built.
     session
         .ensure_indices_as(None)
@@ -475,10 +694,22 @@ fn run_law(cases: u32) {
          judgments refused in two ways",
         MIXED_REFUSALS.load(std::sync::atomic::Ordering::Relaxed)
     );
+    {
+        use std::sync::atomic::Ordering::Relaxed;
+        eprintln!(
+            "one argument replaced: the binding table refuses the arguments of {} reads, and \
+             every reader with no open disagreement there refused them; it accepts those of \
+             {}, judged as reads; {} verdicts were left to the binding law's open disagreements",
+            ARGUMENTS_REFUSED.load(Relaxed),
+            ARGUMENTS_ACCEPTED.load(Relaxed),
+            ARGUMENTS_OPEN.load(Relaxed)
+        );
+    }
     assert!(
         nonempty * 5 >= total,
         "only {nonempty} of {total} generated reads returned a row"
     );
+    report_formal("law 1");
 }
 
 /// Generated reads of the placement law (the GQ 3 RFC, section 2): a
@@ -573,6 +804,7 @@ fn run_placement_law(cases: u32) {
     let nonempty = NONEMPTY.load(std::sync::atomic::Ordering::Relaxed);
     let total = TOTAL.load(std::sync::atomic::Ordering::Relaxed);
     eprintln!("{nonempty} of {total} generated placement reads returned a row");
+    report_formal("the placement law");
 }
 
 /// The placement law: a `where`'s conjuncts before the first one that can
@@ -1004,5 +1236,43 @@ fn an_argument_of_another_kind_is_refused_by_every_reader() {
                 }
             }
         }
+    });
+}
+
+/// `min` and `max` over a group, keyed, that holds both zeros. The reference
+/// interpreter and the Lean specification take the least and greatest value
+/// in the fixed value order, where `-0.0` sorts before `0.0` (the GQ 3 RFC,
+/// section 2, which states that order for `Order`, `distinct` and grouping
+/// and leaves `min` and `max` unstated). The engine compares the two as IEEE
+/// 754 does, equal, and on its grouped path returns whichever it met first:
+/// here `min` is `0.0`, so the answer depends on the order rows arrive in.
+/// Without a group key it returns `-0.0`. No law sees it: the
+/// corpus's row comparison folds `-0` into `0`, so this test compares the
+/// rows' bits.
+#[test]
+#[ignore = "hunt: the engine's min over a keyed group holding -0.0 and 0.0 returns the zero it met first, where the fixed value order puts -0.0 first"]
+fn min_and_max_over_both_zeros_follow_the_fixed_value_order() {
+    let schema = "node P { k: String @key g: String? s: F64? }";
+    let seed = r#"{"type":"P","data":{"k":"a","g":"x","s":0.0}}
+{"type":"P","data":{"k":"b","g":"x","s":-0.0}}"#;
+    let source = "query q() { match { $p: P } return { $p.g, min($p.s) as mn, max($p.s) as mx } }";
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Omnigraph::init(dir.path().to_str().unwrap(), schema)
+            .await
+            .unwrap();
+        let session = Session::from_defaults(Arc::new(db), SessionSettings::default());
+        session.load_jsonl(seed, LoadMode::Overwrite).await.unwrap();
+        let answers = omnigraph_gqt::answers(&session, source, "q", &ParamMap::new())
+            .await
+            .unwrap();
+        let expected = vec![serde_json::json!({"p.g": "x", "mn": -0.0, "mx": 0.0})];
+        let exact = |rows: &[serde_json::Value]| -> Vec<String> {
+            rows.iter().map(omnigraph_gqt::formal::exact_row).collect()
+        };
+        let reference = answers.reference.clone().unwrap().0;
+        assert_eq!(exact(&reference), exact(&expected), "the reference");
+        let engine = answers.engine.clone().unwrap();
+        assert_eq!(exact(&engine), exact(&expected), "the engine: {engine:?}");
     });
 }

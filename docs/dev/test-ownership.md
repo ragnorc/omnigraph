@@ -207,15 +207,18 @@ handful of examples. One generator module, `omnigraph_compiler::arbitrary`
 dev-dependencies enable; `forbidden_apis.rs` pins that), draws schemas,
 graphs, well-typed GQ 3 reads and scalar expressions from one choice
 stream, so proptest shrinks the schema, the graph and the query to minimal
-forms. Each law lives with the owner of its boundary:
+forms. Those reads take arguments of their declared types;
+`arbitrary::args` lists the rest, every shape of written value against
+every declaration. Each law lives with the owner of its boundary:
 
 | Law | Owner | Per pull request | Nightly |
 |---|---|---|---|
 | Generated reads type-check (generator soundness), and every registry scalar row, `stddev`, `percentile`, `collect`, `collect(distinct …)`, `nulls first` and `nulls last` is drawn | compiler `arbitrary::tests` | 2,000 reads | 100,000 |
 | Generated writes that copy a Blob read from the row type-check and lower (`arbitrary::GenBlobWrite`: a generated read's `match`, then an `update`, `insert`, `upsert` or `replace` assigning a `Blob?` a cell of a bound node or edge, `null`, a Blob parameter, or `if` and `coalesce` of them): no refusal, `T86` included, and a write shape the planner builds; every statement, value form, an `optional`'s node and an edge binding is drawn | compiler `arbitrary::tests` | 2,000 writes | 100,000 |
 | A displayed expression types to the expression: the generator's `display` mode (no list membership, whose display is an infix `contains`; wide literal pools; `now()` and `match_terms` beside every other form) draws a predicate and a value, and the text `IRExpr`'s `Display` writes for them type-checks to the same declaration | compiler `query::syntax::tests::round_trip` | 300 expression pairs | 20,000 |
-| 1. Engine equals the reference interpreter, under every traversal mode and with every index built, over reads that draw every registry scalar row (`cast` between the pairs it converts, `round` with and without `digits:`, the rows that can fail included) on values with Unicode whitespace, case mappings, negative zero and the texts `cast` reads or refuses, order keys with `nulls first` and `nulls last`, and `collect` as an aggregate, with `distinct` and as a block; two run-time refusals with different codes the read can each raise agree, since the RFC does not fix which one a read whose rows fail in different ways reports; metamorphic: a tautology, reversed conjuncts that cannot fail, the read respelled with the admitted spellings (`case`, `\|\|`, `<>`, single quotes, another letter case), `rrf` arms swapped. Writes are not drawn: the reference evaluates reads only | `omnigraph-gqt` `integration/law_engine_reference.rs` | 64 reads | 2,000 |
+| 1. Engine equals the reference interpreter, under every traversal mode and with every index built, over reads that draw every registry scalar row (`cast` between the pairs it converts, `round` with and without `digits:`, the rows that can fail included) on values with Unicode whitespace, case mappings, negative zero and the texts `cast` reads or refuses, order keys with `nulls first` and `nulls last`, and `collect` as an aggregate, with `distinct` and as a block; two run-time refusals with different codes the read can each raise agree, since the RFC does not fix which one a read whose rows fail in different ways reports; metamorphic: a tautology, reversed conjuncts that cannot fail, the read respelled with the admitted spellings (`case`, `\|\|`, `<>`, single quotes, another letter case), `rrf` arms swapped; and each read once more with one argument replaced by a case of law 1c's catalogue, where every reader refuses the input exactly where the binding table does, however the read uses the parameter. Writes are not drawn: the reference evaluates reads only | `omnigraph-gqt` `integration/law_engine_reference.rs` | 64 reads | 2,000 |
 | 1b. The placement law: a `where` of two to five conjuncts mixing ones that can fail (a division or remainder over a stored zero, an overflowing product, `sqrt`, `ln`, `left` and `cast` over a stored value, a block read as a value whose own `where` can fail, a guard over them) with pure ones in every written position, after elements that can fail (a `let`, a correlated `from` and an `optional` over a division), answers as the reference does, rows or the same refusal, before and after its pure prefix is reversed and with every index built | `omnigraph-gqt` `integration/law_engine_reference.rs` (`ReadOptions::placement`) | 64 reads | 2,000 |
+| 1c. The binding law (invariant 9): the engine and the reference interpreter, and the Lean specification where an oracle is configured, accept and refuse a read's arguments exactly as the binding table does (`formal/GQ/Spec/Bind.lean`, its verdicts pinned in `law_binding/accepted.tsv`), and where they accept, each binds the value the table binds: its rows are Lean's, an integer and a float of one value kept apart (without an oracle, the engine's rows are compared with the reference's). Not sampled: every listed declaration (each scalar kind, a list of each but `Blob`, a `Vector`; nullable and not; with a default where the kind has a literal) meets every listed case (`arbitrary::args`: each shape of written value as the argument, among them a String for an integer, a list for a scalar, a scalar for a list, a vector of another length, null, an integer out of range, a float that is not finite, a misspelled `Date`; no argument; an argument no declaration names; the clock's reserved name), in a read that leaves the parameter unused, one that compares it with a stored property and one that returns it. A refusal is a verdict, and so is its absence. The open disagreements are `law_binding/known.tsv`, cell by cell: a disagreement it does not name fails, and so does a named one that no longer occurs | `omnigraph-gqt` `integration/law_binding.rs` | every declaration and case, the first value of each shape (12,750 cases, about 80 s) | every value of each shape |
 | 2. Per-row, bound-parameter and reference evaluation of a scalar expression agree, and so does the constant folder's for a Boolean expression without arithmetic, and its type is the RFC's join: arithmetic, guards and comparisons, and every registry scalar row but `size`, `concat`, `list` and `match_terms` (`cast` between every pair of the inputs' types it converts) | `omnigraph-gqt` `integration/law_scalar_evaluators.rs` | 300 expressions | 6,000 |
 | 3. Typed expressions and the charged term grow by a constant per unit of every construct family (`optional`s, `let`s, guards, nested registry rows, a `case`'s `when`s, blocks, calls) | compiler `check::tests::compile_cost` | 200 reads | 5,000 |
 | 4. Every single edit of a generated plan's replay envelope is refused or replays the run | engine `integration/plan_replay.rs` | 24 plans, 40 edits each | 300 plans, 100 edits |
@@ -241,6 +244,44 @@ prints the shrunk query, the schema, the graph and both answers. Every
 generator finding is a defect: fixed at the root with the shrunk case as a
 regression (a `.gqt` case when rows show it), or pinned as a
 `#[ignore = "hunt: …"]` test beside its law when the fix is not contained.
+
+### The Lean specification
+
+`formal/` holds a Lean 4 specification of the core IR, proofs over it, and
+the evaluator compiled to an executable, `gq-oracle`
+([its README](../../formal/README.md),
+[the Lean harness RFC](../rfcs/2026-12-01-lean-harness-for-the-gq-core.md)).
+A query reaches it as the compiler's export of its checked term
+(`omnigraph_compiler::ir::wire`), never as a term written by hand.
+
+| Promise | Owner |
+|---|---|
+| A law of the core, for every snapshot and term | a theorem under `formal/GQ/Proof/`, checked by `lake build --wfail`; `formal/GQ/Audit.lean` refuses a `sorry`, an `axiom` or a `native_decide` anywhere in the library and a file under `GQ/` that nothing imports |
+| The export writes the constructors and fields `formal/wire-schema.json` pins, and the Lean declarations derive the same file | compiler `ir::wire::tests`; `omnigraph-gqt` `formal::tests`; the `Lean Proofs` job |
+| The Lean specification answers a generated read as the reference interpreter does, rows or the same refusal | `omnigraph-gqt` `integration/law_engine_reference.rs`, laws 1 and 1b, where an oracle is configured |
+| Each witness is answered alike by the engine, the reference and Lean, holds its claims, and is the checked-in `cases/formal_<name>.gqt` | `omnigraph-gqt` `integration/formal_witnesses.rs` |
+| Lean and the reference agree on a core term the engine does not run yet (recursion) | `omnigraph-gqt` `integration/formal_reference.rs` |
+| Which written value a declared parameter accepts: one table, `formal/GQ/Spec/Bind.lean`, with what follows from it for every declaration proved in `formal/GQ/Proof/Bind.lean`. Every binder is held to that table, never to another binder | `omnigraph-gqt` `integration/law_binding.rs`, law 1c, which derives the table's verdicts from the Lean rule where an oracle is configured and reads the pinned `law_binding/accepted.tsv` otherwise |
+
+`OMNIGRAPH_FORMAL_ORACLE` names the built executable. Without it laws 1,
+1b and 1c run with two answers and the two `formal_` tests skip, printing why;
+`OMNIGRAPH_FORMAL_REQUIRE=1` makes a missing oracle a failure, as the
+`Formal` workflow does. A read the specification does not evaluate yet
+answers `unsupported`, which a law counts apart from agreement; laws 1 and 1b
+fail when fewer than a quarter of their judgments reach a Lean verdict.
+
+`law_binding/accepted.tsv` is derived: `OMNIGRAPH_GQ_BLESS=1` on
+`law_binding::` with an oracle rewrites it from the Lean rule, and its diff
+is the change to the rule. `law_binding/known.tsv` is not: a line is added by
+hand with its defect described in the file's header, and the same run only
+drops the lines that no longer occur.
+
+The `formal_*.gqt` cases are derived: `OMNIGRAPH_GQ_BLESS=1` on
+`formal_witnesses::` rewrites them from the witnesses, and the corpus runs
+them like any other case, so the engine is held to them where no Lean
+toolchain is installed. A change to `Term`, `IRExpr` or a type they hold
+changes the export, `formal/GQ/Spec/Term.lean` and `formal/wire-schema.json`
+in the same pull request; the pins refuse it otherwise.
 
 ## Server and CLI ownership
 
