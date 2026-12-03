@@ -1,0 +1,11 @@
+$ git rev-parse --short HEAD   # main
+b81c7df8
+$ cargo test -p omnigraph-gqt --locked --test gq_logic_tests full_text_predicate
+running 1 test
+FAIL full_text_predicate_filters_a_nearest_ranking 0.86s
+test case::full_text_predicate_filters_a_nearest_ranking.gqt ... FAILED
+
+---- case::full_text_predicate_filters_a_nearest_ranking.gqt ----
+"step 2 (query): query failed: storage: Invalid user input: Cannot have both nearest and full text search, /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/lance-15.0.0/src/dataset/scanner/plan.rs:915:28; environment={\"target\":\"omnigraph-engine\",\"storage\":\"local-filesystem\"} seed=None replay=0"
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 527 filtered out; finished in 0.86s

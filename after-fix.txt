@@ -1,0 +1,15 @@
+$ git rev-parse --short HEAD   # fix/og-nearest-beside-fulltext
+296a2e41 (rebased onto main 364f7713; the gates below ran at 5d722525 on b81c7df8, and the new case was rerun after the rebase)
+$ cargo test -p omnigraph-gqt --locked --test gq_logic_tests full_text_predicate
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 527 filtered out; finished in 0.90s
+$ cargo test -p omnigraph-gqt --locked --test gq_logic_tests <nearest|bm25|rrf|search|fuzzy>
+test result: ok. 37 passed; 0 failed   (nearest)
+test result: ok. 7 passed; 0 failed    (bm25)
+test result: ok. 12 passed; 0 failed   (rrf)
+test result: ok. 16 passed; 0 failed   (search)
+test result: ok. 1 passed; 0 failed    (fuzzy)
+$ cargo test -p omnigraph-gqt --locked          # whole corpus
+test result: ok. 528 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.53s
+$ cargo dev-nextest -E 'package(omnigraph-engine)'
+Summary [71.344s] 2002 tests run: 2001 passed, 1 failed, 23 skipped
+  FAIL db::upgrade::tests::interrupted::unreadable_legacy_object_asks_for_a_rerun   (fails on main on this box: it runs as root, so a chmod-000 file stays readable)
