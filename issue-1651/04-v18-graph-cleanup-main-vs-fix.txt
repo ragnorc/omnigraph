@@ -1,0 +1,11 @@
+# 0.17.1 writes L1-L3 at format 18, forks at L2 and deletes the branch; then cleanup --keep 2 by main, and by this branch
+## cleanup by og-main
+0.17 fork at L2 exit=0 0.17 delete exit=0 cleanup --keep 2 by omnigraph 0.17.2 exit=0
+  read at L1: "code": "internal" "error": "historical published dataset version 11864069354549678038 was reclaimed"
+  read at L2 (kept): "code": "internal" "error": "historical published dataset version 10780161473182797043 was reclaimed"
+  read at L3 (head): "row_count": 3 
+## cleanup by og-fix
+0.17 fork at L2 exit=0 0.17 delete exit=0 cleanup --keep 2 by omnigraph 0.17.2 exit=0
+  read at L1: "code": "internal" "error": "historical published dataset version 17427772767400469571 was reclaimed"
+  read at L2 (kept): "row_count": 2 
+  read at L3 (head): "row_count": 3 

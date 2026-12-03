@@ -1,0 +1,14 @@
+$ OG=<this branch CLI> OLD=<0.17.1> tools/stress/repros/cleanup_retired_fork_removes_kept_commit.sh
+# the old-0.17-v18 row runs every step, cleanup included, with 0.17.1
+upgraded-v19: fork at L2 exit=0 delete exit=0 cleanup --keep 2 exit=0
+  main commits: ['XWVDZR', '30PE22'] (L2 ...30PE22, L3 ...XWVDZR)
+  read at L2 (kept): "row_count": 2 
+  read at L3 (head): "row_count": 3 
+fresh-v20: fork at L2 exit=0 delete exit=0 cleanup --keep 2 exit=0
+  main commits: ['05JAC8', 'B3D9FT'] (L2 ...B3D9FT, L3 ...05JAC8)
+  read at L2 (kept): "row_count": 2 
+  read at L3 (head): "row_count": 3 
+old-0.17-v18: fork at L2 exit=0 delete exit=0 cleanup --keep 2 exit=0
+  main commits: ['M4ZZGN', 'YT9JSS'] (L2 ...YT9JSS, L3 ...M4ZZGN)
+  read at L2 (kept): "code": "internal" "error": "historical published dataset version 13808529079003681788 was reclaimed"
+  read at L3 (head): "row_count": 3 

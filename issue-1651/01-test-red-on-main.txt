@@ -1,0 +1,8 @@
+$ cargo dev-test -p omnigraph-engine --lib -- db::upgrade::tests::cleanup_keep_counts_graph_commits_below_the_release_format_issue_1651
+# collector at main e25f12e5 (fix not applied)
+running 1 test
+test db::upgrade::tests::cleanup_keep_counts_graph_commits_below_the_release_format_issue_1651 ... FAILED
+
+thread '...issue_1651' panicked at crates/omnigraph/src/db/upgrade/tests.rs:3198:55:
+called `Result::unwrap()` on an `Err` value: HistoricalVersionReclaimed { published_dataset_version: 16328458327933653203 }
+test result: FAILED. 0 passed; 1 failed
