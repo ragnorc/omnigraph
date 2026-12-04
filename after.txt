@@ -1,0 +1,7 @@
+$ cargo dev-test --test writes issue_1274   # this PR
+test row_rewrite_refuses_to_widen_a_ranged_external_reference_issue_1274 ... ok
+test load_merge_keeps_an_unassigned_external_reference_unread_issue_1274 ... ok
+test update_keeps_an_unassigned_external_reference_unread_issue_1274 ... ok
+test branch_merge_keeps_an_unassigned_external_reference_unread_issue_1274 ... ok
+test blob_put_and_clear_keep_an_unassigned_external_reference_unread_issue_1274 ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 77 filtered out; finished in 1.18s

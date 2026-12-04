@@ -1,0 +1,17 @@
+$ cargo dev-test --test writes issue_1274   # tests from this PR, engine at main 1bf364f7
+test row_rewrite_refuses_to_widen_a_ranged_external_reference_issue_1274 ... FAILED
+test blob_put_and_clear_keep_an_unassigned_external_reference_unread_issue_1274 ... FAILED
+test branch_merge_keeps_an_unassigned_external_reference_unread_issue_1274 ... FAILED
+test update_keeps_an_unassigned_external_reference_unread_issue_1274 ... FAILED
+test load_merge_keeps_an_unassigned_external_reference_unread_issue_1274 ... ok
+test result: FAILED. 1 passed; 4 failed; 0 ignored; 0 measured; 77 filtered out; finished in 0.36s
+
+thread 'row_rewrite_refuses_to_widen_a_ranged_external_reference_issue_1274' (20054) panicked at crates/omnigraph/tests/writes.rs:6620:5:
+StoredExternalBlobDenied { type_key: "node:Document", entity_id: "ranged", property: "content", uri: "s3://bucket/object", reason: "the graph's external Blob policy admits no source" }
+thread 'blob_put_and_clear_keep_an_unassigned_external_reference_unread_issue_1274' (20051) panicked at crates/omnigraph/tests/writes.rs:6335:33:
+put preview (Admitted): external blob source 'file:///tmp/…/sources/stored.bin' is unavailable: could not resolve external Blob file target: No such file or directory (os error 2)
+thread 'branch_merge_keeps_an_unassigned_external_reference_unread_issue_1274' (20052) panicked at crates/omnigraph/tests/writes.rs:6335:33:
+branch merge of the node (Admitted): external blob source 'file:///tmp/…/sources/stored.bin' is unavailable: could not resolve external Blob file target: No such file or directory (os error 2)
+thread 'update_keeps_an_unassigned_external_reference_unread_issue_1274' (20055) panicked at crates/omnigraph/tests/writes.rs:6335:33:
+other_blob_alone (Admitted): external blob source 'file:///tmp/…/sources/stored.bin' is unavailable: could not resolve external Blob file target: No such file or directory (os error 2)
+
