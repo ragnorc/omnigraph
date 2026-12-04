@@ -1,0 +1,34 @@
+$ cat ~/.omnigraph/config.yaml
+version: 2
+targets:
+  staging: {kind: server, endpoint: https://graph.example.com, auth: {provider: anonymous}}
+
+$ omnigraph target list
+target_config_invalid: operator config '~/.omnigraph/config.yaml': the operator file is version 2, and this omnigraph reads version 1; use an omnigraph that reads version 2
+(exit 2)
+
+$ cat ~/.omnigraph/config.yaml
+version: 1
+studio: {theme: dark}
+targets:
+  staging:
+    kind: server
+    endpoint: https://graph.example.com
+    auth: {provider: anonymous}
+    colour: blue
+
+$ omnigraph target list
+NAME	KIND	DESTINATION	PROFILE	DEFAULT
+staging	server	https://graph.example.com/	-	
+(exit 0)
+
+$ omnigraph config validate
+target_config_invalid: operator config '~/.omnigraph/config.yaml': studio, targets.staging.colour: not fields of operator file version 1 as this omnigraph knows it; it ignores them when it reads the file, but refuses to validate or edit a file that has them, since an edit would drop them. Update omnigraph, or remove them
+(exit 2)
+
+$ omnigraph config rename-target staging stage
+target_config_invalid: operator config '~/.omnigraph/config.yaml': studio, targets.staging.colour: not fields of operator file version 1 as this omnigraph knows it; it ignores them when it reads the file, but refuses to validate or edit a file that has them, since an edit would drop them. Update omnigraph, or remove them
+(exit 2)
+
+$ cmp before.yaml ~/.omnigraph/config.yaml && echo unchanged
+unchanged
