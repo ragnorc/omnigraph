@@ -2,13 +2,13 @@ $ cat ~/.omnigraph/config.yaml
 version: 1
 profiles:
   work:
-    api: https://platform.omnigraph.dev
+    api: HTTPS://Control.Acme.Example:443/v1/
     organization_id: org_01ACME
     auth: {provider: omnigraph}
 targets:
   staging:
     kind: server
-    endpoint: https://graph.example.com
+    endpoint: https://Graph.Example.com:443/prefix
     auth: {provider: anonymous}
     default_graph: knowledge
   prod:
@@ -16,26 +16,26 @@ targets:
     profile: work
     cluster_id: cl_7f3a
     cluster_incarnation: inc_2
-    endpoint: https://cl-7f3a.graph.omnigraph.dev
+    endpoint: https://data.acme.example
 
 $ omnigraph studio --target staging --json
-target staging (explicit): server https://graph.example.com/; config=~/.omnigraph/config.yaml
+target staging (explicit): server https://graph.example.com/prefix/; config=~/.omnigraph/config.yaml
 {
   "error": "studio_unavailable: Omnigraph Studio did not open: no application is registered for omnigraph-studio links (`xdg-mime query default x-scheme-handler/omnigraph-studio` names none); install it from https://github.com/ModernRelay/omnigraph-studio/releases, then open the link",
   "code": "studio_unavailable",
-  "link": "omnigraph-studio://graph?server=https%3A%2F%2Fgraph.example.com&graph=knowledge",
+  "link": "omnigraph-studio://graph?server=https%3A%2F%2Fgraph.example.com%2Fprefix&graph=knowledge",
   "install": "https://github.com/ModernRelay/omnigraph-studio/releases"
 }
 (exit 2)
 
 $ omnigraph studio --target prod --graph knowledge
-target prod (explicit): managed https://platform.omnigraph.dev; organization=org_01ACME; cluster=cl_7f3a; incarnation=inc_2; endpoint=https://cl-7f3a.graph.omnigraph.dev/; graph=knowledge; config=~/.omnigraph/config.yaml
-omnigraph-studio://graph?cloud=https%3A%2F%2Fplatform.omnigraph.dev&organization=org_01ACME&cluster=cl_7f3a&incarnation=inc_2&graph=knowledge
+target prod (explicit): managed https://control.acme.example/v1; organization=org_01ACME; cluster=cl_7f3a; incarnation=inc_2; endpoint=https://data.acme.example/; graph=knowledge; config=~/.omnigraph/config.yaml
+omnigraph-studio://graph?api=https%3A%2F%2Fcontrol.acme.example%2Fv1&organization=org_01ACME&cluster=cl_7f3a&incarnation=inc_2&graph=knowledge
 studio_unavailable: Omnigraph Studio did not open: no application is registered for omnigraph-studio links (`xdg-mime query default x-scheme-handler/omnigraph-studio` names none); install it from https://github.com/ModernRelay/omnigraph-studio/releases, then open the link
 (exit 2)
 
 $ omnigraph studio --target prod
-target prod (explicit): managed https://platform.omnigraph.dev; organization=org_01ACME; cluster=cl_7f3a; incarnation=inc_2; endpoint=https://cl-7f3a.graph.omnigraph.dev/; config=~/.omnigraph/config.yaml
+target prod (explicit): managed https://control.acme.example/v1; organization=org_01ACME; cluster=cl_7f3a; incarnation=inc_2; endpoint=https://data.acme.example/; config=~/.omnigraph/config.yaml
 graph_required: target 'prod' has no default_graph; pass --graph ID to name the graph Studio opens
 (exit 2)
 
