@@ -1,0 +1,20 @@
+$ omnigraph cluster apply --target ./served --config ./src --json
+  "status": "complete",
+    "converged": true
+$ omnigraph load --data seed.jsonl --mode merge --target ./served --graph knowledge
+cluster admission acquired: root=file:///tmp/repro-pr2/served lock_id=01M9EEES5CVZ6N1ZSE288BJ0YE. The command releases it once its storage requests settle; unless it reports that release, stop the owner and establish graph/control I/O quiescence, then use exact-ID cluster force-unlock.
+loaded /tmp/repro-pr2/served/graphs/knowledge.01M9EEES07W14AX0NCWTRX1QX0.omni on branch main with merge: 1 entities across 1 node types and 0 edge types
+timings: parse 1 ms, validate 3 ms, commit 35 ms, total 40 ms
+2 declared indexes are not current, so lookups on them scan or refuse; see `omnigraph index status` (build: `omnigraph index build`, a served cluster: the `optimize` operation):
+  node Person, property @id (btree): missing, 0 entities indexed, 1 not - no index is built; run `omnigraph index build` (or a served `optimize`)
+  node Person, property name (full_text): missing, 0 entities indexed, 1 not - no index is built; run `omnigraph index build` (or a served `optimize`)
+cluster admission released: root=file:///tmp/repro-pr2/served lock_id=01M9EEES5CVZ6N1ZSE288BJ0YE
+$ omnigraph cluster status --target ./served --json | grep lock_id
+"lock_id": null
+$ omnigraph optimize --target ./served --graph knowledge
+cluster admission acquired: root=file:///tmp/repro-pr2/served lock_id=01M9EEES9NR1GV3VKBAJGHYWBR. The command releases it once its storage requests settle; unless it reports that release, stop the owner and establish graph/control I/O quiescence, then use exact-ID cluster force-unlock.
+optimize /tmp/repro-pr2/served/graphs/knowledge.01M9EEES07W14AX0NCWTRX1QX0.omni — 4 datasets
+cluster admission released: root=file:///tmp/repro-pr2/served lock_id=01M9EEES9NR1GV3VKBAJGHYWBR
+$ omnigraph-server --cluster ./served --bind 127.0.0.1:18787 --unauthenticated
+GET /healthz -> HTTP 200
+2026-12-09T22:23:18.464431Z  INFO omnigraph_server: serving omnigraph bind=127.0.0.1:18787 mode="cluster" graph_count=1 config=./served

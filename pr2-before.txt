@@ -1,0 +1,8 @@
+# main (and #1685): a direct load that succeeds keeps the cluster lock
+$ omnigraph load --target ./cluster --graph knowledge --data row.jsonl --mode append --as act-writer --json
+cluster admission retained: root=file:///tmp/repro2 lock_id=01M9EDGFTQZ8ZYYNA4T6Q8RW5V. After stopping the owner and establishing graph/control I/O quiescence, use exact-ID cluster force-unlock; command completion alone does not release this lock.
+{ ... the load's commit ... }
+$ omnigraph cluster status --target ./cluster --json | grep lock_id
+"lock_id": "01M9EDGFTQZ8ZYYNA4T6Q8RW5V"
+$ omnigraph-server --cluster ./cluster ...      # refused: state_lock_held, until
+$ omnigraph cluster force-unlock 01M9EDGFTQZ8ZYYNA4T6Q8RW5V --target ./cluster
