@@ -1,0 +1,20 @@
+$ omnigraph load --target ./cluster --graph knowledge --data row.jsonl --mode append --as act-reader --json
+cluster admission retained: root=file:///tmp/repro2 lock_id=01M9EDGFTQZ8ZYYNA4T6Q8RW5V. After stopping the owner and establishing graph/control I/O quiescence, use exact-ID cluster force-unlock; command completion alone does not release this lock.
+{
+  "error": "policy denied: policy denied action 'change' on branch 'main' for actor 'act-reader'",
+  "code": "forbidden",
+  "disposition": {
+    "effects": "none",
+    "action": "refresh"
+  }
+}
+$ omnigraph cluster status --target ./cluster --json | grep lock_id
+"lock_id": "01M9EDGFTQZ8ZYYNA4T6Q8RW5V"
+$ omnigraph load --target ./cluster --graph knowledge --data row.jsonl --mode append --as act-writer --json
+{
+  "error": "[state_lock_held] __cluster/lock.json: cluster state lock already exists (lock id 01M9EDGFTQZ8ZYYNA4T6Q8RW5V); run `omnigraph cluster force-unlock 01M9EDGFTQZ8ZYYNA4T6Q8RW5V` only after confirming no cluster operation is active",
+  "disposition": {
+    "effects": "none",
+    "action": "refresh"
+  }
+}

@@ -1,0 +1,17 @@
+$ omnigraph load --target ./cluster --graph knowledge --data row.jsonl --mode append --as act-reader --json
+cluster admission acquired: root=file:///tmp/repro3 lock_id=01M9EDHGCFD4TATH7V3PDN84M1. Unless this command reports its release, stop the owner and establish graph/control I/O quiescence, then use exact-ID cluster force-unlock.
+{
+  "error": "policy denied: policy denied action 'change' on branch 'main' for actor 'act-reader'",
+  "code": "forbidden",
+  "disposition": {
+    "effects": "none",
+    "action": "refresh"
+  }
+}
+cluster admission released: root=file:///tmp/repro3 lock_id=01M9EDHGCFD4TATH7V3PDN84M1
+$ omnigraph cluster status --target ./cluster --json | grep lock_id
+"lock_id": null
+$ omnigraph load --target ./cluster --graph knowledge --data row.jsonl --mode append --as act-writer --json
+cluster admission acquired: root=file:///tmp/repro3 lock_id=01M9EDHGFNGCYX878MESYZVY2Q. ...
+{ ... the load's commit ... }
+cluster admission retained: root=file:///tmp/repro3 lock_id=01M9EDHGFNGCYX878MESYZVY2Q: only a refusal that changed nothing releases a direct writer's admission. After stopping the owner and establishing graph/control I/O quiescence, use exact-ID cluster force-unlock.
