@@ -1,0 +1,39 @@
+$ omnigraph init --cookbook second-brain
+error[init_destination_not_empty]: /tmp/demo/second-brain is not empty; init writes a new graph into an absent or empty directory, so a cookbook's seed is never loaded twice
+  effects: none
+[exit 1]
+
+$ omnigraph init --cookbook second-brain --json
+{
+  "error": "/tmp/demo/second-brain is not empty; init writes a new graph into an absent or empty directory, so a cookbook's seed is never loaded twice",
+  "code": "init_destination_not_empty",
+  "disposition": {
+    "effects": "none",
+    "action": "fix"
+  }
+}
+[exit 1]
+
+$ omnigraph init --cookbook no-such-cookbook /tmp/demo/x --json
+{
+  "error": "no cookbook is named 'no-such-cookbook' in ModernRelay/omnigraph-cookbooks at c80ebb93f794931be19319e80af68b0b8cebcd7b; the cookbooks are: agent-ops, beads, company-brain, dev-graph, hardware-program, health-record, industry-intel, pharma-intel, second-brain, vc-os",
+  "code": "cookbook_unknown",
+  "disposition": {
+    "effects": "none",
+    "action": "fix"
+  },
+  "cookbooks": [
+    "agent-ops",
+    "beads",
+    "company-brain",
+    "dev-graph",
+    "hardware-program",
+    "health-record",
+    "industry-intel",
+    "pharma-intel",
+    "second-brain",
+    "vc-os"
+  ]
+}
+[exit 1]
+

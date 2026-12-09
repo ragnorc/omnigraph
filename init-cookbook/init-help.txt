@@ -1,0 +1,37 @@
+$ omnigraph init --help
+Initialize a new graph from a schema, or a working local graph from a cookbook
+
+Usage: omnigraph init [OPTIONS] <--schema <FILE>|--cookbook <NAME|PATH>> [URI]
+
+Arguments:
+  [URI]  Local graph path or `file://` URI. Inline access supports local storage only; a graph in a cluster is created by `cluster apply`. With --cookbook, the directory to write, by default `./<NAME>`
+
+Options:
+      --profile <PROFILE>
+          Named profile for control-plane operations; otherwise defaults.profile
+      --schema <FILE>
+          Create an empty standalone graph from this `.pg` schema
+      --cookbook <NAME|PATH>
+          Create a working local graph from a cookbook: the NAME of one at the commit of the cookbooks repository this CLI pins (`omnigraph cookbook list`), fetched over HTTPS, or the PATH of a cookbook folder, read as it is (a value with a `/`, or `.` or `..`). Writes DIR (default `./<NAME>`, which must be absent or empty): the cookbook's `cluster.yaml` without policies, schema, queries and seed, a `.gitignore`, and the cluster's storage, its seed loaded once. Registers no target and starts no server; the output says how to query, serve and open it
+      --operator-config <OPERATOR_CONFIG>
+          Use this operator configuration file instead of the default, without merging
+      --force
+          Replace orphan schema artifacts only after proving that the URI has no `__manifest`. Without this flag, init refuses a URI that already holds a graph manifest or any schema artifact. This flag never overwrites an initialized graph or purges its Lance datasets
+      --target <NAME|ADDRESS>
+          Named resource target or inline local storage address; otherwise defaults.target
+      --base <URI>
+          Open the direct target as a graph shallow clone of the graph at URI: a read falls through to this base where the target has no object of its own, every write lands in the target, and the base is never written. Both are local directories or `s3://` prefixes of one endpoint; an S3 pair reads the standard `AWS_*` environment
+      --json
+          With --cookbook, report the outcome as one JSON object
+      --stats <PATH>
+          Write this invocation's statistics as JSON to PATH when it ends: elapsed wall-clock, logical object-store calls by class for the `__manifest` and table planes of a direct target, and peak RSS
+      --claim
+          Claim the destination branch before a direct publication, or main before confirmed cleanup. On a cluster graph this requires the cluster writer admission and branch_claim
+      --as <ACTOR>
+          Actor id for direct-engine writes and actor-bound cluster operations; On a served write, and on every request `mcp` relays, it is an assertion: the request carries `omnigraph-if-actor`, and the server refuses it before anything runs when the bearer token resolves to another actor. A direct write to a cluster graph is judged by the policy the cluster applied to that graph, and with one but no actor set it is denied — see docs/user/operations/policy.md
+      --graph <GRAPH_ID>
+          Graph within a server or direct-root target; overrides default_graph
+      --yes
+          Skip the confirmation prompt for a destructive write (`cleanup`, overwrite `load`, `branch delete`, `organization m2m-applications delete`) against a non-local scope. Without it, a non-local destructive write prompts on a TTY and refuses (errors) when there is no TTY or `--json` is set
+  -h, --help
+          Print help

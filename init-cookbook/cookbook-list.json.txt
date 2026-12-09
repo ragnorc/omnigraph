@@ -1,0 +1,141 @@
+$ omnigraph cookbook list --json
+{
+  "repository": "ModernRelay/omnigraph-cookbooks",
+  "commit": "c80ebb93f794931be19319e80af68b0b8cebcd7b",
+  "cookbooks": [
+    {
+      "name": "company-brain",
+      "title": "Company brain",
+      "graph": "company",
+      "category": "Company",
+      "blurb": "A company's people, projects, claims, decisions and commitments, each tied to the exact words it rests on, shared by its people and agents.",
+      "questions": [
+        "Which decisions are current, project by project?",
+        "Which claims dispute each other?",
+        "What does this decision rest on, and in whose words?",
+        "What did this meeting commit people to?"
+      ]
+    },
+    {
+      "name": "dev-graph",
+      "title": "Development graph",
+      "graph": "dev",
+      "category": "Engineering",
+      "blurb": "Issues, epics, specs, decisions, pull requests, releases and incidents as one graph, with the Git host still the record for code.",
+      "questions": [
+        "What is ready to pick up?",
+        "Which issues are waiting on a fix upstream?",
+        "Which spec describes this epic?",
+        "Which pull requests shipped in this release?"
+      ]
+    },
+    {
+      "name": "beads",
+      "title": "Agent work queue",
+      "graph": "beads",
+      "category": "Engineering",
+      "blurb": "A dependency-aware issue queue for coding agents, in the style of beads: file work, link what waits on what, claim what is ready, close it.",
+      "questions": [
+        "What can an agent claim now?",
+        "What is blocked, and by what?",
+        "Which blocks does an issue inherit from its parents?",
+        "What depends on this issue, directly or not?"
+      ]
+    },
+    {
+      "name": "hardware-program",
+      "title": "Hardware program",
+      "graph": "program",
+      "category": "Hardware",
+      "blurb": "Requirements, budgets, interfaces and verification for a hardware program, with \"verified\" and \"over budget\" worked out from the evidence on every read.",
+      "questions": [
+        "Does each budget still close?",
+        "If this requirement changes, which test results no longer hold?",
+        "Which mission goals does this requirement serve?",
+        "Which requirements has no test verified?",
+        "What stands between the program and its design review?"
+      ]
+    },
+    {
+      "name": "industry-intel",
+      "title": "Industry intelligence",
+      "graph": "spike",
+      "category": "Research",
+      "blurb": "Signals, patterns and insights about an industry, linked to the products and technologies they concern, with hybrid search over the sources.",
+      "questions": [
+        "Which patterns does new evidence contradict?",
+        "Which patterns are gathering signals fastest?",
+        "What came in most recently?",
+        "What evidence supports a pattern?"
+      ]
+    },
+    {
+      "name": "pharma-intel",
+      "title": "Pharma intelligence",
+      "graph": "pharma",
+      "category": "Research",
+      "blurb": "Competitive intelligence for a biotech program: the compounds, trials and deals around it, the program's own assumptions, and which signals contradict them.",
+      "questions": [
+        "Which signals contradict an assumption the program relies on?",
+        "Which decisions are coming up?",
+        "Which compounds compete with the program?",
+        "Which compounds target a mechanism?"
+      ]
+    },
+    {
+      "name": "vc-os",
+      "title": "Venture firm",
+      "graph": "vcos",
+      "category": "Investing",
+      "blurb": "A venture firm's deals, portfolio, people and investment theses, with every signal tied to the beliefs it supports or contradicts.",
+      "questions": [
+        "Which active theses has new evidence contradicted?",
+        "Before investment committee, what contradicts the assumptions behind this deal?",
+        "Who on the team can get an introduction to this founder through someone they know?",
+        "What have the portfolio companies reported recently?"
+      ]
+    },
+    {
+      "name": "second-brain",
+      "title": "Second brain",
+      "graph": "brain",
+      "category": "Personal",
+      "blurb": "One person's people, projects, notes, tasks, habits and reading, with where each piece came from.",
+      "questions": [
+        "What do I still owe this person?",
+        "What should I do next?",
+        "What is on my reading list?",
+        "Who recommended this book?"
+      ]
+    },
+    {
+      "name": "health-record",
+      "title": "Personal health record",
+      "graph": "health",
+      "category": "Personal",
+      "blurb": "One person's lab results, readings, targets, hypotheses, medication and vaccine doses, with \"off target\", \"overdue\" and \"incomplete\" worked out on every read.",
+      "questions": [
+        "Which results are outside my own targets?",
+        "Did this change move the marker it was meant to move?",
+        "Which vaccine series did I never finish?",
+        "What is overdue?",
+        "Which of my hypotheses does a result contradict?"
+      ]
+    },
+    {
+      "name": "agent-ops",
+      "title": "Agent operations",
+      "graph": "agents",
+      "category": "Engineering",
+      "blurb": "A control plane for production agents: each run with its prompt revision, trace, outputs and judgments, so you can see whether a prompt change helped.",
+      "questions": [
+        "Did the last change to its instructions make a workflow better?",
+        "Which criteria does each workflow fail under its current instructions?",
+        "What has each revision of each workflow cost to run?",
+        "Which workflows are due to run?",
+        "Which finished runs has nobody judged yet?"
+      ]
+    }
+  ]
+}
+[exit 0]

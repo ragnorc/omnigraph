@@ -1,0 +1,58 @@
+$ omnigraph query person_tasks_i_owe --query /tmp/demo/second-brain/queries/people.gq --params '{"slug":"per-theo"}' --target /tmp/demo/second-brain --graph brain
+target /tmp/demo/second-brain (inline): direct root /tmp/demo/second-brain; requested=/tmp/demo/second-brain; provider=Local; graph=brain
+1 rows from branch main via person_tasks_i_owe
+t.slug            | t.name                                        | t.status | t.priority | t.due               | t.brief                                                        
+------------------+-----------------------------------------------+----------+------------+---------------------+----------------------------------------------------------------
+tk-send-theo-book | Send Theo Bevelin's 'All I Want to Know' link | next     | low        | 2026-05-20T00:00:00 | Promised at his birthday dinner. He's into mental-models books.
+[exit 0]
+
+$ omnigraph cluster status --target /tmp/demo/second-brain --json | grep lock_id
+target /tmp/demo/second-brain (inline): direct root /tmp/demo/second-brain; requested=/tmp/demo/second-brain; provider=Local
+  "lock_id": null,
+[exit 0]
+
+$ ls -A /tmp/demo/second-brain; cat /tmp/demo/second-brain/.gitignore
+.gitignore
+__cluster
+cluster.yaml
+graphs
+queries
+schema.pg
+seed.jsonl
+seed.md
+# The cluster's storage, written by omnigraph: the graph and its ledger.
+__cluster/
+graphs/
+[exit 0]
+$ omnigraph-server --cluster /tmp/demo/second-brain --bind 127.0.0.1:8080 --unauthenticated &
+$ curl -s http://127.0.0.1:8080/readyz
+{"ready":true,"status":"serving","booted_serving_digest":"c7bdcb8ddd38a0b477e21cb5e2c1e6c916adf5c2430de6509e9c41a5d8724a2c","state_revision":5,"state_cas":"sha256:0f02b2ace099f85333bc7cce1b67c8c8065cfba4dd5c4db19d35757789aca228","served_graph_count":1,"ready_graph_count":1,"loading_graph_count":0,"blocked_graph_count":0,"shutdown_grace_seconds":25}
+
+$ echo '{"kind":"server","endpoint":"http://127.0.0.1:8080","auth":{"provider":"anonymous"}}' | omnigraph target add second-brain
+registered target 'second-brain'
+[exit 0]
+
+$ omnigraph query reading_queue --target second-brain --graph brain
+target second-brain (explicit): server http://127.0.0.1:8080/; graph=brain; config=/tmp/demo/home2/config.yaml
+2 rows from branch main via reading_queue
+m.slug            | m.name   | m.brief                                                                       | m.tags             
+------------------+----------+-------------------------------------------------------------------------------+--------------------
+med-outlive-attia | Outlive  | Peter Attia. Recommended by Kenji as foundational for midlife health framing. | ["health","aging"] 
+med-pachinko      | Pachinko | Min Jin Lee. For the Japan trip prep.                                         | ["fiction","japan"]
+[exit 0]
+
+$ omnigraph studio --target second-brain --graph brain --json
+target second-brain (explicit): server http://127.0.0.1:8080/; graph=brain; config=/tmp/demo/home2/config.yaml
+{
+  "error": "studio_unavailable: Omnigraph Studio did not open: no application is registered for omnigraph-studio links (`xdg-mime query default x-scheme-handler/omnigraph-studio` names none); install it from https://github.com/ModernRelay/omnigraph-studio/releases, then open the link",
+  "code": "studio_unavailable",
+  "link": "omnigraph-studio://graph?server=http%3A%2F%2F127.0.0.1%3A8080&graph=brain",
+  "install": "https://github.com/ModernRelay/omnigraph-studio/releases"
+}
+[exit 2]
+
+$ omnigraph cluster status --target /tmp/demo/second-brain --json | grep lock_id   # after Ctrl-C of the server
+target /tmp/demo/second-brain (inline): direct root /tmp/demo/second-brain; requested=/tmp/demo/second-brain; provider=Local
+  "lock_id": null,
+[exit 0]
+

@@ -1,0 +1,45 @@
+$ omnigraph cookbook list
+10 cookbooks in ModernRelay/omnigraph-cookbooks at c80ebb93f794:
+
+company-brain  (Company; graph company)
+  Company brain: A company's people, projects, claims, decisions and commitments, each tied to the exact words it rests on, shared by its people and agents.
+  Answers: Which decisions are current, project by project?
+
+dev-graph  (Engineering; graph dev)
+  Development graph: Issues, epics, specs, decisions, pull requests, releases and incidents as one graph, with the Git host still the record for code.
+  Answers: What is ready to pick up?
+
+beads  (Engineering; graph beads)
+  Agent work queue: A dependency-aware issue queue for coding agents, in the style of beads: file work, link what waits on what, claim what is ready, close it.
+  Answers: What can an agent claim now?
+
+hardware-program  (Hardware; graph program)
+  Hardware program: Requirements, budgets, interfaces and verification for a hardware program, with "verified" and "over budget" worked out from the evidence on every read.
+  Answers: Does each budget still close?
+
+industry-intel  (Research; graph spike)
+  Industry intelligence: Signals, patterns and insights about an industry, linked to the products and technologies they concern, with hybrid search over the sources.
+  Answers: Which patterns does new evidence contradict?
+
+pharma-intel  (Research; graph pharma)
+  Pharma intelligence: Competitive intelligence for a biotech program: the compounds, trials and deals around it, the program's own assumptions, and which signals contradict them.
+  Answers: Which signals contradict an assumption the program relies on?
+
+vc-os  (Investing; graph vcos)
+  Venture firm: A venture firm's deals, portfolio, people and investment theses, with every signal tied to the beliefs it supports or contradicts.
+  Answers: Which active theses has new evidence contradicted?
+
+second-brain  (Personal; graph brain)
+  Second brain: One person's people, projects, notes, tasks, habits and reading, with where each piece came from.
+  Answers: What do I still owe this person?
+
+health-record  (Personal; graph health)
+  Personal health record: One person's lab results, readings, targets, hypotheses, medication and vaccine doses, with "off target", "overdue" and "incomplete" worked out on every read.
+  Answers: Which results are outside my own targets?
+
+agent-ops  (Engineering; graph agents)
+  Agent operations: A control plane for production agents: each run with its prompt revision, trace, outputs and judgments, so you can see whether a prompt change helped.
+  Answers: Did the last change to its instructions make a workflow better?
+
+Make a local graph from one: omnigraph init --cookbook <NAME>
+[exit 0]

@@ -1,0 +1,21 @@
+$ omnigraph init --cookbook second-brain
+Created /tmp/demo/second-brain from cookbook second-brain (ModernRelay/omnigraph-cookbooks at c80ebb93f794).
+Graph brain holds the seed: 349 entities, commit hb1.01M9EE5AJ3YJKQ3X9BG52476SK.1.01M9EE5AJ3YJKQ3X9BG52476SK.
+
+Ask it the cookbook's questions:
+  # What do I still owe this person?
+  omnigraph query person_tasks_i_owe --query /tmp/demo/second-brain/queries/people.gq --params '{"slug":"per-theo"}' --target /tmp/demo/second-brain --graph brain
+  # What should I do next?
+  omnigraph query tasks_next --query /tmp/demo/second-brain/queries/tasks.gq --target /tmp/demo/second-brain --graph brain
+  # What is on my reading list?
+  omnigraph query reading_queue --query /tmp/demo/second-brain/queries/media.gq --target /tmp/demo/second-brain --graph brain
+  # Who recommended this book?
+  omnigraph query media_recommended_by --query /tmp/demo/second-brain/queries/media.gq --params '{"slug":"med-pachinko"}' --target /tmp/demo/second-brain --graph brain
+
+Serve it on 127.0.0.1:8080, without sign-in, for this computer only:
+  omnigraph-server --cluster /tmp/demo/second-brain --bind 127.0.0.1:8080 --unauthenticated
+
+With the server running, open it in Omnigraph Studio:
+  echo '{"kind":"server","endpoint":"http://127.0.0.1:8080","auth":{"provider":"anonymous"}}' | omnigraph target add second-brain
+  omnigraph studio --target second-brain --graph brain
+[exit 0]

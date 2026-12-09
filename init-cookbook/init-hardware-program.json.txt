@@ -1,0 +1,1562 @@
+$ omnigraph init --cookbook hardware-program --json
+{
+  "cookbook": "hardware-program",
+  "origin": {
+    "kind": "pinned",
+    "repository": "ModernRelay/omnigraph-cookbooks",
+    "commit": "c80ebb93f794931be19319e80af68b0b8cebcd7b"
+  },
+  "directory": "/tmp/demo/hardware-program",
+  "graph": "program",
+  "deployment_id": "01M9EE5C6C7SRKX5HC875G4EC0:1:01M9EE5CNJ8JBY6MVKM6JBAWA7",
+  "load": {
+    "branch": "main",
+    "base_branch": null,
+    "branch_created": false,
+    "mode": "append",
+    "nodes": [
+      {
+        "name": "Assumption",
+        "entities_loaded": 4
+      },
+      {
+        "name": "Block",
+        "entities_loaded": 28
+      },
+      {
+        "name": "Decision",
+        "entities_loaded": 3
+      },
+      {
+        "name": "Engineer",
+        "entities_loaded": 8
+      },
+      {
+        "name": "Finding",
+        "entities_loaded": 5
+      },
+      {
+        "name": "Interface",
+        "entities_loaded": 6
+      },
+      {
+        "name": "Iteration",
+        "entities_loaded": 3
+      },
+      {
+        "name": "Milestone",
+        "entities_loaded": 3
+      },
+      {
+        "name": "Parameter",
+        "entities_loaded": 34
+      },
+      {
+        "name": "Requirement",
+        "entities_loaded": 23
+      },
+      {
+        "name": "Risk",
+        "entities_loaded": 6
+      },
+      {
+        "name": "Standard",
+        "entities_loaded": 2
+      },
+      {
+        "name": "TestCase",
+        "entities_loaded": 13
+      },
+      {
+        "name": "TestRun",
+        "entities_loaded": 13
+      },
+      {
+        "name": "Variant",
+        "entities_loaded": 2
+      }
+    ],
+    "edges": [
+      {
+        "name": "Affects",
+        "entities_loaded": 3
+      },
+      {
+        "name": "AllocatedTo",
+        "entities_loaded": 25
+      },
+      {
+        "name": "AppliesTo",
+        "entities_loaded": 4
+      },
+      {
+        "name": "BlockOwner",
+        "entities_loaded": 26
+      },
+      {
+        "name": "Bounds",
+        "entities_loaded": 8
+      },
+      {
+        "name": "Characterizes",
+        "entities_loaded": 34
+      },
+      {
+        "name": "Closes",
+        "entities_loaded": 3
+      },
+      {
+        "name": "CompliesWith",
+        "entities_loaded": 5
+      },
+      {
+        "name": "Connects",
+        "entities_loaded": 12
+      },
+      {
+        "name": "Constrains",
+        "entities_loaded": 6
+      },
+      {
+        "name": "DerivesFrom",
+        "entities_loaded": 14
+      },
+      {
+        "name": "FindingOn",
+        "entities_loaded": 5
+      },
+      {
+        "name": "InScope",
+        "entities_loaded": 17
+      },
+      {
+        "name": "InterfaceAssumes",
+        "entities_loaded": 1
+      },
+      {
+        "name": "InterfaceOwner",
+        "entities_loaded": 6
+      },
+      {
+        "name": "Measures",
+        "entities_loaded": 6
+      },
+      {
+        "name": "Mitigates",
+        "entities_loaded": 4
+      },
+      {
+        "name": "ParameterAssumes",
+        "entities_loaded": 2
+      },
+      {
+        "name": "PartOf",
+        "entities_loaded": 25
+      },
+      {
+        "name": "RaisedBy",
+        "entities_loaded": 5
+      },
+      {
+        "name": "RequirementAssumes",
+        "entities_loaded": 5
+      },
+      {
+        "name": "RequirementOwner",
+        "entities_loaded": 22
+      },
+      {
+        "name": "RiskOn",
+        "entities_loaded": 6
+      },
+      {
+        "name": "RunIn",
+        "entities_loaded": 13
+      },
+      {
+        "name": "RunOf",
+        "entities_loaded": 13
+      },
+      {
+        "name": "TestOwner",
+        "entities_loaded": 13
+      },
+      {
+        "name": "Verifies",
+        "entities_loaded": 13
+      }
+    ],
+    "total_entities": 449,
+    "embedding_generation": "unsupported",
+    "actor_id": null,
+    "status": "published",
+    "commit": {
+      "graph_commit_id": "hb1.01M9EE5CZG7E1GFHKENFNS17KF.1.01M9EE5CZG7E1GFHKENFNS17KF",
+      "graph_branch": null,
+      "graph_manifest_version": 2,
+      "parent_commit_id": "01M9EE5CNYCK62GHNQ59JNXQWW",
+      "merged_parent_commit_id": null,
+      "actor_id": null,
+      "created_at": 1796854690800848,
+      "published": true,
+      "kind": "published",
+      "root_commit_id": null
+    },
+    "indexes_not_current": [
+      {
+        "type_key": "edge:Affects",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 3
+      },
+      {
+        "type_key": "edge:Affects",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 3
+      },
+      {
+        "type_key": "edge:Affects",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 3
+      },
+      {
+        "type_key": "edge:AllocatedTo",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 25
+      },
+      {
+        "type_key": "edge:AllocatedTo",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 25
+      },
+      {
+        "type_key": "edge:AllocatedTo",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 25
+      },
+      {
+        "type_key": "edge:AppliesTo",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 4
+      },
+      {
+        "type_key": "edge:AppliesTo",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 4
+      },
+      {
+        "type_key": "edge:AppliesTo",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 4
+      },
+      {
+        "type_key": "edge:BlockOwner",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 26
+      },
+      {
+        "type_key": "edge:BlockOwner",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 26
+      },
+      {
+        "type_key": "edge:BlockOwner",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 26
+      },
+      {
+        "type_key": "edge:Bounds",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 8
+      },
+      {
+        "type_key": "edge:Bounds",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 8
+      },
+      {
+        "type_key": "edge:Bounds",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 8
+      },
+      {
+        "type_key": "edge:Characterizes",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 34
+      },
+      {
+        "type_key": "edge:Characterizes",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 34
+      },
+      {
+        "type_key": "edge:Characterizes",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 34
+      },
+      {
+        "type_key": "edge:Closes",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 3
+      },
+      {
+        "type_key": "edge:Closes",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 3
+      },
+      {
+        "type_key": "edge:Closes",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 3
+      },
+      {
+        "type_key": "edge:CompliesWith",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 5
+      },
+      {
+        "type_key": "edge:CompliesWith",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 5
+      },
+      {
+        "type_key": "edge:CompliesWith",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 5
+      },
+      {
+        "type_key": "edge:Connects",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 12
+      },
+      {
+        "type_key": "edge:Connects",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 12
+      },
+      {
+        "type_key": "edge:Connects",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 12
+      },
+      {
+        "type_key": "edge:Constrains",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 6
+      },
+      {
+        "type_key": "edge:Constrains",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 6
+      },
+      {
+        "type_key": "edge:Constrains",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 6
+      },
+      {
+        "type_key": "edge:DerivesFrom",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 14
+      },
+      {
+        "type_key": "edge:DerivesFrom",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 14
+      },
+      {
+        "type_key": "edge:DerivesFrom",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 14
+      },
+      {
+        "type_key": "edge:FindingOn",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 5
+      },
+      {
+        "type_key": "edge:FindingOn",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 5
+      },
+      {
+        "type_key": "edge:FindingOn",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 5
+      },
+      {
+        "type_key": "edge:InScope",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 17
+      },
+      {
+        "type_key": "edge:InScope",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 17
+      },
+      {
+        "type_key": "edge:InScope",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 17
+      },
+      {
+        "type_key": "edge:InterfaceAssumes",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 1
+      },
+      {
+        "type_key": "edge:InterfaceAssumes",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 1
+      },
+      {
+        "type_key": "edge:InterfaceAssumes",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 1
+      },
+      {
+        "type_key": "edge:InterfaceOwner",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 6
+      },
+      {
+        "type_key": "edge:InterfaceOwner",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 6
+      },
+      {
+        "type_key": "edge:InterfaceOwner",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 6
+      },
+      {
+        "type_key": "edge:Measures",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 6
+      },
+      {
+        "type_key": "edge:Measures",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 6
+      },
+      {
+        "type_key": "edge:Measures",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 6
+      },
+      {
+        "type_key": "edge:Mitigates",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 4
+      },
+      {
+        "type_key": "edge:Mitigates",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 4
+      },
+      {
+        "type_key": "edge:Mitigates",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 4
+      },
+      {
+        "type_key": "edge:ParameterAssumes",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 2
+      },
+      {
+        "type_key": "edge:ParameterAssumes",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 2
+      },
+      {
+        "type_key": "edge:ParameterAssumes",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 2
+      },
+      {
+        "type_key": "edge:PartOf",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 25
+      },
+      {
+        "type_key": "edge:PartOf",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 25
+      },
+      {
+        "type_key": "edge:PartOf",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 25
+      },
+      {
+        "type_key": "edge:RaisedBy",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 5
+      },
+      {
+        "type_key": "edge:RaisedBy",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 5
+      },
+      {
+        "type_key": "edge:RaisedBy",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 5
+      },
+      {
+        "type_key": "edge:RequirementAssumes",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 5
+      },
+      {
+        "type_key": "edge:RequirementAssumes",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 5
+      },
+      {
+        "type_key": "edge:RequirementAssumes",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 5
+      },
+      {
+        "type_key": "edge:RequirementOwner",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 22
+      },
+      {
+        "type_key": "edge:RequirementOwner",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 22
+      },
+      {
+        "type_key": "edge:RequirementOwner",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 22
+      },
+      {
+        "type_key": "edge:RiskOn",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 6
+      },
+      {
+        "type_key": "edge:RiskOn",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 6
+      },
+      {
+        "type_key": "edge:RiskOn",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 6
+      },
+      {
+        "type_key": "edge:RunIn",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 13
+      },
+      {
+        "type_key": "edge:RunIn",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 13
+      },
+      {
+        "type_key": "edge:RunIn",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 13
+      },
+      {
+        "type_key": "edge:RunOf",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 13
+      },
+      {
+        "type_key": "edge:RunOf",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 13
+      },
+      {
+        "type_key": "edge:RunOf",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 13
+      },
+      {
+        "type_key": "edge:TestOwner",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 13
+      },
+      {
+        "type_key": "edge:TestOwner",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 13
+      },
+      {
+        "type_key": "edge:TestOwner",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 13
+      },
+      {
+        "type_key": "edge:Verifies",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 13
+      },
+      {
+        "type_key": "edge:Verifies",
+        "property": "@src",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 13
+      },
+      {
+        "type_key": "edge:Verifies",
+        "property": "@dst",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 13
+      },
+      {
+        "type_key": "node:Assumption",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 4
+      },
+      {
+        "type_key": "node:Assumption",
+        "property": "slug",
+        "kind": "full_text",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 4
+      },
+      {
+        "type_key": "node:Block",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 28
+      },
+      {
+        "type_key": "node:Block",
+        "property": "slug",
+        "kind": "full_text",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 28
+      },
+      {
+        "type_key": "node:Decision",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 3
+      },
+      {
+        "type_key": "node:Decision",
+        "property": "slug",
+        "kind": "full_text",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 3
+      },
+      {
+        "type_key": "node:Engineer",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 8
+      },
+      {
+        "type_key": "node:Engineer",
+        "property": "slug",
+        "kind": "full_text",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 8
+      },
+      {
+        "type_key": "node:Finding",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 5
+      },
+      {
+        "type_key": "node:Finding",
+        "property": "slug",
+        "kind": "full_text",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 5
+      },
+      {
+        "type_key": "node:Interface",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 6
+      },
+      {
+        "type_key": "node:Interface",
+        "property": "slug",
+        "kind": "full_text",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 6
+      },
+      {
+        "type_key": "node:Iteration",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 3
+      },
+      {
+        "type_key": "node:Iteration",
+        "property": "slug",
+        "kind": "full_text",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 3
+      },
+      {
+        "type_key": "node:Milestone",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 3
+      },
+      {
+        "type_key": "node:Milestone",
+        "property": "slug",
+        "kind": "full_text",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 3
+      },
+      {
+        "type_key": "node:Parameter",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 34
+      },
+      {
+        "type_key": "node:Parameter",
+        "property": "quantity",
+        "kind": "full_text",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 34
+      },
+      {
+        "type_key": "node:Parameter",
+        "property": "slug",
+        "kind": "full_text",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 34
+      },
+      {
+        "type_key": "node:Requirement",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 23
+      },
+      {
+        "type_key": "node:Requirement",
+        "property": "embedding",
+        "kind": "vector",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 23
+      },
+      {
+        "type_key": "node:Requirement",
+        "property": "maturity",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 23
+      },
+      {
+        "type_key": "node:Requirement",
+        "property": "review_status",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 23
+      },
+      {
+        "type_key": "node:Requirement",
+        "property": "statement",
+        "kind": "full_text",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 23
+      },
+      {
+        "type_key": "node:Requirement",
+        "property": "tier",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 23
+      },
+      {
+        "type_key": "node:Requirement",
+        "property": "title",
+        "kind": "full_text",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 23
+      },
+      {
+        "type_key": "node:Requirement",
+        "property": "slug",
+        "kind": "full_text",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 23
+      },
+      {
+        "type_key": "node:Risk",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 6
+      },
+      {
+        "type_key": "node:Risk",
+        "property": "slug",
+        "kind": "full_text",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 6
+      },
+      {
+        "type_key": "node:Standard",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 2
+      },
+      {
+        "type_key": "node:Standard",
+        "property": "slug",
+        "kind": "full_text",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 2
+      },
+      {
+        "type_key": "node:TestCase",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 13
+      },
+      {
+        "type_key": "node:TestCase",
+        "property": "slug",
+        "kind": "full_text",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 13
+      },
+      {
+        "type_key": "node:TestRun",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 13
+      },
+      {
+        "type_key": "node:TestRun",
+        "property": "slug",
+        "kind": "full_text",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 13
+      },
+      {
+        "type_key": "node:Variant",
+        "property": "@id",
+        "kind": "btree",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 2
+      },
+      {
+        "type_key": "node:Variant",
+        "property": "slug",
+        "kind": "full_text",
+        "state": "missing",
+        "reason": "not_built",
+        "remedy": "index_build",
+        "message": "no index is built; run `omnigraph index build` (or a served `optimize`)",
+        "entities_indexed": 0,
+        "entities_unindexed": 2
+      }
+    ],
+    "rejected_count": 0,
+    "timings": {
+      "parse_ms": 5,
+      "validate_ms": 56,
+      "commit_ms": 101,
+      "total_ms": 163
+    }
+  },
+  "next": {
+    "questions": [
+      {
+        "question": "Does each budget still close?",
+        "query": "budget_rollup",
+        "file": "/tmp/demo/hardware-program/queries/program.gq",
+        "command": "omnigraph query budget_rollup --query /tmp/demo/hardware-program/queries/program.gq --target /tmp/demo/hardware-program --graph program"
+      },
+      {
+        "question": "If this requirement changes, which test results no longer hold?",
+        "query": "impacted_tests",
+        "file": "/tmp/demo/hardware-program/queries/program.gq",
+        "params": {
+          "slug": "req-lv-mass"
+        },
+        "command": "omnigraph query impacted_tests --query /tmp/demo/hardware-program/queries/program.gq --params '{\"slug\":\"req-lv-mass\"}' --target /tmp/demo/hardware-program --graph program"
+      },
+      {
+        "question": "Which mission goals does this requirement serve?",
+        "query": "trace_up",
+        "file": "/tmp/demo/hardware-program/queries/program.gq",
+        "params": {
+          "slug": "dc-adcs-jitter"
+        },
+        "command": "omnigraph query trace_up --query /tmp/demo/hardware-program/queries/program.gq --params '{\"slug\":\"dc-adcs-jitter\"}' --target /tmp/demo/hardware-program --graph program"
+      },
+      {
+        "question": "Which requirements has no test verified?",
+        "query": "unverified_requirements",
+        "file": "/tmp/demo/hardware-program/queries/program.gq",
+        "command": "omnigraph query unverified_requirements --query /tmp/demo/hardware-program/queries/program.gq --target /tmp/demo/hardware-program --graph program"
+      },
+      {
+        "question": "What stands between the program and its design review?",
+        "query": "gate_not_passing",
+        "file": "/tmp/demo/hardware-program/queries/program.gq",
+        "params": {
+          "milestone": "ms-cdr"
+        },
+        "command": "omnigraph query gate_not_passing --query /tmp/demo/hardware-program/queries/program.gq --params '{\"milestone\":\"ms-cdr\"}' --target /tmp/demo/hardware-program --graph program"
+      }
+    ],
+    "serve": "omnigraph-server --cluster /tmp/demo/hardware-program --bind 127.0.0.1:8080 --unauthenticated",
+    "studio": [
+      "echo '{\"kind\":\"server\",\"endpoint\":\"http://127.0.0.1:8080\",\"auth\":{\"provider\":\"anonymous\"}}' | omnigraph target add hardware-program",
+      "omnigraph studio --target hardware-program --graph program"
+    ]
+  }
+}
+[exit 0]
