@@ -1,0 +1,24 @@
+# Green: same tests after the fixes (c5b3337d)
+
+        PASS [   0.020s] (1/3) omnigraph-compiler ir::render_tests::universal_type_validates_interiors_and_internal_carrier_boundaries
+        PASS [   0.029s] (2/3) omnigraph-engine engine::constant::tests::mixed_list_literal_narrowing_builds_its_written_members_issue_1650
+        PASS [   0.095s] (3/3) omnigraph-engine::integration engine_v2_plan_replay::an_older_semantics_plan_of_a_narrowed_literal_asks_for_the_query_again_issue_1650
+     Summary [   0.106s] 3 tests run: 3 passed, 5963 skipped
+
+# Focused owners (compiler, planner, replay, constant, typed_value, coerce)
+     Summary [   2.637s] 748 tests run: 748 passed, 5218 skipped
+
+# GQT corpus (cargo test -p omnigraph-gqt --locked)
+test result: ok. 56 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.66s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 526 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.98s
+test result_evidence::regression_gate_skeleton_executes_with_the_current_parser ... ok
+test result_evidence::unexpected_branch_list_success_retains_actual_rows_and_schema ... ok
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.69s
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.94s
+
+# Engine package, RUST_MIN_STACK=16777216 as in CI
+     Summary [  79.147s] 2004 tests run: 2003 passed, 1 failed, 23 skipped
+        FAIL [   1.317s] ( 212/2004) omnigraph-engine db::upgrade::tests::interrupted::unreadable_legacy_object_asks_for_a_rerun
+(The one engine failure is a chmod-000 test that cannot fail a read as root on this box; it also fails on main here.)

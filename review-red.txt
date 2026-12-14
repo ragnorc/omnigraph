@@ -1,0 +1,16 @@
+# Red: tests on 77cb8892 (PR head before the review fixes), new tests added
+(The replay test was later renamed an_older_semantics_plan_of_a_narrowed_literal_asks_for_the_query_again_issue_1650.)
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 502 filtered out; finished in 0.00s
+    thread 'ir::render_tests::universal_type_validates_interiors_and_internal_carrier_boundaries' (42325) panicked at crates/omnigraph-compiler/src/ir/mod.rs:1028:13:
+    assertion `left == right` failed: Cast { expr: Literal(List([Float(2.0)]), Value { scalar: F64, list: true, nullable: false }), ty: ExactInteger { list: true, nullable: false } }
+      left: true
+     right: false
+        FAIL [   0.096s] (2/2) omnigraph-engine::integration engine_v2_plan_replay::a_plan_saved_before_literal_casts_kept_their_written_members_asks_for_the_query_again
+    test engine_v2_plan_replay::a_plan_saved_before_literal_casts_kept_their_written_members_asks_for_the_query_again ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 745 filtered out; finished in 0.06s
+    thread 'engine_v2_plan_replay::a_plan_saved_before_literal_casts_kept_their_written_members_asks_for_the_query_again' (42326) panicked at crates/omnigraph/tests/integration/engine_v2_plan_replay.rs:2276:10:
+    a version-2 plan of this query must not replay
+     Summary [   0.107s] 2 tests run: 0 passed, 2 failed, 5964 skipped
+        FAIL [   0.019s] (1/2) omnigraph-compiler ir::render_tests::universal_type_validates_interiors_and_internal_carrier_boundaries
+        FAIL [   0.096s] (2/2) omnigraph-engine::integration engine_v2_plan_replay::a_plan_saved_before_literal_casts_kept_their_written_members_asks_for_the_query_again
