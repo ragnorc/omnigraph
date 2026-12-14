@@ -1,0 +1,65 @@
+Evidence for ragnorc/omnigraph perf/candidate-parent-seek-review (follow-up to ModernRelay/omnigraph#1693).
+Captured on a Linux dev box, debug profile, the repository's own commands.
+
+== Finding 1: an inserted id hydrates a parent chunk ==
+$ RUST_MIN_STACK=16777216 cargo dev-test -p omnigraph-engine --test integration \
+    changes_cost::changes_page_parent_hydration_is_flat_in_touched_fragment_extent -- --nocapture
+
+-- RED: new test on origin/main's code (seek, then peek) --
+PAGE extent=512 page_size=None: hydrated_rows=31
+PAGE extent=512 page_size=Some(1): hydrated_rows=15
+PAGE extent=512 page_size=Some(2): hydrated_rows=16
+PAGE extent=8192 page_size=None: hydrated_rows=15
+PAGE extent=8192 page_size=Some(1): hydrated_rows=15
+PAGE extent=8192 page_size=Some(2): hydrated_rows=16
+PAGE dense: hydration_calls=11 hydrated_rows=5133
+thread 'changes_cost::changes_page_parent_hydration_is_flat_in_touched_fragment_extent' panicked at crates/omnigraph/tests/integration/changes_cost.rs:507:9:
+assertion `left == right` failed: the insert's miss hydrates no parent row: one candidate chunk, one before image
+  left: 3
+ right: 2
+test result: FAILED. 0 passed; 1 failed
+
+-- GREEN: with OrderedRowCursor::seek -> bool and OrderedRows::take --
+PAGE extent=512 page_size=None: hydrated_rows=31
+PAGE extent=512 page_size=Some(1): hydrated_rows=15
+PAGE extent=512 page_size=Some(2): hydrated_rows=16
+PAGE extent=8192 page_size=None: hydrated_rows=15
+PAGE extent=8192 page_size=Some(1): hydrated_rows=15
+PAGE extent=8192 page_size=Some(2): hydrated_rows=16
+PAGE dense: hydration_calls=11 hydrated_rows=5133
+test result: ok. 1 passed; 0 failed
+
+== Finding 4: candidate_transaction_reads == 1 does not identify the emitter ==
+Probe: temporarily route every row-set-preserving transaction to row_identity_plan
+(same transaction read, different emitter), then run the same test.
+thread 'changes_cost::changes_page_parent_hydration_is_flat_in_touched_fragment_extent' panicked at crates/omnigraph/tests/integration/changes_cost.rs:365:21:
+the update's page takes the candidate emitter, not row identity
+(line 361, `candidate_transaction_reads == 1`, passed; the new line 365 assertion,
+`candidate_rows_examined > 0`, is the one that fails.) Probe reverted.
+
+== Finding 2: the DST storage-cost golden misses the seek ==
+$ cd crates/omnigraph-dst && cargo test --locked --test scenarios dst_bench_cost_count_golden
+
+-- New golden rows (seek) --
+ChangesPageSparseUpdate1024  l.get        calls=19
+ChangesContinuationSparseUpdate1024 l.get        calls=9
+ChangesPageSparseUpdate4096  l.get        calls=20
+ChangesContinuationSparseUpdate4096 l.get        calls=9
+test result: ok. 1 passed
+
+-- RED: the same golden with the pre-#1693 parent loop restored (pop every row below the candidate) --
+ChangesPageSparseUpdate1024  l.get        calls=785
+ChangesContinuationSparseUpdate1024 l.get        calls=519
+ChangesPageSparseUpdate4096  l.get        calls=3090
+ChangesContinuationSparseUpdate4096 l.get        calls=2055
+thread 'dst_bench_cost_count_golden' panicked at crates/omnigraph-dst/tests/scenarios.rs:5584:5
+test result: FAILED. 0 passed; 1 failed
+(An earlier sizing at 64 and 1,024 rows read 14/8 and 19/9 with the seek, 37/23 and 785/519
+without it. The 64-row file is small enough that Lance reads it whole in one request, so
+the sizes were moved above that threshold.)
+
+-- Where the 19 -> 20 comes from (path log, both replays, data-file reads of ChangesPage*) --
+1024 rows: footer 0..16 | id column 64..11392 | hydrated column pages | file tail 19342..23438
+4096 rows: footer 0..64 | id column 64..45376 | hydrated column pages | file tail 90752..91968 + 91968..96064
+The id column is one request at both sizes (its bytes grow); the one extra call is the
+larger file's metadata tail, read in two requests instead of one.
