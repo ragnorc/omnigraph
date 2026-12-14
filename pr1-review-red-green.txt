@@ -1,0 +1,56 @@
+# Review fixes: red (fix disabled) and green (fix in place)
+
+## Red A: cluster crate, Diagnostic::leaving made a no-op (findings 1, 2)
+        FAIL [   0.078s] (1/5) omnigraph-cluster admission::tests::uncertain_scope_keeps_the_lock_through_a_settled_release_issue_1359
+        FAIL [   0.183s] (2/5) omnigraph-cluster deployment::bootstrap::fault_tests::admission_stamps::unknown_stamp_settles_only_on_its_own_readback_issue_1589
+        FAIL [   0.186s] (3/5) omnigraph-cluster deployment::bootstrap::fault_tests::lost_release_acknowledgement_never_replays_over_the_successor
+        FAIL [   0.254s] (4/5) omnigraph-cluster deployment::bootstrap::fault_tests::committed_claim_with_lost_response_grants_no_replay_admission
+        FAIL [   0.259s] (5/5) omnigraph-cluster deployment::bootstrap::fault_tests::admission_stamps::only_definite_conflicts_retry_each_stamp_up_to_six_times_issue_1589
+      left: None
+     Summary [   0.260s] 5 tests run: 0 passed, 5 failed, 213 skipped
+     right: Some(Held { lock_id: "01M9TW2TN27R8V4YVGN1BVVTZR" })
+     right: Some(Held { lock_id: "01M9TW2TVM8ATK5XQXVBEB3PKS" })
+     right: Some(Unconfirmed { lock_id: "01M9TW2TSCV7V61S5NQDBD0GK8" })
+     right: Some(Unconfirmed { lock_id: "01M9TW2TSEDFMKY1A0MHFQ7M2H" })
+     right: Some(Unconfirmed { lock_id: "01M9TW2TVNG97DDV1NN9007T7B" })
+
+## Red B: CLI, admission effects not folded into the disposition (finding 1)
+346 |     pub(crate) fn include(&mut self, left: Effects) {
+        FAIL [   0.027s] (1/1) omnigraph-cli app::tests::a_refused_write_reports_the_admission_lock_it_leaves
+    thread 'app::tests::a_refused_write_reports_the_admission_lock_it_leaves' (60398) panicked at crates/omnigraph-cli/src/app_tests.rs:687:9:
+      left: Object {"effects": String("none"), "action": String("refresh")}
+     right: Object {"effects": String("partial"), "action": String("refresh")}
+     Summary [   0.030s] 1 test run: 0 passed, 1 failed, 819 skipped
+        FAIL [   0.027s] (1/1) omnigraph-cli app::tests::a_refused_write_reports_the_admission_lock_it_leaves
+
+## Red C: CLI, an unconfirmed lock printed as 'retained' (finding 2)
+        FAIL [   0.028s] (1/1) omnigraph-cli app::tests::a_refused_write_reports_the_admission_lock_it_leaves
+    thread 'app::tests::a_refused_write_reports_the_admission_lock_it_leaves' (63043) panicked at crates/omnigraph-cli/src/app_tests.rs:690:9:
+    Unconfirmed { lock_id: "01M9TVV771492PE6STAPWE4TRB" }: cluster admission retained: root=file:///cluster lock_id=01M9TVV771492PE6STAPWE4TRB: its acquisition failed. After stopping the owner and establishing graph/control I/O quiescence, use exact-ID cluster force-unlock with this lock_id.
+     Summary [   0.031s] 1 test run: 0 passed, 1 failed, 819 skipped
+        FAIL [   0.028s] (1/1) omnigraph-cli app::tests::a_refused_write_reports_the_admission_lock_it_leaves
+
+## Red D: overlap check moved after admission (finding 4)
+### tightened test
+        FAIL [   0.255s] (1/1) omnigraph-cli::integration cli_cluster::load_statement_over_the_cluster_root_is_refused_before_admission
+    thread 'cli_cluster::load_statement_over_the_cluster_root_is_refused_before_admission' (157) panicked at crates/omnigraph-cli/tests/integration/cli_cluster.rs:3733:13:
+     Summary [   0.258s] 1 test run: 0 passed, 1 failed, 819 skipped
+        FAIL [   0.255s] (1/1) omnigraph-cli::integration cli_cluster::load_statement_over_the_cluster_root_is_refused_before_admission
+### previous test, same mutation
+        PASS [   0.879s] (1/1) omnigraph-cli::integration cli_cluster::load_statement_over_the_cluster_root_is_refused_before_admission
+     Summary [   0.881s] 1 test run: 1 passed, 819 skipped
+
+## Red E: DST golden before regeneration (finding 5)
+missing rows: DirectGraphAdmissionRelease a.cas calls=1 / a.get calls=1 -> dst_bench_cost_count_golden FAILED
+
+## Green: all of the above with the fix
+        PASS [   0.068s] (1/8) omnigraph-cli app::tests::a_refused_write_reports_the_admission_lock_it_leaves
+        PASS [   0.104s] (2/8) omnigraph-cluster admission::tests::uncertain_scope_keeps_the_lock_through_a_settled_release_issue_1359
+        PASS [   0.347s] (3/8) omnigraph-cluster deployment::bootstrap::fault_tests::lost_release_acknowledgement_never_replays_over_the_successor
+        PASS [   0.367s] (4/8) omnigraph-cluster deployment::bootstrap::fault_tests::committed_claim_with_lost_response_grants_no_replay_admission
+        PASS [   0.559s] (5/8) omnigraph-cluster deployment::bootstrap::fault_tests::admission_stamps::unknown_stamp_settles_only_on_its_own_readback_issue_1589
+        PASS [   0.563s] (6/8) omnigraph-cluster deployment::bootstrap::fault_tests::admission_stamps::only_definite_conflicts_retry_each_stamp_up_to_six_times_issue_1589
+        PASS [   0.847s] (7/8) omnigraph-cli::integration cli_cluster::load_statement_over_the_cluster_root_is_refused_before_admission
+        PASS [   3.994s] (8/8) omnigraph-cli::integration cli_data::direct_writes_to_a_cluster_graph_obey_its_applied_policy_issue_1414
+     Summary [   3.997s] 8 tests run: 8 passed, 1030 skipped
+dst_bench_cost_count_golden: test result: ok. 1 passed
