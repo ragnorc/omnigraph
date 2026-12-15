@@ -164,20 +164,32 @@ fn authenticated(actor: Actor) -> Result<AuthenticatedActor, ApiError> {
 }
 
 fn caller(state: &AppState, actor: &AuthenticatedActor) -> Result<DeploymentCaller, ApiError> {
-    crate::handlers::authorize_request(
-        Some(actor),
-        state
-            .routing
-            .registry
-            .snapshot_ref()
-            .server_policy
-            .as_deref(),
-        PolicyRequest {
-            action: PolicyAction::ConfigManage,
-            branch: None,
-            target_branch: None,
-        },
-    )?;
+    // Both grants admit the route. Audit only the deciding grant from this
+    // snapshot. The cluster checks the proposed effects against applied policy
+    // before serving preflight resolves any provider credentials.
+    let snapshot = state.routing.registry.snapshot_ref();
+    let policy = snapshot.server_policy.as_deref();
+    let request = PolicyRequest {
+        action: PolicyAction::ConfigManage,
+        branch: None,
+        target_branch: None,
+    };
+    let manager = policy
+        .map(|engine| engine.authorize(actor.actor_id_str(), &request))
+        .transpose()
+        .map_err(|err| ApiError::internal(format!("policy: {err}")))?;
+    if let Some(decision) = manager.filter(|decision| decision.allowed) {
+        crate::handlers::log_policy_decision(actor, &request, &decision);
+    } else {
+        crate::handlers::authorize_request(
+            Some(actor),
+            policy,
+            PolicyRequest {
+                action: PolicyAction::Deploy,
+                ..request
+            },
+        )?;
+    }
     Ok(DeploymentCaller::AuthenticatedIdentity(
         IdentityAuthorization::authenticated(actor.actor_id_str()).map_err(refusal)?,
     ))
@@ -188,6 +200,17 @@ fn admission(state: &AppState) -> Result<&omnigraph_cluster::ClusterAdmission, A
         .cluster_admission
         .as_ref()
         .ok_or_else(|| ApiError::conflict("online deployment requires cluster serving admission"))
+}
+
+/// A cluster root read through a base serves the cluster its base holds, so
+/// a deployment is refused before it is planned or applied.
+fn refuse_on_a_clone_root(owner: &omnigraph_cluster::ClusterAdmission) -> Result<(), ApiError> {
+    if owner.reads_through_base() {
+        return Err(ApiError::conflict(
+            "this server serves a graph shallow clone of a base cluster root; a clone root takes no deployment",
+        ));
+    }
+    Ok(())
 }
 
 fn refusal(error: omnigraph_cluster::Diagnostic) -> ApiError {
@@ -363,9 +386,12 @@ pub(crate) async fn lookup(
     let ((deployment, revision), in_progress) = state
         .deployments
         .observe(Some(&id), || async {
-            omnigraph_cluster::deployment_receipt(owner.canonical_root(), &id, &identity)
-                .await
-                .map_err(refusal)
+            let receipt = if owner.reads_through_base() {
+                omnigraph_cluster::deployment_receipt_under_admission(owner, &id, &identity).await
+            } else {
+                omnigraph_cluster::deployment_receipt(owner.canonical_root(), &id, &identity).await
+            };
+            receipt.map_err(refusal)
         })
         .await?;
     Ok(Json(DeploymentOutput {
@@ -383,6 +409,9 @@ async fn observe_status(
     caller: &DeploymentCaller,
 ) -> Result<(DeploymentStatus, Option<ApiError>), ApiError> {
     let status = match owner.storage_binding() {
+        _ if owner.reads_through_base() => {
+            omnigraph_cluster::deployment_status_under_admission(owner, id, caller).await
+        }
         Some(binding) => {
             omnigraph_cluster::deployment_status_with_binding(binding, id, caller).await
         }
@@ -441,6 +470,7 @@ pub(crate) async fn plan(
     let caller = caller(&state, &authenticated(actor)?)?;
     let ApiJson(request) = request?;
     let owner = admission(&state)?;
+    refuse_on_a_clone_root(owner)?;
     let _gate = state.deployments.gate.try_lock().map_err(|_| {
         ApiError::conflict("deployment planning or apply is already running; observe submitted work by its original identity")
     })?;
@@ -483,6 +513,7 @@ pub(crate) async fn apply(
     let caller = caller(&state, &actor)?;
     let ApiJson(request) = request?;
     let owner = admission(&state)?.clone();
+    refuse_on_a_clone_root(&owner)?;
     if owner.canonical_root() != request.deployment.canonical_root() {
         return Err(ApiError::conflict(
             "deployment root differs from the serving cluster",
@@ -869,10 +900,10 @@ fn validate_serving_candidate(
         true,
         snapshot,
     )
-    .map_err(|error| {
-        ApiError::conflict(format!(
-            "deployment serving configuration is invalid: {error}"
-        ))
+    .map_err(|_| {
+        // The settings loader logs the rejected binding. Its diagnostic can
+        // name server environment variables, even for unchanged providers.
+        ApiError::conflict("deployment serving configuration is invalid. Check the server logs")
     })?;
     let crate::ServerConfigMode::Multi {
         graphs,

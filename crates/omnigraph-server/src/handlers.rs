@@ -9,9 +9,7 @@ use crate::operations::OwnedResult;
 use crate::redacted_cause::RedactedCause;
 use crate::registry::{GraphEntry, StartupFailure};
 use crate::serving::{GraphRequest, ServingView};
-use crate::workload::{
-    self, AdmissionGuard, COMPUTE_WEIGHT_OPERATION, ComputeWeight, IngressLease, WorkloadController,
-};
+use crate::workload::{AdmissionGuard, IngressLease};
 use futures::StreamExt;
 use omnigraph::Session;
 use omnigraph::db::{BranchCreated, MergeResult, SnapshotId};
@@ -128,8 +126,6 @@ pub(crate) async fn server_ready(
             .collect::<Vec<_>>();
         tokio::spawn(ticket.run(engines));
     }
-    // One snapshot, so the three held figures describe the same instant.
-    let compute = state.workload.snapshot();
     let output = ReadinessOutput {
         ready,
         status: if draining {
@@ -153,17 +149,6 @@ pub(crate) async fn server_ready(
         blocked_graph_count,
         shutdown_grace_seconds: state.shutdown_grace.as_secs(),
         index_counts: coverage,
-        compute_inflight_max: state.workload.limits().compute_inflight_max.map(u64::from),
-        bulk_compute_max: state
-            .workload
-            .limits()
-            .class_cap(workload::ComputeClass::Bulk)
-            .map(u64::from),
-        compute_held: compute.compute_count,
-        bulk_compute_held: compute.bulk_compute_count,
-        bulk_compute_waiting: compute.bulk_waiting as u64,
-        cpu_budget: omnigraph::cpu_budget::installed()
-            .and_then(omnigraph_api_types::CpuBudgetOutput::from_report),
     };
     let status = if ready {
         StatusCode::OK
@@ -1166,7 +1151,6 @@ pub(crate) async fn server_query(
         request.params.as_ref(),
         request.branch,
         request.snapshot,
-        &state.workload,
     )
     .await?
     .into_read_output()?;
@@ -1737,15 +1721,6 @@ pub(crate) async fn server_export(
             target_branch: None,
         },
     )?;
-    // Bulk compute weight comes first and is held for the whole stream: an
-    // export is long, so a few must not take the capacity reads need. It waits
-    // a bounded time for its turn and is then refused with 429, before it
-    // holds graph authority or transport memory.
-    let compute = state
-        .workload
-        .compute(ComputeWeight::EXPORT)
-        .await
-        .map_err(ApiError::from_workload_reject)?;
     // Reserve the bounded response transport before capturing the root cut so
     // a saturated client population can never hold graph authority while it
     // waits for process memory. Both operations finish before the 200 headers.
@@ -1766,7 +1741,6 @@ pub(crate) async fn server_export(
             // Declared first so wrapped producer/input resources drop before
             // the final graph request owner on every exit path.
             let _producer_graph = handle;
-            let _producer_compute = compute;
             let _producer_observer = observer;
             let _producer_input = input;
             // The producer half prevents disconnect from recycling queue bytes
@@ -1998,7 +1972,7 @@ pub(crate) async fn run_mutate(
         query.len() as u64 + params_json.map(|p| p.to_string().len() as u64).unwrap_or(0);
     let admission = state
         .workload
-        .try_admit_weighted(&actor_arc, est_bytes, COMPUTE_WEIGHT_OPERATION)
+        .try_admit(&actor_arc, est_bytes)
         .map_err(ApiError::from_workload_reject)?;
 
     let query = query.to_owned();
@@ -2104,7 +2078,6 @@ pub(crate) async fn run_query(
     params_json: Option<&Value>,
     branch: Option<String>,
     snapshot: Option<String>,
-    workload: &WorkloadController,
 ) -> std::result::Result<ReadDispatch, ApiError> {
     let file = classify(query)?;
     refuse_process_settings(&file.settings, session.baseline())?;
@@ -2203,10 +2176,6 @@ pub(crate) async fn run_query(
     let params = query_params_from_json(&query_decl.params, params_json)
         .map_err(|err| ApiError::bad_request(err.to_string()))?;
 
-    // The one read-execution door: a read holds a compute permit while it runs.
-    let _compute = workload
-        .try_compute(COMPUTE_WEIGHT_OPERATION)
-        .map_err(ApiError::from_workload_reject)?;
     let (result, graph_commit_id) = session
         .query_with_head(target.clone(), query, &selected_name, &params)
         .await
@@ -2548,6 +2517,19 @@ async fn invoke_stored_query(
         .and_then(|registry| registry.lookup(&name))
         .ok_or_else(|| ApiError::not_found(NOT_FOUND))?;
 
+    // Check names against the authorized declaration before dispatch. The
+    // shared inline binder can infer extra keys and fill a missing nullable
+    // parameter with null, which would hide a typo in a stored call.
+    if let Some(Value::Object(params)) = &req.params {
+        for key in params.keys() {
+            if !stored.decl.params.iter().any(|param| param.name == *key) {
+                return Err(ApiError::bad_request(format!(
+                    "unknown stored query parameter '{key}'"
+                )));
+            }
+        }
+    }
+
     // Detach what we need before `handle` moves into the runner — the
     // registry borrow lives inside `handle`.
     let source = Arc::clone(&stored.source);
@@ -2616,7 +2598,6 @@ async fn invoke_stored_query(
             req.params.as_ref(),
             req.branch,
             req.snapshot,
-            &state.workload,
         )
         .await?
         .into_read_output()?;
@@ -2762,10 +2743,25 @@ async fn authorize_load_scope(
     Ok(())
 }
 
-/// JSON `POST /load`:
-/// branch-exists / fork-if-`from` check, Cedar authorization, admission, the
-/// bulk `load_as`, and the `LoadReportOutput` mapping.
+/// Both load formats select the effect from the route before the engine
+/// decides whether to fork or stage rows. Only the original routes consult
+/// the compatibility flag.
+enum LoadRoute {
+    Standard,
+    Check,
+}
+
+impl LoadRoute {
+    fn check_only(self, requested: Option<bool>) -> bool {
+        match self {
+            Self::Standard => requested.unwrap_or(false),
+            Self::Check => true,
+        }
+    }
+}
+
 async fn run_json_load(
+    route: LoadRoute,
     state: AppState,
     handle: GraphRequest,
     ingress: IngressLease,
@@ -2792,11 +2788,11 @@ async fn run_json_load(
     let est_bytes = request.data.len() as u64;
     let admission = state
         .workload
-        .try_admit_weighted(&actor_arc, est_bytes, COMPUTE_WEIGHT_OPERATION)
+        .try_admit(&actor_arc, est_bytes)
         .map_err(ApiError::from_workload_reject)?;
     let actor_id = actor_id.map(str::to_owned);
     let options = omnigraph::loader::LoadOptions {
-        check: request.check.unwrap_or(false),
+        check: route.check_only(request.check),
         on_error: omnigraph::loader::OnError::Fail,
     };
     owned_write(&state, admission, ingress, handle.clone(), async move {
@@ -2851,6 +2847,9 @@ async fn run_json_load(
 /// it; without `from`, `branch` must already exist — a missing branch is a
 /// 404, never an implicit fork. **Destructive** when `mode` is `overwrite`
 /// or when the load produces conflicting writes.
+///
+/// For validation use `POST /load/check`. Older servers can ignore the
+/// compatibility flag `check: true` on this route and publish.
 pub(crate) async fn server_load(
     State(state): State<AppState>,
     Extension(handle): Extension<GraphRequest>,
@@ -2860,6 +2859,53 @@ pub(crate) async fn server_load(
 ) -> std::result::Result<Json<LoadReportOutput>, ApiError> {
     Ok(Json(
         run_json_load(
+            LoadRoute::Standard,
+            state,
+            handle,
+            ingress,
+            actor.as_ref().map(|Extension(actor)| actor),
+            request,
+        )
+        .await?,
+    ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/load/check",
+    tag = "mutations",
+    request_body = IngestRequest,
+    responses(
+        (status = 200, description = "Validated load with status `checked`, `commit: null` and `branch_created: false`", body = LoadReportOutput),
+        (status = 400, description = "Invalid load request or batch", body = ErrorOutput),
+        (status = 401, description = "Unauthorized", body = ErrorOutput),
+        (status = 403, description = "Forbidden", body = ErrorOutput),
+        (status = 404, description = "Target branch missing without `from`", body = ErrorOutput),
+        (status = 409, description = "Load conflict", body = ErrorOutput),
+        (status = 413, description = "Request, load, or external Blob admission exceeds a bounded ceiling", body = ErrorOutput),
+        (status = 424, description = "An allowed external Blob source could not be probed or read", body = ErrorOutput),
+        (status = 429, description = "Per-actor admission cap exceeded", body = ErrorOutput),
+        (status = 500, description = "Internal failure (code `internal`) during validation", body = ErrorOutput),
+        (status = 503, description = "An overlapping durable recovery intent must be resolved before retry", body = ErrorOutput),
+    ),
+    security(("bearer_token" = [])),
+)]
+/// Check a JSON load without creating a branch or publishing a commit.
+///
+/// Applies the same permissions, limits, validation and resolution as
+/// `POST /load`. A missing target with `from` is checked against its base.
+/// The route always checks, even if `check` is omitted or false. If the
+/// server lacks this route, never retry through `POST /load`.
+pub(crate) async fn server_load_check(
+    State(state): State<AppState>,
+    Extension(handle): Extension<GraphRequest>,
+    Extension(ingress): Extension<IngressLease>,
+    actor: Option<Extension<AuthenticatedActor>>,
+    ApiJson(request): ApiJson<IngestRequest>,
+) -> std::result::Result<Json<LoadReportOutput>, ApiError> {
+    Ok(Json(
+        run_json_load(
+            LoadRoute::Check,
             state,
             handle,
             ingress,
@@ -2913,7 +2959,7 @@ async fn collect_graph_batch_body(
         description = "Strict raw graph-level NDJSON. Each nonblank line is exactly one node envelope {\"type\":\"<Node>\",\"id\":\"<entity-id>\",\"data\":{...}} or edge envelope {\"edge\":\"<Edge>\",\"id\":\"<entity-id>\",\"from\":\"<src-id>\",\"to\":\"<dst-id>\",\"data\":{...}}. `data` defaults to {} and holds user properties; the optional top-level `id` follows ordinary ID semantics. Legacy-vintage graphs also accept `data.id` as identity when top-level `id` is absent and refuse both placements together. Duplicate, unknown, reserved physical, and noncanonical supplied entity-ID members are refused."
     ),
     responses(
-        (status = 200, description = "One committed graph-batch result", body = LoadReportOutput),
+        (status = 200, description = "Graph-batch load report", body = LoadReportOutput),
         (status = 400, description = "Malformed query or graph batch", body = ErrorOutput),
         (status = 401, description = "Unauthorized", body = ErrorOutput),
         (status = 403, description = "Forbidden", body = ErrorOutput),
@@ -2931,9 +2977,11 @@ async fn collect_graph_batch_body(
 /// Load one strict, bounded graph-level NDJSON batch.
 ///
 /// Bearer authentication runs in middleware. This handler completes both
-/// branch authorization checks before polling the raw body. A successful
-/// response describes logical schema declarations only and is returned after
-/// the ordinary graph commit is visible.
+/// branch authorization checks before polling the raw body. The report
+/// describes logical schema declarations and names the commit if published.
+///
+/// For validation use `POST /load/ndjson/check`. Older servers can ignore
+/// the compatibility parameter `check=true` on this route and publish.
 pub(crate) async fn server_load_ndjson(
     State(state): State<AppState>,
     Extension(handle): Extension<GraphRequest>,
@@ -2941,17 +2989,86 @@ pub(crate) async fn server_load_ndjson(
     ApiQuery(query): ApiQuery<GraphBatchLoadQuery>,
     request: Request,
 ) -> std::result::Result<Json<LoadReportOutput>, ApiError> {
+    run_ndjson_load(
+        LoadRoute::Standard,
+        state,
+        handle,
+        actor.as_ref().map(|Extension(actor)| actor),
+        query,
+        request,
+    )
+    .await
+}
+
+#[utoipa::path(
+    post,
+    path = "/load/ndjson/check",
+    tag = "mutations",
+    params(GraphBatchLoadQuery),
+    request_body(
+        content = String,
+        content_type = "application/x-ndjson",
+        description = "The same strict node and edge envelopes as POST /load/ndjson, one per nonblank line."
+    ),
+    responses(
+        (status = 200, description = "Validated load with status `checked`, `commit: null` and `branch_created: false`", body = LoadReportOutput),
+        (status = 400, description = "Invalid load request or batch", body = ErrorOutput),
+        (status = 401, description = "Unauthorized", body = ErrorOutput),
+        (status = 403, description = "Forbidden", body = ErrorOutput),
+        (status = 404, description = "Target branch missing without `from`", body = ErrorOutput),
+        (status = 409, description = "Load conflict", body = ErrorOutput),
+        (status = 413, description = "Request, load, or external Blob admission exceeds a bounded ceiling", body = ErrorOutput),
+        (status = 415, description = "Content-Type must be application/x-ndjson", body = ErrorOutput),
+        (status = 424, description = "An allowed external Blob source could not be probed or read", body = ErrorOutput),
+        (status = 429, description = "Per-actor admission cap exceeded", body = ErrorOutput),
+        (status = 500, description = "Internal failure (code `internal`) during validation", body = ErrorOutput),
+        (status = 503, description = "An overlapping durable recovery intent must be resolved before retry", body = ErrorOutput),
+    ),
+    security(("bearer_token" = [])),
+)]
+/// Check a strict NDJSON load without creating a branch or publishing a commit.
+///
+/// Applies the same permissions, limits, validation and resolution as
+/// `POST /load/ndjson`. A missing target with `from` is checked against its
+/// base. Authorization precedes reading the body. The route always checks,
+/// even if `check` is omitted or false. If the server lacks this route,
+/// never retry through `POST /load/ndjson`.
+pub(crate) async fn server_load_ndjson_check(
+    State(state): State<AppState>,
+    Extension(handle): Extension<GraphRequest>,
+    actor: Option<Extension<AuthenticatedActor>>,
+    ApiQuery(query): ApiQuery<GraphBatchLoadQuery>,
+    request: Request,
+) -> std::result::Result<Json<LoadReportOutput>, ApiError> {
+    run_ndjson_load(
+        LoadRoute::Check,
+        state,
+        handle,
+        actor.as_ref().map(|Extension(actor)| actor),
+        query,
+        request,
+    )
+    .await
+}
+
+async fn run_ndjson_load(
+    route: LoadRoute,
+    state: AppState,
+    handle: GraphRequest,
+    actor: Option<&AuthenticatedActor>,
+    query: GraphBatchLoadQuery,
+    request: Request,
+) -> std::result::Result<Json<LoadReportOutput>, ApiError> {
     let ingress = request
         .extensions()
         .get::<IngressLease>()
         .cloned()
         .ok_or_else(|| ApiError::internal("missing ingress reservation"))?;
-    let actor = actor.as_ref().map(|Extension(actor)| actor);
     let branch = query.branch.unwrap_or_else(|| "main".to_string());
     let from = query.from;
     let mode = query.mode.unwrap_or(omnigraph::loader::LoadMode::Merge);
     let options = omnigraph::loader::LoadOptions {
-        check: query.check.unwrap_or(false),
+        check: route.check_only(query.check),
         on_error: match query.on_error.unwrap_or(api::LoadOnError::Fail) {
             api::LoadOnError::Fail => omnigraph::loader::OnError::Fail,
             api::LoadOnError::Skip => omnigraph::loader::OnError::Skip {
@@ -3026,7 +3143,7 @@ pub(crate) async fn server_load_ndjson(
     let actor_id = actor.map(|actor| actor.actor_id.as_ref());
     let admission = state
         .workload
-        .try_admit_weighted(&actor_arc, data.len() as u64, COMPUTE_WEIGHT_OPERATION)
+        .try_admit(&actor_arc, data.len() as u64)
         .map_err(ApiError::from_workload_reject)?;
 
     let actor_id = actor_id.map(str::to_owned);
@@ -3670,7 +3787,7 @@ fn admit_branch_merge(
     // estimate suffices for the actor in-flight count.
     state
         .workload
-        .try_admit_weighted(&actor_arc, 256, COMPUTE_WEIGHT_OPERATION)
+        .try_admit(&actor_arc, 256)
         .map_err(ApiError::from_workload_reject)
 }
 
@@ -5164,9 +5281,11 @@ pub(crate) async fn server_changes_feed(
     let params = parse_change_query(raw.as_deref(), CHANGE_FEED_PARAMS)?;
     validate_change_http_limit(params.limit)?;
     let branch = requested_branch(params.branch.as_deref())?;
+    let actor = actor.as_ref().map(|Extension(actor)| actor);
+    let policy = handle.policy.as_deref();
     authorize_request(
-        actor.as_ref().map(|Extension(actor)| actor),
-        handle.policy.as_deref(),
+        actor,
+        policy,
         PolicyRequest {
             action: PolicyAction::Read,
             branch: Some(branch.clone()),
@@ -5192,9 +5311,13 @@ pub(crate) async fn server_changes_feed(
     };
 
     let scope = api::change_scope(&params.kinds, &params.types, &params.ops);
-    let page = {
-        let db = &handle.engine;
-        db.poll_change_feed_under(
+    // A new poll, including a cursor or page token, uses this request's
+    // actor and policy. Reuse grants only within that poll.
+    let mut checked = std::collections::BTreeSet::new();
+    let mut failure = None;
+    let page = handle
+        .engine
+        .poll_change_feed_readable_under(
             omnigraph::changes::ChangeFeedRequest {
                 branch: Some(branch.clone()),
                 position,
@@ -5203,11 +5326,26 @@ pub(crate) async fn server_changes_feed(
                 max_bytes: None,
                 max_commits: None,
             },
+            &mut |authored| {
+                if authored == branch || checked.contains(authored) {
+                    return true;
+                }
+                if !read_decision(actor, policy, &mut failure, authored) {
+                    return false;
+                }
+                checked.insert(authored.to_owned());
+                true
+            },
             state.change_lineage(),
         )
-        .await
-        .map_err(change_route_error)?
-    };
+        .await;
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    let page = page.map_err(|error| match error {
+        OmniError::Policy(message) => ApiError::forbidden(message),
+        other => change_route_error(other),
+    })?;
     Ok(Json(api::change_feed_output(&page)))
 }
 
@@ -5253,15 +5391,6 @@ pub(crate) async fn server_changes_baseline(
             target_branch: None,
         },
     )?;
-    // Bulk compute weight comes first and is held for the whole stream: an
-    // export is long, so a few must not take the capacity reads need. It waits
-    // a bounded time for its turn and is then refused with 429, before it
-    // holds graph authority or transport memory.
-    let compute = state
-        .workload
-        .compute(ComputeWeight::EXPORT)
-        .await
-        .map_err(ApiError::from_workload_reject)?;
     // Reserve the bounded response transport before capturing the cut so a
     // saturated client population can never hold graph authority while it
     // waits for process memory (the served-export ordering).
@@ -5283,7 +5412,6 @@ pub(crate) async fn server_changes_baseline(
             // Declared first so wrapped producer/input resources drop before
             // the final graph request owner on every exit path.
             let _producer_graph = handle;
-            let _producer_compute = compute;
             let _producer_observer = observer;
             let _producer_input = input;
             let _producer_queue_lease = producer_queue_lease;

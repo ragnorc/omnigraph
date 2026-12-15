@@ -62,7 +62,7 @@ pub use cost::{
     direction_probe_factor, estimate_rows, executed_hops, hydrate_chunk_bytes, scan_row_estimate,
     should_switch_to_csr,
 };
-pub use decision::CostDecision;
+pub use decision::{CostChoice, CostDecision};
 pub use error::PlanError;
 pub use explain::Explain;
 pub use gate::{Decision, Unrouted, accept_query, accept_query_explained, plan_query, route};
@@ -88,7 +88,7 @@ pub use physical::{
     HydratedBinding, HydratedColumn, NearestPolicy, NodeId, OperatorRow, OrderKey, OverfetchRung,
     PhysicalNode, PhysicalNodeKind, PhysicalPlan, PipelineShape, PipelineSink, PipelineSource,
     PipelineSpec, Prefilter, PrefilterMode, Properties, ROW_ADDRESS_PREFIX, RankArm, RankKind,
-    RankScope, RankedAccess, ScanInput, SideChain, StatisticSource, operator_rows,
+    RankScope, RankedAccess, ScanInput, SideChain, StatisticSource, operator_rows, outer_scan_of,
     validate_streams,
 };
 pub use ranking::{PlannedRanking, planned_ranking};

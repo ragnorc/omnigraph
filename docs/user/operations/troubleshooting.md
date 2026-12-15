@@ -38,7 +38,7 @@ The `ErrorCode` schema in `openapi.json` lists each code together with its HTTP 
 | 415 | The body's content type is not one the route accepts (`unsupported_media_type`) | Send JSON with `Content-Type: application/json`, or the type the route names |
 | 416 | Blob byte range is outside the value (`range_not_satisfiable`) | Use the returned length to choose a valid range |
 | 424 | An allowed external Blob source could not be read | Restore source availability or correct its URI/credentials |
-| 429 | Server or per-actor admission limit reached, or [`compute_inflight_max`](compute-admission.md) or its bulk share is reached (`the operation did not start`; an `export` waits up to 10 seconds first, and a refused `optimize` ends its record `failed`) | Use the whole-command disposition below before retrying; preserve `Retry-After` |
+| 429 | Server or per-actor admission limit reached | Use the whole-command disposition below before retrying; preserve `Retry-After` |
 | 500 | Server or stored-data integrity failure | Check server logs; do not assume partial success. A Blob delivery, change-route or streamed-response failure logs its error class (`error_variant`, and `storage_kind` for a storage failure), never its storage path; see below |
 | 503 | Admission is closed, the server's OIDC identity snapshot has expired, or the graph is not served (`service_unavailable`, `graph_unavailable`, both with `Retry-After`), or a published schema change requires completion (`recovery_required`) | Inspect the structured error; generic 503 is not permission to repeat a write |
 
@@ -87,16 +87,17 @@ the request it answered by the first row that matches:
 
 A refusal's own action follows its code: `recover` for a recovery intent or a
 full-text index to build, `retry` for `too_many_requests`,
-`service_unavailable`, `graph_unavailable`, `request_timeout` and
-`staged_object_expired`, `fix` for
-`unauthorized`, `bad_request`, `api_contract_mismatch`, `actor_mismatch`,
-`not_found`, `method_not_allowed`, `unattached_cannot_publish`,
-`branch_start_refusal`, `snapshot_released`, `payload_too_large`, `unsupported_media_type` and
-`range_not_satisfiable`, and
+`service_unavailable`, `graph_unavailable`, `request_timeout`,
+`staged_object_expired`, `cancelled` and `deadline_exceeded`, `fix` for
+`unauthorized`, `not_admitted`, `bad_request`, `api_contract_mismatch`,
+`actor_mismatch`, `not_found`, `method_not_allowed`, `unattached_cannot_publish`,
+`branch_start_refusal`, `snapshot_released`, `payload_too_large`,
+`unsupported_media_type`, `range_not_satisfiable` and `result_too_large`, and
 `refresh` for the rest: `forbidden`, `precondition_failed`, `conflict`,
 `writer_fenced`, `branch_exists`, `branch_deleted`, `branch_not_ready`,
 `external_blob_source`, `change_feed_gap` and `internal`. A write the server
-could not settle answers `500`.
+could not settle answers `500`. `cancelled`, `deadline_exceeded` and
+`result_too_large` come only from [MCP](mcp.md) and carry no HTTP status.
 
 The CLI reports the server's disposition when that request was the command's
 only effectful one, and otherwise its own account of the whole command, so a

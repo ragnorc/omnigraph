@@ -12,6 +12,7 @@ use std::path::Path;
 /// bindings. Always multi-graph routing.
 pub(crate) async fn load_cluster_settings(
     cluster_dir: &Path,
+    cli_base: Option<&str>,
     cli_bind: Option<String>,
     cli_allow_unauthenticated: bool,
     cli_require_all_graphs: bool,
@@ -23,9 +24,11 @@ pub(crate) async fn load_cluster_settings(
     // Any supported scheme-qualified argument (s3://, az://, file://) is a storage root; a
     // bare path is a config directory.
     let cluster_arg = cluster_dir.to_string_lossy();
-    let admitted = omnigraph_cluster::admit_serving_snapshot(&cluster_arg)
-        .await
-        .map_err(|diagnostics| serving_snapshot_error(cluster_dir, &diagnostics))?;
+    let admitted = match cli_base {
+        Some(base) => omnigraph_cluster::admit_serving_snapshot_over(&cluster_arg, base).await,
+        None => omnigraph_cluster::admit_serving_snapshot(&cluster_arg).await,
+    }
+    .map_err(|diagnostics| serving_snapshot_error(cluster_dir, &diagnostics))?;
     let (snapshot, _, admission) = admitted.into_parts();
     let mut config = match settings_from_snapshot(
         cluster_dir,
@@ -297,6 +300,28 @@ pub async fn load_server_settings(
     let cluster_dir = required_cluster(cli_cluster)?;
     load_cluster_settings(
         cluster_dir,
+        None,
+        cli_bind,
+        cli_allow_unauthenticated,
+        cli_require_all_graphs,
+    )
+    .await
+}
+
+/// [`load_server_settings`] for a storage root read through the applied
+/// cluster root `cli_base` (`--base`): the root holds only what this server
+/// writes, and the base is never written.
+pub async fn load_server_settings_over_base(
+    cli_cluster: Option<&PathBuf>,
+    cli_base: &str,
+    cli_bind: Option<String>,
+    cli_allow_unauthenticated: bool,
+    cli_require_all_graphs: bool,
+) -> Result<ServerConfig> {
+    let cluster_dir = required_cluster(cli_cluster)?;
+    load_cluster_settings(
+        cluster_dir,
+        Some(cli_base),
         cli_bind,
         cli_allow_unauthenticated,
         cli_require_all_graphs,
@@ -1233,6 +1258,51 @@ mod tests {
         assert_eq!(
             hex,
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[tokio::test]
+    async fn admitted_startup_accepts_applied_invariants() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("cluster.yaml"),
+            "version: 1\npolicies:\n  management:\n    file: policy.yaml\n    applies_to: [cluster]\n").unwrap();
+        fs::write(
+            dir.path().join("policy.yaml"),
+            "version: 1\ninvariants: [no_indirect_reads]\nrules: []\n",
+        )
+        .unwrap();
+        let caller = omnigraph_cluster::DeploymentCaller::storage_owner(None);
+        omnigraph_cluster::apply_deployment(dir.path(), None, &caller, |_, _, _| {})
+            .await
+            .unwrap();
+        let settings =
+            super::load_server_settings(Some(&dir.path().to_owned()), None, false, false)
+                .await
+                .unwrap();
+        let ServerConfigMode::Multi {
+            graphs,
+            config_path,
+            server_policy,
+            ..
+        } = settings.mode;
+        let state = super::open_multi_graph_state_admitted(
+            graphs,
+            Vec::new(),
+            server_policy.as_ref(),
+            config_path,
+            false,
+            settings.cluster_admission,
+        )
+        .await
+        .unwrap();
+        let snapshot = state.routing.registry.snapshot_ref();
+        assert!(
+            snapshot
+                .server_policy
+                .as_ref()
+                .unwrap()
+                .invariants()
+                .contains(&omnigraph_policy::PolicyInvariant::NoIndirectReads)
         );
     }
 

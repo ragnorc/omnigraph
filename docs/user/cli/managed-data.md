@@ -167,9 +167,12 @@ omnigraph load --target production --graph knowledge --data batch-01.jsonl --mod
 omnigraph load --target production --graph knowledge --data batch-02.jsonl --mode append --branch review --json
 ```
 
-Every load requires `change` for that graph. `--from` additionally requires
-`branch_create` when creating the target branch. Applied Cedar policy owns
-target change permission and the base-to-target creation permission.
+Use [`--check`](../mutations/load-check-and-report.md#check-a-load-without-writing)
+to validate a batch without writing. If the cluster lacks the check route,
+the CLI stops. Every load, including a check, requires `change` for that graph.
+`--from` also requires `branch_create` if the target branch is missing.
+Applied Cedar policy owns target change permission and the base-to-target
+creation permission.
 Identity credentials add no action ceiling. `invoke_query` is not required for loading.
 Review and merge use the existing branch operations and their separate
 permissions; a load does not merge its target branch.
@@ -194,13 +197,18 @@ every committed ID of that type. A delete and the edges it cascades to draw on
 the same allowance. No setting changes it. An overwrite cannot be split; a
 delete can be split into several commits.
 
-The request has a **300-second deadline**, including receipt download, with
-at most **10 seconds to connect** and **8 MiB of response data**. The CLI
-never follows redirects or automatically retries the load. A timeout,
-interrupted connection, response-limit failure, or invalid receipt can occur
-after the server created a branch or committed data. Preserve the batch,
-target and any response, then inspect that branch before deciding whether to
-retry. `--from` is not an idempotency key. A success receipt's
+The server allows **30 seconds by default** to receive the entire request
+body ([server settings](../deployment.md)). Use smaller `append` or `merge`
+batches if uploads approach this deadline. When the server returns HTTP 408
+with `request_timeout` and confirms `effects: none`, `action: retry`, the
+CLI retries the identical batch up to twice with backoff. Attempts and
+receipt download share a **300-second deadline**, with at most **10 seconds
+to connect** and **8 MiB of response data**. Redirects are refused.
+
+A lost response, interrupted connection or invalid receipt can follow a
+committed load or a newly created branch. The CLI returns that error
+immediately. Preserve the batch and target and inspect the branch before
+retrying. `--from` is not an idempotency key. A success receipt's
 `commit.actor_id` records the authenticated actor.
 
 These managed bounds apply only to managed targets. Direct and server targets

@@ -12,7 +12,6 @@ mod http_contract;
 mod http_operations;
 mod index_coverage;
 mod ingress;
-pub mod process_runtime;
 mod recorded_operations;
 pub use recorded_operations::OperationSettings;
 mod mcp;
@@ -26,8 +25,8 @@ use handlers::*;
 use settings::*;
 pub use settings::{
     ServerRuntimeState, classify_server_runtime_state, load_server_settings,
-    load_server_settings_with_bootstrap_handoff, load_server_settings_with_data_token_trust,
-    load_server_settings_with_identity_trust,
+    load_server_settings_over_base, load_server_settings_with_bootstrap_handoff,
+    load_server_settings_with_data_token_trust, load_server_settings_with_identity_trust,
 };
 pub mod auth;
 pub mod data_tokens;
@@ -162,7 +161,9 @@ fn hash_bearer_token(token: &str) -> BearerTokenHash {
         handlers::server_invoke_query_if_graph_commit,
         handlers::server_schema_get,
         handlers::server_load,
+        handlers::server_load_check,
         handlers::server_load_ndjson,
+        handlers::server_load_ndjson_check,
         handlers::server_branch_list,
         handlers::server_branch_create,
         handlers::server_branch_delete,
@@ -550,7 +551,6 @@ enum ApiErrorDetails {
     WriterFenced(api::WriterFencedOutput),
     KeyConflict(api::KeyConflictOutput),
     ResourceLimit(api::ResourceLimitOutput),
-    ComputeRefusal(api::ComputeRefusalOutput),
     BlobRange(api::BlobRangeOutput),
     ExternalBlobSource(api::ExternalBlobSourceOutput),
     RecoveryRequired(api::RecoveryRequiredOutput),
@@ -590,7 +590,6 @@ impl ApiErrorDetails {
             | Self::WriterFenced(_)
             | Self::KeyConflict(_)
             | Self::ResourceLimit(_)
-            | Self::ComputeRefusal(_)
             | Self::ExternalBlobSource(_)
             | Self::PreconditionFailure(_)
             | Self::BlobPreconditionFailure(_)
@@ -940,11 +939,30 @@ impl AppState {
         workload: workload::WorkloadController,
         config_path: Option<PathBuf>,
     ) -> std::result::Result<Self, InsertError> {
+        validate_embedded_policy(server_policy.as_ref())?;
+        Self::new_multi_entries_admitted(
+            entries,
+            bearer_tokens,
+            server_policy,
+            workload,
+            config_path,
+            None,
+        )
+    }
+
+    fn new_multi_entries_admitted(
+        entries: Vec<GraphEntry>,
+        bearer_tokens: Vec<(String, String)>,
+        server_policy: Option<PolicyEngine>,
+        workload: workload::WorkloadController,
+        config_path: Option<PathBuf>,
+        cluster_admission: Option<omnigraph_cluster::ClusterAdmission>,
+    ) -> std::result::Result<Self, InsertError> {
         let bearer_tokens = hash_bearer_tokens(bearer_tokens);
         let registry = Arc::new(GraphRegistry::from_entries(entries)?);
         registry.initialize_server_policy(server_policy.map(Arc::new));
         Ok(Self {
-            cluster_admission: None,
+            cluster_admission,
             deployments: Arc::new(deployment::DeploymentRuntime::default()),
             recorded: Arc::new(recorded_operations::RecordedOperations::default()),
             routing: GraphRouting {
@@ -1476,20 +1494,6 @@ impl ApiError {
             | workload::RejectReason::ReadIngressByteBudgetExceeded { .. } => {
                 Self::too_many_requests(reject.to_string())
             }
-            workload::RejectReason::ComputeExceeded(refusal) => Self::too_many_requests(
-                refusal.to_string(),
-            )
-            .with_details(ApiErrorDetails::ComputeRefusal(api::ComputeRefusalOutput {
-                class: match refusal.class {
-                    workload::ComputeClass::Serving => api::ComputeClass::Serving,
-                    workload::ComputeClass::Bulk => api::ComputeClass::Bulk,
-                },
-                cap: u64::from(refusal.cap),
-                waited_ms: u64::try_from(refusal.waited.as_millis()).unwrap_or(u64::MAX),
-                retry_after_ms: refusal
-                    .retry_after
-                    .map(|after| u64::try_from(after.as_millis()).unwrap_or(u64::MAX)),
-            })),
             workload::RejectReason::IngressReservationExceeded { .. } => {
                 Self::internal(reject.to_string())
             }
@@ -2106,8 +2110,8 @@ fn format_key_conflict(
     )
 }
 
-/// `Retry-After` value (seconds) emitted on every 429 and every 503 whose action
-/// is `retry`, except a compute refusal, which carries its class's estimate.
+/// Constant `Retry-After` value (seconds) emitted on every 429 and every 503
+/// whose action is `retry`.
 const RETRY_AFTER_SECONDS: &str = "60";
 
 impl IntoResponse for ApiError {
@@ -2117,13 +2121,6 @@ impl IntoResponse for ApiError {
         // settle answers 500 whatever failed underneath.
         let status = error.status();
         let mut headers = axum::http::HeaderMap::new();
-        // A compute refusal knows when to come back: its class's own estimate.
-        let compute_retry_after = match error.details.as_deref() {
-            Some(ApiErrorDetails::ComputeRefusal(refusal)) => Some(refusal.retry_after_ms),
-            _ => None,
-        };
-        // `Some(None)`: a refusal no retry can cure has no `Retry-After`.
-        let no_retry_helps = compute_retry_after == Some(None);
         if let Some(ApiErrorDetails::BlobPreconditionFailure(failure)) = error.details.as_deref()
             && let Some(etag) = failure
                 .current_etag
@@ -2142,7 +2139,6 @@ impl IntoResponse for ApiError {
         if output
             .disposition
             .is_some_and(|disposition| disposition.action == api::DispositionAction::Retry)
-            && !no_retry_helps
             && matches!(
                 status,
                 StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
@@ -2150,10 +2146,7 @@ impl IntoResponse for ApiError {
         {
             headers.insert(
                 axum::http::header::RETRY_AFTER,
-                compute_retry_after.flatten().map_or_else(
-                    || axum::http::HeaderValue::from_static(RETRY_AFTER_SECONDS),
-                    |millis| axum::http::HeaderValue::from(millis.div_ceil(1000).max(1)),
-                ),
+                axum::http::HeaderValue::from_static(RETRY_AFTER_SECONDS),
             );
         }
         let mut response = (status, headers, Json(output)).into_response();
@@ -2202,7 +2195,6 @@ impl ApiError {
                 ApiErrorDetails::WriterFenced(value) => output.writer_fenced = Some(value),
                 ApiErrorDetails::KeyConflict(value) => output.key_conflict = Some(value),
                 ApiErrorDetails::ResourceLimit(value) => output.resource_limit = Some(value),
-                ApiErrorDetails::ComputeRefusal(value) => output.compute_refusal = Some(value),
                 ApiErrorDetails::BlobRange(value) => output.blob_range = Some(value),
                 ApiErrorDetails::ExternalBlobSource(value) => {
                     output.external_blob_source = Some(value)
@@ -4305,13 +4297,6 @@ async fn serve_config(
     let tokens = token_source.load().await?;
     let process_defaults = ProcessDefaults::from_env()
         .map_err(|error| eyre!("session setting refused at startup: {error}"))?;
-    if let Some(budget) = omnigraph::cpu_budget::installed() {
-        info!(
-            cpu_threads = budget.cpu_threads.unwrap_or(0),
-            pools = %serde_json::to_string(&budget.pools).unwrap_or_default(),
-            "process CPU budget"
-        );
-    }
 
     // For runtime-state classification, "any policy configured" means
     // either the top-level/single-mode policy file OR a server-level
@@ -4527,6 +4512,9 @@ pub(crate) fn load_catalogue_policy(source: Option<&PolicySource>) -> Result<Opt
 /// one graph opens. An empty configuration opens none; the cluster settings
 /// loader verifies its applied revision before calling this function.
 ///
+/// Caller-supplied policies cannot declare deployment invariants. Use
+/// `load_server_settings` and `serve` for an applied cluster policy.
+///
 /// The bound 4 is a rule-of-thumb for I/O-bound work. At N ≤ 10 this
 /// trades startup latency for a small amount of concurrent S3 / Lance
 /// open pressure.
@@ -4581,7 +4569,15 @@ async fn open_server_engine(
         return Ok(Omnigraph::open(uri).await?);
     };
     let scope = owner.io_scope();
-    let db = if let Some(binding) = owner.storage_binding() {
+    let db = if let Some(base) = owner.graph_base(uri) {
+        let storage = match scope {
+            Some(scope) => {
+                omnigraph::storage::storage_read_through_scoped(&base, uri, scope).await?
+            }
+            None => omnigraph::storage::storage_read_through(&base, uri).await?,
+        };
+        Omnigraph::open_with_storage(uri, storage).await?
+    } else if let Some(binding) = owner.storage_binding() {
         // The claim must reach the same provider destination as the lease,
         // including when graph opening happens later during online activation.
         let graph = binding.for_uri(uri)?;
@@ -4646,6 +4642,13 @@ async fn open_multi_graph_state_admitted(
     Ok(state)
 }
 
+fn validate_embedded_policy(policy: Option<&PolicyEngine>) -> std::result::Result<(), InsertError> {
+    if policy.is_some_and(|p| !p.invariants().is_empty()) {
+        return Err(InsertError::UnmanagedPolicyInvariants);
+    }
+    Ok(())
+}
+
 /// Capture every fixed binding before exposing the startup inventory. Policy
 /// files are never re-read by a later graph-open completion.
 async fn prepare_multi_graph_state(
@@ -4655,6 +4658,17 @@ async fn prepare_multi_graph_state(
     config_path: PathBuf,
     admission: Option<omnigraph_cluster::ClusterAdmission>,
 ) -> Result<(AppState, PendingStartup)> {
+    // Only the applied snapshot captured under a serving admission
+    // carries deployment constraints. Later lock discovery does not bind
+    // a caller-supplied policy to that cluster's deployment ledger.
+    let server_policy = match server_policy_source {
+        Some(PolicySource::File(path)) => Some(PolicyEngine::load_cluster(path)?),
+        Some(PolicySource::Inline(source)) => Some(PolicyEngine::load_cluster_from_source(source)?),
+        None => None,
+    };
+    if admission.is_none() || matches!(server_policy_source, Some(PolicySource::File(_))) {
+        validate_embedded_policy(server_policy.as_ref())?;
+    }
     let mut admission = match admission {
         Some(admission) => Some(admission),
         None => omnigraph_cluster::acquire_serving_admission(&config_path.to_string_lossy())
@@ -4688,16 +4702,6 @@ async fn prepare_multi_graph_state(
                 .map_err(ClusterRefusal)?;
         }
     }
-
-    // Initial server-level policy, replaced atomically by deployment activation.
-    // The placeholder graph_id `"server"` is the sentinel the Cedar
-    // resource-model refactor maps to the singleton
-    // `Omnigraph::Server::"root"` entity at evaluation time.
-    let server_policy = match server_policy_source {
-        Some(PolicySource::File(path)) => Some(PolicyEngine::load_cluster(path)?),
-        Some(PolicySource::Inline(source)) => Some(PolicyEngine::load_cluster_from_source(source)?),
-        None => None,
-    };
 
     // Validate the whole identity map before any graph is opened. A failed
     // graph still occupies its configured key and root; duplicate or malformed
@@ -4742,10 +4746,15 @@ async fn prepare_multi_graph_state(
         }
     }
     let workload = workload::WorkloadController::from_env();
-    let mut state =
-        AppState::new_multi_entries(entries, tokens, server_policy, workload, Some(config_path))
-            .map_err(|err| eyre!("multi-graph registry: {err}"))?;
-    state.cluster_admission = admission;
+    let state = AppState::new_multi_entries_admitted(
+        entries,
+        tokens,
+        server_policy,
+        workload,
+        Some(config_path),
+        admission,
+    )
+    .map_err(|err| eyre!("multi-graph registry: {err}"))?;
     Ok((state, prepared))
 }
 

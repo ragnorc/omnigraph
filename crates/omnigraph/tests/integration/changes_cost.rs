@@ -299,6 +299,154 @@ node Document {
     .await;
 }
 
+/// On the adjacent path, only the candidate ids can contribute payload
+/// rows, at most one child and one matching parent per id in a page walk.
+/// Dense matches must still batch.
+#[tokio::test]
+async fn changes_page_parent_hydration_is_flat_in_touched_fragment_extent() {
+    use omnigraph::changes::ChangeOpKind;
+    use omnigraph::instrumentation::{MergeWriteProbes, with_merge_write_probes};
+
+    cost_harness(async {
+        let sparse = &[None, Some(1), Some(2)][..];
+        let batched = &[None][..];
+        let mut cases = Vec::new();
+        for extent in [512u64, 8_192] {
+            cases.extend([
+                ("first then gap", extent, vec![0, 128], sparse, None),
+                ("insert between updates", extent, vec![0, 64, 128], sparse, Some(64)),
+                (
+                    "spread",
+                    extent,
+                    vec![extent / 4, extent / 2, extent * 3 / 4],
+                    sparse,
+                    None,
+                ),
+                (
+                    "alternating",
+                    extent,
+                    (0..256).step_by(2).collect(),
+                    batched,
+                    None,
+                ),
+                (
+                    "run then gap",
+                    extent,
+                    (0..128).chain([extent - 8]).collect(),
+                    batched,
+                    None,
+                ),
+                ("contiguous", extent, (0..256).collect(), batched, None),
+            ]);
+        }
+        let dense: Vec<_> = (0..4_096).step_by(4).collect();
+        let dense_pages = [None, Some(dense.len())];
+        cases.push(("dense", 4_096, dense, &dense_pages, None));
+        for (name, extent, touched, page_sizes, inserted) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let db = Omnigraph::init(
+                dir.path().to_str().unwrap(),
+                "node Person {\n    name: String @key\n    age: I32?\n}\n",
+            )
+            .await
+            .unwrap();
+            let db = helpers::session(db);
+            let person = |index: u64, age: u64| {
+                format!(r#"{{"type":"Person","data":{{"name":"p{index:06}","age":{age}}}}}"#)
+            };
+            let rows: Vec<String> = (0..extent)
+                .filter(|&index| Some(index) != inserted)
+                .map(|index| person(index, 0))
+                .collect();
+            db.load_with_receipt("main", &rows.join("\n"), LoadMode::Merge)
+                .await
+                .unwrap();
+            let updates: Vec<String> = touched.iter().map(|&index| person(index, 1)).collect();
+            let updated = db
+                .load_with_receipt("main", &updates.join("\n"), LoadMode::Merge)
+                .await
+                .unwrap();
+            let expected: Vec<String> =
+                touched.iter().map(|index| format!("p{index:06}")).collect();
+
+            for &page_size in page_sizes {
+                let case = format!("{name}, extent {extent}, page size {page_size:?}");
+                let probes = MergeWriteProbes::default();
+                let mut token = None;
+                let mut ids = Vec::new();
+                loop {
+                    let before = probes.ordered_cursor_hydration_rows();
+                    let (page, io) = measure(with_merge_write_probes(
+                        probes.clone(),
+                        db.commit_changes_page(
+                            &updated.commit.graph_commit_id,
+                            &ChangeFeedScope::default(),
+                            token.as_deref(),
+                            page_size,
+                            None,
+                        ),
+                    ))
+                    .await;
+                    let page = page.unwrap();
+                    assert_eq!(
+                        io.candidate_transaction_reads, 1,
+                        "the update's page takes the adjacent candidate path"
+                    );
+                    assert_eq!(
+                        io.candidate_rows_examined,
+                        page.block.changes.len() as u64 + u64::from(page.next_page_token.is_some()),
+                        "{case}: examined the page and its continuation sentinel"
+                    );
+                    // A final chunk can prefetch candidates beyond the sentinel.
+                    // On a complete page the two bounds coincide.
+                    let hydrated = probes.ordered_cursor_hydration_rows() - before;
+                    let remaining = (expected.len() - ids.len()) as u64;
+                    // Each candidate has a child image. Only updates have a parent.
+                    let images = |count: u64| {
+                        let candidates = &touched[ids.len()..][..count as usize];
+                        count + candidates.iter().filter(|&&id| Some(id) != inserted).count() as u64
+                    };
+                    assert!(
+                        (images(io.candidate_rows_examined)..=images(remaining)).contains(&hydrated),
+                        "{case}: hydrated {hydrated} rows for {} examined of {remaining} candidates",
+                        io.candidate_rows_examined
+                    );
+                    for change in &page.block.changes {
+                        if Some(touched[ids.len()]) == inserted {
+                            assert_eq!(change.op, ChangeOpKind::Insert);
+                            assert!(change.before.is_none());
+                        } else {
+                            assert_eq!(change.op, ChangeOpKind::Update, "{}", change.id);
+                            assert_eq!(
+                                change.before.as_ref().unwrap().properties["age"],
+                                serde_json::json!(0)
+                            );
+                        }
+                        assert_eq!(
+                            change.after.as_ref().unwrap().properties["age"],
+                            serde_json::json!(1)
+                        );
+                        ids.push(change.id.clone());
+                    }
+                    match page.next_page_token {
+                        Some(next) => token = Some(next),
+                        None => break,
+                    }
+                }
+                assert_eq!(ids, expected, "{case}");
+                if page_size.is_none() {
+                    assert!(
+                        probes.ordered_cursor_hydration_calls() <= 64,
+                        "{case}: expected batched hydration, got {} scans",
+                        probes.ordered_cursor_hydration_calls()
+                    );
+                }
+            }
+        }
+    })
+    .await;
+}
+
 /// A delete's commit path proves it from the recorded ids, so its page data
 /// reads stay flat as the table grows.
 #[tokio::test]

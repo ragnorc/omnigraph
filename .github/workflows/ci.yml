@@ -794,6 +794,25 @@ jobs:
             --output-has "crossversion_upgrade::current_v10_refuses_and_rebuilds_genuine_v09_graph_end_to_end=v0.9 refusal and export/import rebuild completed" \
             --output-lacks "crossversion_upgrade::current_v10_refuses_and_rebuilds_genuine_v6_and_v6_refuses_v10=skipping: predecessor"
 
+      # Reuse the workspace test binaries for the HTTP comparison. The Lean
+      # toolchain stays out of Cargo builds and the Rust cache.
+      - name: Verify policy proofs and compare Rust and HTTP decisions
+        env:
+          LEAN_LINUX_SHA256: 2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb
+        run: |
+          set -euo pipefail
+          pin=$(cat verification/lean/lean-toolchain)
+          version=${pin##*:v}
+          tools=$(mktemp -d "$RUNNER_TEMP/lean.XXXXXXXX")
+          trap 'rm -rf "$tools"' EXIT
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
+            --output "$tools/lean.tar.zst" \
+            "https://github.com/leanprover/lean4/releases/download/v$version/lean-$version-linux.tar.zst"
+          echo "$LEAN_LINUX_SHA256  $tools/lean.tar.zst" | sha256sum --check
+          tar --zstd -xf "$tools/lean.tar.zst" --strip-components=1 -C "$tools"
+          rm "$tools/lean.tar.zst"
+          PATH="$tools/bin:$PATH" verification/lean/check.sh
+
       # Kept on every run, red or green: per-test durations and the compile's
       # unit timings are what a change to this job's scheduling is sized from.
       - name: Retain the nextest JUnit report
@@ -1293,7 +1312,7 @@ jobs:
           cargo test --locked "${selection[@]}" --lib -- --nocapture --test-threads=1 --exact \
             settings::tests::s3_bootstrap_handoff_serves_empty_then_deploys_first_graph \
             store::tests::rustfs_integration_a_bucket_store_keeps_bases_clones_records_and_builds \
-            gqt_tests::concurrent::owned_server::process::rustfs_integration_a_rebuild_repetition_runs_against_the_builds_own_server_over_a_bucket \
+            gqt_tests::concurrent::owned_server::process::rustfs_integration_a_clone_repetition_runs_against_the_builds_own_server_over_a_bucket \
             2>&1 | tee -a "$test_log"
 
           if grep -Eiq \
@@ -1325,7 +1344,7 @@ jobs:
             s3_storage::s3_read_through_adapter_masks_the_base_and_leaves_its_listing_as_it_was \
             s3_storage::s3_open_clone_reads_the_base_and_writes_only_its_own_prefix \
             store::tests::rustfs_integration_a_bucket_store_keeps_bases_clones_records_and_builds \
-            gqt_tests::concurrent::owned_server::process::rustfs_integration_a_rebuild_repetition_runs_against_the_builds_own_server_over_a_bucket \
+            gqt_tests::concurrent::owned_server::process::rustfs_integration_a_clone_repetition_runs_against_the_builds_own_server_over_a_bucket \
             public_physical_ref_token_rejects_s3_same_version_aba \
             s3::server_opens_s3_graph_directly_and_serves_snapshot_and_read \
             s3::server_boots_cluster_from_bare_storage_uri_and_serves_query \

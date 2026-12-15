@@ -2789,6 +2789,100 @@ fn merge_history_cost_rows(replay: &str) -> String {
     rows
 }
 
+/// Keep the same sparse delta and vary the extent of its one parent fragment.
+fn commit_changes_cost_rows(replay: &str) -> String {
+    use omnigraph::changes::{ChangeFeedScope, ChangeOpKind};
+
+    struct CommitChangesCost {
+        extent: usize,
+        label: &'static str,
+        continuation: &'static str,
+    }
+
+    impl omnigraph_dst::UniverseScenario<omnigraph_dst::memory::MemoryStorage> for CommitChangesCost {
+        type Output = ();
+
+        async fn run(
+            &self,
+            resources: &mut omnigraph_dst::memory::MemoryStorage,
+            _workload_seed: u64,
+        ) {
+            omnigraph_dst::cost::set_label("_changes_setup");
+            let db = session(
+                Omnigraph::init_with_storage(
+                    &resources.root,
+                    "node Person {\n    name: String @key\n    age: I32?\n}\n",
+                    resources.adapter.clone(),
+                    InitOptions::default(),
+                )
+                .await
+                .unwrap(),
+            );
+            let person = |index: usize, age: u32| {
+                format!(r#"{{"type":"Person","data":{{"name":"p{index:06}","age":{age}}}}}"#)
+            };
+            let rows: Vec<_> = (0..self.extent).map(|index| person(index, 0)).collect();
+            db.load("main", &rows.join("\n"), LoadMode::Merge)
+                .await
+                .unwrap();
+            let updates = [0, 128].map(|index| person(index, 1));
+            let updated = db
+                .load_with_receipt("main", &updates.join("\n"), LoadMode::Merge)
+                .await
+                .unwrap();
+            let detached = db.detach();
+            let db = detached.attach(Arc::new(
+                Omnigraph::open_with_storage(&resources.root, resources.adapter.clone())
+                    .await
+                    .unwrap(),
+            ));
+            let page = async |token: Option<String>| {
+                db.commit_changes_page(
+                    &updated.commit.graph_commit_id,
+                    &ChangeFeedScope::default(),
+                    token.as_deref(),
+                    Some(1),
+                    None,
+                )
+                .await
+                .unwrap()
+            };
+            omnigraph_dst::cost::set_label(self.label);
+            let first = page(None).await;
+            omnigraph_dst::cost::set_label(self.continuation);
+            let next = page(Some(first.next_page_token.unwrap())).await;
+            omnigraph_dst::cost::set_label("_changes_verify");
+            assert!(next.next_page_token.is_none());
+            for (block, id) in [(first.block, "p000000"), (next.block, "p000128")] {
+                assert_eq!(block.changes.len(), 1);
+                assert_eq!(block.changes[0].id, id);
+                assert_eq!(block.changes[0].op, ChangeOpKind::Update);
+            }
+        }
+    }
+
+    let mut rows = String::new();
+    for (extent, label, continuation) in [
+        (512, "CommitChangesPage512", "CommitChangesContinuation512"),
+        (
+            8_192,
+            "CommitChangesPage8192",
+            "CommitChangesContinuation8192",
+        ),
+    ] {
+        rows.push_str(&labeled_cost_rows_of(
+            format!("shared-memory://dst-changes-cost-{replay}-{label}"),
+            &CommitChangesCost {
+                extent,
+                label,
+                continuation,
+            },
+            &[label, continuation],
+        ));
+    }
+    rows
+}
+
 /// The cost of a one-row update after `commits` one-row inserts, each on a
 /// reopened handle, before and after `optimize`. Every insert lands as its
 /// own fragment; the update's key filter reads every fragment until
@@ -3523,6 +3617,141 @@ query matching() {
     )
 }
 
+/// An `exists` block over a 64-row table, each read on a freshly opened handle:
+/// one matching key before the id BTREE exists (the block reads its outer scan),
+/// then one key and six keys after it (few keys are fetched by id, many scanned).
+fn exists_block_cost_rows(replay: &str) -> String {
+    const SCHEMA: &str = "node Person {\n slug: String @key\n}\nnode Post {\n slug: String @key\n}\nnode Tag {\n slug: String @key\n}\nedge Authored: Person -> Post\nedge Tagged: Post -> Tag\n";
+    const QUERIES: &str = r#"
+query few() {
+    match {
+        $p: Person
+        exists {
+            $post: Post
+            $t: Tag { slug: "rare" }
+            $post tagged $t
+            $p authored $post
+        }
+    }
+    return { $p.slug }
+}
+query many() {
+    match {
+        $p: Person
+        exists {
+            $post: Post
+            $t: Tag { slug: "common" }
+            $post tagged $t
+            $p authored $post
+        }
+    }
+    return { $p.slug }
+}
+"#;
+    const LABELS: [&str; 3] = [
+        "ExistsBlockFewKeysNoIdIndex",
+        "ExistsBlockFewKeys",
+        "ExistsBlockManyKeys",
+    ];
+
+    struct ExistsBlockCost;
+
+    impl ExistsBlockCost {
+        async fn authors(
+            resources: &omnigraph_dst::memory::MemoryStorage,
+            label: &str,
+            query: &str,
+        ) -> Vec<String> {
+            omnigraph_dst::cost::set_label("_exists_block_open");
+            let reader = session(
+                Omnigraph::open_with_storage(&resources.root, resources.adapter.clone())
+                    .await
+                    .unwrap(),
+            );
+            omnigraph_dst::cost::set_label(label);
+            let rows = reader
+                .query(
+                    omnigraph::db::ReadTarget::branch("main"),
+                    QUERIES,
+                    query,
+                    &Default::default(),
+                )
+                .await
+                .unwrap()
+                .to_rust_json()
+                .unwrap();
+            omnigraph_dst::cost::set_label("_exists_block_verify");
+            let mut slugs: Vec<String> = rows
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["p.slug"].as_str().unwrap().to_string())
+                .collect();
+            slugs.sort();
+            slugs
+        }
+    }
+
+    impl omnigraph_dst::UniverseScenario<omnigraph_dst::memory::MemoryStorage> for ExistsBlockCost {
+        type Output = ();
+
+        async fn run(&self, resources: &mut omnigraph_dst::memory::MemoryStorage, _seed: u64) {
+            omnigraph_dst::cost::set_label("_exists_block_setup");
+            let writer = session(
+                Omnigraph::init_with_storage(
+                    &resources.root,
+                    SCHEMA,
+                    resources.adapter.clone(),
+                    InitOptions::default(),
+                )
+                .await
+                .unwrap(),
+            );
+            let mut seed: Vec<String> = (0..64)
+                .map(|row| format!(r#"{{"type":"Person","data":{{"slug":"p{row:02}"}}}}"#))
+                .collect();
+            seed.push(r#"{"type":"Tag","data":{"slug":"rare"}}"#.to_string());
+            seed.push(r#"{"type":"Tag","data":{"slug":"common"}}"#.to_string());
+            for (post, author, tag) in [
+                ("r0", "p01", "rare"),
+                ("c0", "p10", "common"),
+                ("c1", "p11", "common"),
+                ("c2", "p12", "common"),
+                ("c3", "p13", "common"),
+                ("c4", "p14", "common"),
+                ("c5", "p15", "common"),
+            ] {
+                seed.push(format!(r#"{{"type":"Post","data":{{"slug":"{post}"}}}}"#));
+                seed.push(format!(
+                    r#"{{"edge":"Authored","from":"{author}","to":"{post}"}}"#
+                ));
+                seed.push(format!(
+                    r#"{{"edge":"Tagged","from":"{post}","to":"{tag}"}}"#
+                ));
+            }
+            writer
+                .load_jsonl(&seed.join("\n"), LoadMode::Overwrite)
+                .await
+                .unwrap();
+            let unindexed = Self::authors(resources, LABELS[0], "few").await;
+            omnigraph_dst::cost::set_label("_exists_block_index");
+            writer.ensure_indices_as(None).await.unwrap();
+            drop(writer);
+            let few = Self::authors(resources, LABELS[1], "few").await;
+            let many = Self::authors(resources, LABELS[2], "many").await;
+            assert_eq!(unindexed, ["p01"]);
+            assert_eq!(few, ["p01"]);
+            assert_eq!(many, ["p10", "p11", "p12", "p13", "p14", "p15"]);
+        }
+    }
+
+    labeled_cost_rows_of(
+        format!("shared-memory://dst-exists-block-cost-{replay}"),
+        &ExistsBlockCost,
+        &LABELS,
+    )
+}
+
 /// A `nearest` read over the vector index the engine builds, on a freshly
 /// opened handle and again on the warm one. Before it uses the index, the scan
 /// reads the column's vector index details (issue #1297, through
@@ -4168,6 +4397,10 @@ fn carried_write_cost_rows(replay: &str) -> String {
 
 fn branch_write_cost_rows(replay: &str) -> String {
     struct BranchWriteCost;
+    const DETAILS: [(i64, &str); 2] = [
+        (3, "BranchListDetailedHistory3"),
+        (32, "BranchListDetailedHistory32"),
+    ];
 
     impl BranchWriteCost {
         async fn set_age(db: &Session, age: i64) {
@@ -4214,13 +4447,48 @@ fn branch_write_cost_rows(replay: &str) -> String {
                 .find(|(name, _, _)| name == "Alice")
                 .unwrap();
             assert_eq!(alice.1, 33);
+
+            // Policy planning observes an advanced fork and an unchanged
+            // child through the already open handle. Deepening the fork's
+            // history must leave the cost of reading their origins flat.
+            omnigraph_dst::cost::set_label("_branch_details_setup");
+            db.branch_create_from(omnigraph::db::ReadTarget::branch("feature"), "nested")
+                .await
+                .unwrap();
+            let mut written = 3;
+            for (depth, label) in DETAILS {
+                omnigraph_dst::cost::set_label("_branch_details_setup");
+                for revision in written..depth {
+                    Self::set_age(&db, 31 + revision).await;
+                }
+                written = depth;
+                let reader = Omnigraph::open_read_only_with_storage(
+                    &resources.root,
+                    resources.adapter.clone(),
+                )
+                .await
+                .unwrap();
+                omnigraph_dst::cost::set_label(label);
+                let listing = reader.branch_list_detailed(&mut |_| true).await.unwrap();
+                omnigraph_dst::cost::set_label("_branch_details_verify");
+                assert_eq!(listing.branches, ["main", "feature", "nested"]);
+                let [_, feature, nested] = listing.details.as_slice() else {
+                    panic!("expected details for every branch");
+                };
+                assert!(feature.lifetime_id.is_some());
+                assert_eq!(nested.from_lifetime_id, feature.lifetime_id);
+                assert_eq!(
+                    nested.from_commit_id.as_ref().unwrap(),
+                    &nested.head.as_ref().unwrap().graph_commit_id
+                );
+            }
         }
     }
 
-    labeled_cost_rows(
+    labeled_cost_rows_of(
         format!("shared-memory://dst-branch-write-cost-{replay}"),
         &BranchWriteCost,
-        "BranchWrite",
+        &["BranchWrite", DETAILS[0].1, DETAILS[1].1],
     )
 }
 
@@ -5232,6 +5500,7 @@ fn dst_bench_cost_count_golden() {
     let full = ledger.render();
     omnigraph_dst::cost::disarm();
     table.push_str(&merge_history_cost_rows("a"));
+    table.push_str(&commit_changes_cost_rows("a"));
     table.push_str(&branch_write_cost_rows("a"));
     table.push_str(&diff_cost_rows("a"));
     table.push_str(&commit_list_cost_rows("a"));
@@ -5245,6 +5514,7 @@ fn dst_bench_cost_count_golden() {
     table.push_str(&keyed_write_table_size_cost_rows("a"));
     table.push_str(&boolean_text_filter_cost_rows("a"));
     table.push_str(&nearest_cost_rows("a"));
+    table.push_str(&exists_block_cost_rows("a"));
     table.push_str(&vector_index_recovery_cost_rows("a"));
     table.push_str(&carried_write_cost_rows("a"));
     table.push_str(&writer_claim_cost_rows("a"));
@@ -5254,6 +5524,7 @@ fn dst_bench_cost_count_golden() {
     let mut table2 = ledger2.render_calls();
     omnigraph_dst::cost::disarm();
     table2.push_str(&merge_history_cost_rows("b"));
+    table2.push_str(&commit_changes_cost_rows("b"));
     table2.push_str(&branch_write_cost_rows("b"));
     table2.push_str(&diff_cost_rows("b"));
     table2.push_str(&commit_list_cost_rows("b"));
@@ -5267,6 +5538,7 @@ fn dst_bench_cost_count_golden() {
     table2.push_str(&keyed_write_table_size_cost_rows("b"));
     table2.push_str(&boolean_text_filter_cost_rows("b"));
     table2.push_str(&nearest_cost_rows("b"));
+    table2.push_str(&exists_block_cost_rows("b"));
     table2.push_str(&vector_index_recovery_cost_rows("b"));
     table2.push_str(&carried_write_cost_rows("b"));
     table2.push_str(&writer_claim_cost_rows("b"));
