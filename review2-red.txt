@@ -1,0 +1,26 @@
+# Red: second-review tests before their fixes (merge fefd026dd, new tests added)
+
+        FAIL [   0.018s] (1/2) omnigraph-compiler ir::render_tests::universal_type_validates_interiors_and_internal_carrier_boundaries
+    test ir::render_tests::universal_type_validates_interiors_and_internal_carrier_boundaries ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 501 filtered out; finished in 0.00s
+    thread 'ir::render_tests::universal_type_validates_interiors_and_internal_carrier_boundaries' (21475) panicked at crates/omnigraph-compiler/src/ir/mod.rs:1043:13:
+    assertion `left == right` failed: Cast { expr: Literal(List([]), Value { scalar: F64, list: true, nullable: false }), ty: ExactInteger { list: true, nullable: false } }
+      left: true
+     right: false
+        FAIL [   0.019s] (2/2) omnigraph-planner validate::tests::an_older_semantics_envelope_never_reaches_acceptance_issue_1650
+    test validate::tests::an_older_semantics_envelope_never_reaches_acceptance_issue_1650 ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 77 filtered out; finished in 0.00s
+    thread 'validate::tests::an_older_semantics_envelope_never_reaches_acceptance_issue_1650' (21474) panicked at crates/omnigraph-planner/src/validate/tests.rs:1554:22:
+    a version-2 envelope deserialized, and accept_replay returned Ok(())
+     Summary [   0.031s] 2 tests run: 0 passed, 2 failed, 5979 skipped
+        FAIL [   0.018s] (1/2) omnigraph-compiler ir::render_tests::universal_type_validates_interiors_and_internal_carrier_boundaries
+        FAIL [   0.019s] (2/2) omnigraph-planner validate::tests::an_older_semantics_envelope_never_reaches_acceptance_issue_1650
+error: test run failed
+
+# Evaluator assertion, with only the finding-2 code fix stashed
+thread 'engine::constant::tests::mixed_list_literal_narrowing_builds_its_written_members_issue_1650' (416) panicked at crates/omnigraph/src/engine/constant.rs:386:13:
+literal carries a node type
+test engine::constant::tests::mixed_list_literal_narrowing_builds_its_written_members_issue_1650 ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 691 filtered out; finished in 0.01s
+        FAIL [   0.037s] (1/1) omnigraph-engine engine::constant::tests::mixed_list_literal_narrowing_builds_its_written_members_issue_1650
+     Summary [   0.047s] 1 test run: 0 passed, 1 failed, 5980 skipped

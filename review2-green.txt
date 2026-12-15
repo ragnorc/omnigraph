@@ -1,0 +1,23 @@
+# Green: after the fixes (ef1acad03)
+
+        PASS [   0.033s] (153/782) omnigraph-compiler ir::render_tests::universal_type_validates_interiors_and_internal_carrier_boundaries
+        PASS [   0.048s] (520/782) omnigraph-engine engine::constant::tests::mixed_list_literal_narrowing_builds_its_written_members_issue_1650
+        PASS [   0.155s] (557/782) omnigraph-engine::integration engine_v2_plan_replay::an_older_semantics_plan_of_a_narrowed_literal_asks_for_the_query_again_issue_1650
+        PASS [   0.039s] (648/782) omnigraph-planner validate::tests::an_older_semantics_envelope_never_reaches_acceptance_issue_1650
+     Summary [   3.476s] 782 tests run: 782 passed, 5199 skipped
+
+# compiler + planner + engine packages, RUST_MIN_STACK=16777216 as in CI
+     Summary [  79.528s] 2694 tests run: 2693 passed, 1 failed, 24 skipped
+        FAIL [   1.287s] ( 701/2694) omnigraph-engine db::upgrade::tests::interrupted::unreadable_legacy_object_asks_for_a_rerun
+(the one failure is a chmod-000 test that cannot fail a read as root on this box; it also fails on main here)
+
+# GQT corpus
+test result: ok. 72 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.64s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 532 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.15s
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.06s
+test result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.18s
+
+# cargo dev-clippy
+    Finished `dev` profile [unoptimized] target(s) in 2m 01s
