@@ -22,8 +22,8 @@ pub(crate) mod subset;
 
 pub use budget::{Budget, ValidationLimits};
 pub use replay::{
-    REPLAY_VERSION, RULES_VERSION, ReplayEnvelope, ReplayQuery, ReplayRefusal, SEMANTICS_VERSION,
-    accept_replay, catalog_digest, decode_replay,
+    REPLAY_VERSION, RULES_VERSION, ReplayEnvelope, ReplayQuery, ReplayRefusal, ReplayVersions,
+    SEMANTICS_VERSION, accept_replay, catalog_digest, decode_replay,
 };
 pub use requirements::{KeyIds, Requirements};
 pub use subset::{ChainNode, ChainRanking, Derivation, Rule, Step};

@@ -3,9 +3,11 @@
 //! inputs of its query and the scope it was accepted under; replay decodes
 //! it within the evidence byte limit, refuses unsupported versions before
 //! decoding the plan, and accepts it again against requirements derived
-//! afresh from the recompiled query. Deserialization never builds an
-//! accepted plan, and a serialized type context or binding cannot validate
-//! itself.
+//! afresh from the recompiled query. The envelope's [`ReplayVersions`] holds
+//! only the supported versions, as a [`BoundPlan`] holds only its own, so no
+//! envelope of another version reaches acceptance by any path.
+//! Deserialization never builds an accepted plan, and a serialized type
+//! context or binding cannot validate itself.
 
 use omnigraph_compiler::CatalogIdentity;
 use omnigraph_compiler::catalog::Catalog;
@@ -42,12 +44,77 @@ pub struct ReplayQuery {
     pub name: String,
 }
 
+/// The versions an envelope was written under. The type holds only the
+/// supported ones: it serializes as [`REPLAY_VERSION`], [`RULES_VERSION`]
+/// and [`SEMANTICS_VERSION`], and deserializing any other refuses as
+/// replan-required. So no envelope of another format, rule catalogue or
+/// semantics exists in memory, whether it came through [`decode_replay`],
+/// a caller's own deserialization or a struct literal, and
+/// [`accept_replay`] needs no check of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplayVersions(());
+
+impl ReplayVersions {
+    pub const SUPPORTED: Self = Self(());
+}
+
+impl Serialize for ReplayVersions {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        RecordedVersions::SUPPORTED.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ReplayVersions {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        RecordedVersions::deserialize(deserializer)?
+            .supported()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+/// The versions as stored, before they are checked.
+#[derive(Serialize, Deserialize)]
+struct RecordedVersions {
+    replay_version: u32,
+    rules_version: u32,
+    semantics_version: u32,
+}
+
+impl RecordedVersions {
+    const SUPPORTED: Self = Self {
+        replay_version: REPLAY_VERSION,
+        rules_version: RULES_VERSION,
+        semantics_version: SEMANTICS_VERSION,
+    };
+
+    /// The one version check: every stored version is the supported one.
+    fn supported(self) -> Result<ReplayVersions, ReplayRefusal> {
+        for (field, found, supported) in [
+            ("replay_version", self.replay_version, REPLAY_VERSION),
+            ("rules_version", self.rules_version, RULES_VERSION),
+            (
+                "semantics_version",
+                self.semantics_version,
+                SEMANTICS_VERSION,
+            ),
+        ] {
+            if found != supported {
+                return Err(ReplayRefusal::ReplanRequired {
+                    reason: format!(
+                        "{field} {found} is not the supported {supported}; resubmit the query"
+                    ),
+                });
+            }
+        }
+        Ok(ReplayVersions::SUPPORTED)
+    }
+}
+
 /// A saved plan with everything replay needs to accept it again.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReplayEnvelope {
-    pub replay_version: u32,
-    pub rules_version: u32,
-    pub semantics_version: u32,
+    #[serde(flatten)]
+    pub versions: ReplayVersions,
     pub query: ReplayQuery,
     /// The scope the plan was accepted under; replay must reach it again.
     pub scope: ValidationScope,
@@ -61,14 +128,6 @@ pub struct ReplayEnvelope {
     pub derivation: Option<Derivation>,
 }
 
-/// The versions of an envelope, read before anything else is decoded.
-#[derive(Deserialize)]
-struct Header {
-    replay_version: u32,
-    rules_version: u32,
-    semantics_version: u32,
-}
-
 impl ReplayEnvelope {
     /// The envelope of an accepted run: its query, its bound plan, the scope
     /// its acceptance reached and the schema it was accepted under.
@@ -80,9 +139,7 @@ impl ReplayEnvelope {
         catalog: Option<String>,
     ) -> Self {
         Self {
-            replay_version: REPLAY_VERSION,
-            rules_version: RULES_VERSION,
-            semantics_version: SEMANTICS_VERSION,
+            versions: ReplayVersions::SUPPORTED,
             query: ReplayQuery {
                 source: source.to_string(),
                 name: name.to_string(),
@@ -148,27 +205,11 @@ pub fn decode_replay(
     limits: ValidationLimits,
 ) -> Result<ReplayEnvelope, ReplayRefusal> {
     Budget::new(limits).evidence_bytes(u64::try_from(bytes.len()).unwrap_or(u64::MAX))?;
-    let header: Header =
+    let recorded: RecordedVersions =
         serde_json::from_slice(bytes).map_err(|error| ReplayRefusal::ReplanRequired {
             reason: format!("the bytes carry no replay envelope header: {error}"),
         })?;
-    for (field, found, supported) in [
-        ("replay_version", header.replay_version, REPLAY_VERSION),
-        ("rules_version", header.rules_version, RULES_VERSION),
-        (
-            "semantics_version",
-            header.semantics_version,
-            SEMANTICS_VERSION,
-        ),
-    ] {
-        if found != supported {
-            return Err(ReplayRefusal::ReplanRequired {
-                reason: format!(
-                    "{field} {found} is not the supported {supported}; resubmit the query"
-                ),
-            });
-        }
-    }
+    recorded.supported()?;
     serde_json::from_slice(bytes).map_err(|error| ReplayRefusal::InvalidEvidence {
         reason: format!("the replay envelope does not decode: {error}"),
     })
@@ -235,9 +276,7 @@ mod tests {
 
     fn envelope() -> ReplayEnvelope {
         ReplayEnvelope {
-            replay_version: REPLAY_VERSION,
-            rules_version: RULES_VERSION,
-            semantics_version: SEMANTICS_VERSION,
+            versions: ReplayVersions::SUPPORTED,
             query: ReplayQuery {
                 source: "query q() { match { $d: Doc } return { $d.slug } }".to_string(),
                 name: "q".to_string(),

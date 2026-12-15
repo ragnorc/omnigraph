@@ -1520,3 +1520,49 @@ fn a_full_text_call_needs_a_recorded_index_segment() {
         );
     }
 }
+
+/// A saved plan of `$d.year in [9007199254740993, 2.0]` records the same
+/// cast under semantics versions 2 and 3, and version 2 evaluated it to
+/// another row (#1650). The versions are part of the envelope's type, so a
+/// Rust caller that deserializes a version-2 envelope itself, without
+/// `decode_replay`, never holds one to pass to `accept_replay`: the
+/// deserialization is the replan-required refusal.
+#[test]
+fn an_older_semantics_envelope_never_reaches_acceptance_issue_1650() {
+    const QUERY: &str = r#"query q() {
+    match { $d: Doc $d.year in [9007199254740993, 2.0] }
+    return { $d.slug }
+}"#;
+    let fixture = Fixture::new(QUERY, &[]);
+    let accepted = fixture
+        .accept(fixture.plan())
+        .expect("the plan is accepted");
+    let envelope = ReplayEnvelope::new(
+        QUERY,
+        "q",
+        crate::bound::BoundPlan {
+            plan: accepted.plan().clone(),
+            values: crate::bound::ValueTable::default(),
+        },
+        accepted.evidence(),
+        catalog_digest(&fixture.catalog),
+    );
+    let current: ReplayEnvelope = serde_json::from_slice(&envelope.to_bytes()).unwrap();
+    accept_replay(current, &fixture.input()).expect("the current envelope is accepted");
+
+    let mut saved = serde_json::to_value(&envelope).unwrap();
+    saved["semantics_version"] = serde_json::json!(2);
+    match serde_json::from_value::<ReplayEnvelope>(saved) {
+        Ok(older) => panic!(
+            "a version-2 envelope deserialized, and accept_replay returned {:?}",
+            accept_replay(older, &fixture.input()).map(|_| ())
+        ),
+        Err(error) => {
+            let error = error.to_string();
+            assert!(
+                error.contains("replan required") && error.contains("semantics_version 2"),
+                "{error}"
+            );
+        }
+    }
+}

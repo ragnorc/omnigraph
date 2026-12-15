@@ -101,8 +101,8 @@ pub use source::{
 };
 pub use validate::{
     AcceptInput, AcceptedBoundPlan, AcceptedPlan, Evidence, KeyIds, ReplayEnvelope, ReplayQuery,
-    ReplayRefusal, ValidationError, ValidationLimits, ValidationScope, ValidationSummary,
-    accept_replay, catalog_digest, decode_replay,
+    ReplayRefusal, ReplayVersions, ValidationError, ValidationLimits, ValidationScope,
+    ValidationSummary, accept_replay, catalog_digest, decode_replay,
 };
 
 #[cfg(test)]
