@@ -156,11 +156,11 @@ pub fn comparison_types(
         left_domain
     } else if left_domain.numeric() && right_domain.numeric() {
         if right_literal.is_none()
-            && left_literal.is_some_and(|value| literal_round_trips(value, right_domain))
+            && left_literal.is_some_and(|value| literal_narrows(value, right_domain))
         {
             right_domain
         } else if left_literal.is_none()
-            && right_literal.is_some_and(|value| literal_round_trips(value, left_domain))
+            && right_literal.is_some_and(|value| literal_narrows(value, left_domain))
         {
             left_domain
         } else {
@@ -193,18 +193,37 @@ fn numeric_cast_shape(source: &ExprType, target: &ExprType) -> bool {
         && domain(target).is_some_and(Domain::numeric)
 }
 
-/// Literal narrowing is legal only when every member, as written, is exact in
-/// the target domain. Parameter payloads never participate in this proof. The
-/// exact carrier has no literal form, so a literal reaches it only by the
-/// widening of an integer type that `cast_allowed` admits.
-pub fn cast_expr_allowed(expr: &IRExpr, target: &ExprType) -> bool {
+/// How a recorded cast converts its operand: the one decision the IR
+/// validator and the engine's evaluator both read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CastKind {
+    /// The target is the common numeric domain of the source and the
+    /// target: the conversion of the source's values. The only cast to the
+    /// exact carrier.
+    Widening,
+    /// A literal whose every member, as written, is exact in the target, a
+    /// public scalar type: its members, built at the target.
+    LiteralNarrowing,
+}
+
+/// The kind of a cast from `expr` to `target`, or `None` when it is not a
+/// permitted numeric conversion. Parameter payloads never participate in the
+/// narrowing proof, and the exact carrier, which has no literal form, is
+/// never its target.
+pub fn cast_kind(expr: &IRExpr, target: &ExprType) -> Option<CastKind> {
     if cast_allowed(expr.ty(), target) {
-        return true;
+        return Some(CastKind::Widening);
     }
     let (Some(target_domain), Some(value)) = (domain(target), literal(expr)) else {
-        return false;
+        return None;
     };
-    numeric_cast_shape(expr.ty(), target) && literal_round_trips(value, target_domain)
+    (numeric_cast_shape(expr.ty(), target) && literal_narrows(value, target_domain))
+        .then_some(CastKind::LiteralNarrowing)
+}
+
+/// Whether the IR may record a cast from `expr` to `target`.
+pub fn cast_expr_allowed(expr: &IRExpr, target: &ExprType) -> bool {
+    cast_kind(expr, target).is_some()
 }
 
 fn cast(expr: IRExpr, ty: ExprType) -> Result<IRExpr> {
@@ -298,11 +317,21 @@ pub fn block(left: BlockAggregateExpr, op: CompOp, right: IRExpr) -> Result<Subq
     Ok(predicate)
 }
 
+/// A literal narrows only to a public scalar type: the exact carrier has no
+/// literal form, so no member check, vacuous for an empty list or a null,
+/// can admit it.
+fn literal_narrows(value: &Literal, target: Domain) -> bool {
+    match target {
+        Domain::Scalar(scalar) => literal_round_trips(value, scalar),
+        Domain::Exact => false,
+    }
+}
+
 /// Round trips judge each member as written. An Integer member of a list
 /// unified to F64 is its integer, not its F64 rounding: the engine builds a
 /// narrowed literal from its written members at the target type, so the proof
-/// and the value it admits agree. No literal narrows to the exact carrier.
-fn literal_round_trips(value: &Literal, target: Domain) -> bool {
+/// and the value it admits agree.
+fn literal_round_trips(value: &Literal, target: ScalarType) -> bool {
     match value {
         Literal::Null => true,
         Literal::List(items) => items
@@ -314,31 +343,29 @@ fn literal_round_trips(value: &Literal, target: Domain) -> bool {
     }
 }
 
-fn integer_round_trips(value: i128, target: Domain) -> bool {
-    use Domain::Scalar;
+fn integer_round_trips(value: i128, target: ScalarType) -> bool {
     match target {
-        Scalar(ScalarType::I32) => i32::try_from(value).is_ok(),
-        Scalar(ScalarType::I64) => i64::try_from(value).is_ok(),
-        Scalar(ScalarType::U32) => u32::try_from(value).is_ok(),
-        Scalar(ScalarType::U64) => u64::try_from(value).is_ok(),
-        Scalar(ScalarType::F32) => (value as f32) as i128 == value,
-        Scalar(ScalarType::F64) => (value as f64) as i128 == value,
+        ScalarType::I32 => i32::try_from(value).is_ok(),
+        ScalarType::I64 => i64::try_from(value).is_ok(),
+        ScalarType::U32 => u32::try_from(value).is_ok(),
+        ScalarType::U64 => u64::try_from(value).is_ok(),
+        ScalarType::F32 => (value as f32) as i128 == value,
+        ScalarType::F64 => (value as f64) as i128 == value,
         _ => false,
     }
 }
 
-fn float_round_trips(value: f64, target: Domain) -> bool {
+fn float_round_trips(value: f64, target: ScalarType) -> bool {
     if !value.is_finite() {
         return false;
     }
-    use Domain::Scalar;
     let range = match target {
-        Scalar(ScalarType::F64) => return true,
-        Scalar(ScalarType::F32) => return f64::from(value as f32).to_bits() == value.to_bits(),
-        Scalar(ScalarType::I32) => (-2_f64.powi(31), 2_f64.powi(31)),
-        Scalar(ScalarType::I64) => (-2_f64.powi(63), 2_f64.powi(63)),
-        Scalar(ScalarType::U32) => (0.0, 2_f64.powi(32)),
-        Scalar(ScalarType::U64) => (0.0, 2_f64.powi(64)),
+        ScalarType::F64 => return true,
+        ScalarType::F32 => return f64::from(value as f32).to_bits() == value.to_bits(),
+        ScalarType::I32 => (-2_f64.powi(31), 2_f64.powi(31)),
+        ScalarType::I64 => (-2_f64.powi(63), 2_f64.powi(63)),
+        ScalarType::U32 => (0.0, 2_f64.powi(32)),
+        ScalarType::U64 => (0.0, 2_f64.powi(64)),
         _ => return false,
     };
     value.fract() == 0.0
@@ -527,7 +554,7 @@ mod tests {
             (mixed(Literal::Float(1.0)), ScalarType::I32, false),
         ] {
             assert_eq!(
-                literal_round_trips(&list, Domain::Scalar(target)),
+                literal_round_trips(&list, target),
                 exact,
                 "{list:?} -> {target}"
             );
@@ -619,25 +646,13 @@ mod tests {
     #[test]
     fn integer_float_round_trips_never_accept_saturating_upper_bounds() {
         for target in [ScalarType::F32, ScalarType::F64] {
-            assert!(!integer_round_trips(
-                i128::from(i64::MAX),
-                Domain::Scalar(target)
-            ));
-            assert!(!integer_round_trips(
-                i128::from(u64::MAX),
-                Domain::Scalar(target)
-            ));
-            assert!(integer_round_trips(
-                i128::from(i64::MIN),
-                Domain::Scalar(target)
-            ));
+            assert!(!integer_round_trips(i128::from(i64::MAX), target));
+            assert!(!integer_round_trips(i128::from(u64::MAX), target));
+            assert!(integer_round_trips(i128::from(i64::MIN), target));
         }
-        assert!(!float_round_trips(
-            2_f64.powi(64),
-            Domain::Scalar(ScalarType::U64)
-        ));
+        assert!(!float_round_trips(2_f64.powi(64), ScalarType::U64));
         let below = f64::from_bits(2_f64.powi(64).to_bits() - 1);
-        assert!(float_round_trips(below, Domain::Scalar(ScalarType::U64)));
+        assert!(float_round_trips(below, ScalarType::U64));
     }
 
     #[test]

@@ -996,34 +996,49 @@ mod render_tests {
             assert!(leaf.check_types().is_err());
         }
         // A literal reaches the exact carrier only by widening an integer
-        // type. A float literal has no exact-carrier cast, whatever its
-        // members: the validator refuses what the evaluator cannot build.
-        let exact_list = ExprType::ExactInteger {
-            list: true,
-            nullable: false,
-        };
+        // type. A float literal has no exact-carrier cast whatever its
+        // members, the empty list and nulls included, where a check of each
+        // member holds vacuously: the validator refuses what the evaluator
+        // cannot build.
+        use crate::types::ScalarType::{F64, I64};
+        let exact = |list, nullable| ExprType::ExactInteger { list, nullable };
         let list_literal = |scalar, items| {
             IRExpr::Literal(
                 Literal::List(items),
                 ExprType::from_prop(&PropType::list_of(scalar, false)),
             )
         };
-        for (literal, valid) in [
+        for (literal, target, valid) in [
             (
-                list_literal(
-                    crate::types::ScalarType::I64,
-                    vec![Literal::Integer(-1), Literal::Integer(2)],
-                ),
+                list_literal(I64, vec![Literal::Integer(-1), Literal::Integer(2)]),
+                exact(true, false),
                 true,
             ),
             (
-                list_literal(crate::types::ScalarType::F64, vec![Literal::Float(2.0)]),
+                IRExpr::Literal(Literal::Null, scalar_type(I64, true)),
+                exact(false, true),
+                true,
+            ),
+            (
+                list_literal(F64, vec![Literal::Float(2.0)]),
+                exact(true, false),
+                false,
+            ),
+            (list_literal(F64, vec![]), exact(true, false), false),
+            (
+                list_literal(F64, vec![Literal::Null, Literal::Null]),
+                exact(true, false),
+                false,
+            ),
+            (
+                IRExpr::Literal(Literal::Null, scalar_type(F64, true)),
+                exact(false, true),
                 false,
             ),
         ] {
             let cast = IRExpr::Cast {
                 expr: Box::new(literal),
-                ty: exact_list.clone(),
+                ty: target,
             };
             assert_eq!(cast.check_types().is_ok(), valid, "{cast:?}");
         }

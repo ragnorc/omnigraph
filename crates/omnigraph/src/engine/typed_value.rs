@@ -272,31 +272,33 @@ pub(super) fn cast_array(array: &ArrayRef, source: &IRExpr, target: &ExprType) -
     cast_recorded_array(array, source.ty(), target)
 }
 
-/// A recorded cast of a literal. A widening converts the literal built at its
-/// own type, as for any other expression; it is the only cast to the exact
-/// carrier. A narrowing is admitted only when every member, as written, is
-/// exact in the target (`cast_expr_allowed`), so it builds those members at
-/// the target: a list that mixes integers and floats is never rounded through
-/// its unified `F64` type, and `[9007199254740993, 2.0]` narrowed to `I64`
-/// keeps 9007199254740993.
+/// A recorded cast of a literal, by the kind the compiler's `cast_kind`
+/// gives it, the same decision the IR validator reads. A widening converts
+/// the literal built at its own type, as for any other expression; it is the
+/// only cast to the exact carrier. A narrowing, whose every member as written
+/// is exact in a public target type, builds those members at the target: a
+/// list that mixes integers and floats is never rounded through its unified
+/// `F64` type, and `[9007199254740993, 2.0]` narrowed to `I64` keeps
+/// 9007199254740993.
 pub(super) fn cast_literal(
     literal: &Literal,
     source: &IRExpr,
     target: &ExprType,
     rows: usize,
 ) -> Result<ArrayRef> {
-    if omnigraph_compiler::ir::coerce::cast_allowed(source.ty(), target) {
-        let values = typed_literal_to_array(literal, source.ty(), rows)?;
-        return cast_recorded_array(&values, source.ty(), target);
-    }
-    if !omnigraph_compiler::ir::coerce::cast_expr_allowed(source, target) {
-        return Err(OmniError::manifest_internal(format!(
+    use omnigraph_compiler::ir::coerce::{CastKind, cast_kind};
+    match cast_kind(source, target) {
+        Some(CastKind::Widening) => {
+            let values = typed_literal_to_array(literal, source.ty(), rows)?;
+            cast_recorded_array(&values, source.ty(), target)
+        }
+        Some(CastKind::LiteralNarrowing) => typed_literal_to_array(literal, target, rows),
+        None => Err(OmniError::manifest_internal(format!(
             "invalid recorded cast from {} to {}",
             source.ty().spelling(),
             target.spelling()
-        )));
+        ))),
     }
-    typed_literal_to_array(literal, target, rows)
 }
 
 /// A block aggregate/count is not a literal; its recorded casts only widen.

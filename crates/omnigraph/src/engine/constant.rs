@@ -344,7 +344,9 @@ mod tests {
         assert_eq!(values.values(), &[9_007_199_254_740_993, 2]);
 
         // A literal reaches the exact carrier only by widening an integer
-        // type; the evaluator refuses the float cast the validator refuses.
+        // type. Evaluation validates the stored IR first, so a float cast,
+        // the empty and all-null lists included, is refused by the
+        // validator's decision before anything is built.
         let exact = |items, scalar| IRExpr::Cast {
             expr: Box::new(IRExpr::Literal(
                 Literal::List(items),
@@ -373,13 +375,19 @@ mod tests {
             .downcast_ref::<arrow_array::Decimal128Array>()
             .unwrap();
         assert_eq!(widened.values(), &[-1, 2]);
-        assert!(
-            evaluate_constant_array(
-                &exact(vec![Literal::Float(2.0)], ScalarType::F64),
-                &ParamMap::new()
-            )
-            .is_err()
-        );
+        for items in [
+            vec![Literal::Float(2.0)],
+            vec![],
+            vec![Literal::Null, Literal::Null],
+        ] {
+            let error = evaluate_constant_array(&exact(items, ScalarType::F64), &ParamMap::new())
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("not a permitted numeric conversion"),
+                "{error}"
+            );
+        }
     }
 
     #[test]
