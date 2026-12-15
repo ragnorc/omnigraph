@@ -1,0 +1,69 @@
+$ omnigraph load --target ./cluster --graph knowledge --data row.jsonl --mode append --as act-reader --json
+cluster admission requested: root=file:///tmp/cluster lock_id=01M9WJRFNK7GW8FS52MZX6ZBR5. Unless this command reports this lock_id released, recover the root by lock_id 01M9WJRFNK7GW8FS52MZX6ZBR5 only, as reported by its owner: once that owner has stopped and its graph/control I/O has settled, and only while cluster status --json names this same lock_id, run cluster force-unlock 01M9WJRFNK7GW8FS52MZX6ZBR5. If status names another lock_id or none, this lock is gone; take no unlock action, and never substitute the lock_id status shows.
+cluster admission acquired: root=file:///tmp/cluster lock_id=01M9WJRFNK7GW8FS52MZX6ZBR5
+cluster admission released: root=file:///tmp/cluster lock_id=01M9WJRFNK7GW8FS52MZX6ZBR5. Take no unlock action for this lock_id.
+{
+  "error": "policy denied: policy denied action 'change' on branch 'main' for actor 'act-reader'",
+  "code": "forbidden",
+  "disposition": {
+    "effects": "none",
+    "action": "refresh"
+  }
+}
+
+$ omnigraph load --target ./cluster --graph knowledge --data row.jsonl --mode append --check --as act-writer --json
+{
+  "branch": "main",
+  "base_branch": null,
+  "branch_created": false,
+  "mode": "append",
+  "nodes": [
+    {
+      "name": "Person",
+      "entities_loaded": 1
+    }
+  ],
+  "edges": [],
+  "total_entities": 1,
+  "embedding_generation": null,
+  "actor_id": "act-writer",
+  "status": "checked",
+  "commit": null,
+  "rejected_count": 0,
+  "timings": {
+    "parse_ms": 1,
+    "validate_ms": 2,
+    "commit_ms": 0,
+    "total_ms": 3
+  }
+}
+
+$ omnigraph cluster status --target ./cluster --json | grep lock_id
+  "lock_id": null,
+
+$ omnigraph load ... --as act-writer --json   # publishes; stderr:
+cluster admission requested: root=file:///tmp/cluster lock_id=01M9WJRFW3T3XCR04VXW9DHTMW. Unless this command reports this lock_id released, recover the root by lock_id 01M9WJRFW3T3XCR04VXW9DHTMW only, as reported by its owner: once that owner has stopped and its graph/control I/O has settled, and only while cluster status --json names this same lock_id, run cluster force-unlock 01M9WJRFW3T3XCR04VXW9DHTMW. If status names another lock_id or none, this lock is gone; take no unlock action, and never substitute the lock_id status shows.
+cluster admission acquired: root=file:///tmp/cluster lock_id=01M9WJRFW3T3XCR04VXW9DHTMW
+cluster admission retained: root=file:///tmp/cluster lock_id=01M9WJRFW3T3XCR04VXW9DHTMW: only a refusal that changed nothing releases a direct writer's admission. The root holds this lock_id; recover the root by lock_id 01M9WJRFW3T3XCR04VXW9DHTMW only, as reported by its owner: once that owner has stopped and its graph/control I/O has settled, and only while cluster status --json names this same lock_id, run cluster force-unlock 01M9WJRFW3T3XCR04VXW9DHTMW. If status names another lock_id or none, this lock is gone; take no unlock action, and never substitute the lock_id status shows.
+
+$ omnigraph cluster force-unlock 01M0STALEWRITERLOCK0000000 --target ./cluster --json
+{
+  "ok": false,
+  "diagnostics": [
+    {
+      "code": "state_lock_id_mismatch",
+      "severity": "error",
+      "path": "__cluster/lock.json",
+      "message": "the root no longer holds lock 01M0STALEWRITERLOCK0000000: it was released or replaced, so take no unlock action for it. The lock the root holds now belongs to another owner; unlock it only by the lock_id that owner reported, never by reading it here or from cluster status"
+    }
+  ]
+}
+Error: 
+   0: state_lock_id_mismatch __cluster/lock.json: the root no longer holds lock 01M0STALEWRITERLOCK0000000: it was released or replaced, so take no unlock action for it. The lock the root holds now belongs to another owner; unlock it only by the lock_id that owner reported, never by reading it here or from cluster status
+
+$ omnigraph cluster force-unlock 01M9WJRFW3T3XCR04VXW9DHTMW --target ./cluster --json
+{
+  "unlocked": true,
+  "lock_id": "01M9WJRFW3T3XCR04VXW9DHTMW"
+}
+

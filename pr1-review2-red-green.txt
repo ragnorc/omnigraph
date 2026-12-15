@@ -1,0 +1,76 @@
+# Second review fixes: red (fix disabled by a mutation) and green
+
+## R1 finding 1: applied replace without ETag returns a plain backend error again
+        FAIL [   0.028s] (1/2) omnigraph-storage tests::remote_conditional_updates_require_backend_etags
+        FAIL [   0.273s] (2/2) omnigraph-cluster deployment::bootstrap::fault_tests::committed_claim_with_lost_response_grants_no_replay_admission
+      left: None
+     Summary [   0.276s] 2 tests run: 0 passed, 2 failed, 385 skipped
+     right: Some(Unconfirmed { lock_id: "01M9WHY31H7GGXQXKW8SHXC44R" })
+    thread 'deployment::bootstrap::fault_tests::committed_claim_with_lost_response_grants_no_replay_admission' (23753) panicked at crates/omnigraph-cluster/src/deployment/bootstrap_fault_tests.rs:548:9:
+    thread 'tests::remote_conditional_updates_require_backend_etags' (23752) panicked at crates/omnigraph-storage/src/lib.rs:8015:9:
+
+## R2 finding 2: old force-unlock mismatch message and status advice restored
+        FAIL [   0.075s] (1/2) omnigraph-cli::integration cli_cluster::cluster_force_unlock_wrong_id_exits_nonzero
+        FAIL [   0.720s] (2/2) omnigraph-cli::integration cli_cluster_e2e::cluster_e2e_offline_deployment_has_root_only_receipts_and_explicit_unlock
+     Summary [   0.723s] 2 tests run: 0 passed, 2 failed, 819 skipped
+    thread 'cli_cluster::cluster_force_unlock_wrong_id_exits_nonzero' (38159) panicked at crates/omnigraph-cli/tests/integration/cli_cluster.rs:3109:5:
+    thread 'cli_cluster_e2e::cluster_e2e_offline_deployment_has_root_only_receipts_and_explicit_unlock' (38161) panicked at crates/omnigraph-cli/tests/integration/cli_cluster_e2e.rs:711:9:
+
+## R3a finding 3: announcement moved after the lock-creating request
+        FAIL [   0.033s] (1/1) omnigraph-cluster admission::tests::a_failed_direct_acquisition_keeps_the_lock_it_announced
+     Summary [   0.034s] 1 test run: 0 passed, 1 failed, 219 skipped
+    announced before the lock request
+    thread 'admission::tests::a_failed_direct_acquisition_keeps_the_lock_it_announced' (44770) panicked at crates/omnigraph-cluster/src/admission.rs:1261:21:
+  stdout ───
+--
+error: test run failed
+
+## R3b finding 3: CLI announces nothing before the request (the PR's previous order)
+        FAIL [   0.090s] (1/2) omnigraph-cli app::tests::a_failed_admission_stamp_reports_the_lock_it_leaves
+        FAIL [   0.483s] (2/2) omnigraph-cli::integration cli_data::direct_writes_to_a_cluster_graph_obey_its_applied_policy_issue_1414
+     Summary [   0.485s] 2 tests run: 0 passed, 2 failed, 819 skipped
+    thread 'app::tests::a_failed_admission_stamp_reports_the_lock_it_leaves' (56601) panicked at crates/omnigraph-cli/src/app_tests.rs:714:9:
+    thread 'cli_data::direct_writes_to_a_cluster_graph_obey_its_applied_policy_issue_1414' (56600) panicked at crates/omnigraph-cli/tests/integration/cli_data.rs:8107:17:
+
+## R4 finding 4: every release error classified unconfirmed again
+        FAIL [   0.104s] (1/1) omnigraph-cluster deployment::bootstrap::fault_tests::release_failures_name_what_storage_left
+      left: "cluster_admission_release_failed"
+     Summary [   0.105s] 1 test run: 0 passed, 1 failed, 219 skipped
+     right: "cluster_admission_release_refused"
+507 |     pub(crate) left: Option<AdmissionLock>,
+
+## R5 finding 5: load --check opens a write session again
+
+        FAIL [   2.289s] (1/1) omnigraph-cli::integration cli_data::direct_writes_to_a_cluster_graph_obey_its_applied_policy_issue_1414
+     Summary [   2.293s] 1 test run: 0 passed, 1 failed, 820 skipped
+    act-reader: Output { status: ExitStatus(unix_wait_status(256)), stdout: "{\n  \"error\": \"policy denied: policy denied action 'change' on branch 'main' for actor 'act-reader'\",\n  \"code\": \"forbidden\",\n  \"disposition\": {\n    \"effects\": \"none\",\n    \"action\": \"refresh\"\n  }\n}\n", stderr: "target /tmp/.tmpjmgxQV (inline): direct root /tmp/.tmpjmgxQV; requested=/tmp/.tmpjmgxQV; 
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    thread 'cli_data::direct_writes_to_a_cluster_graph_obey_its_applied_policy_issue_1414' (3515) panicked at crates/omnigraph-cli/tests/integration/cli_data.rs:8153:9:
+  stdout ───
+--
+error: test run failed
+
+## R6 finding 6: DirectGraphAdmissions::acquire no longer records the lock a failed acquisition left
+        FAIL [   0.043s] (1/2) omnigraph-cluster admission::tests::a_failed_direct_acquisition_keeps_the_lock_it_announced
+        FAIL [   0.097s] (2/2) omnigraph-cli app::tests::a_failed_admission_stamp_reports_the_lock_it_leaves
+      left: Object {"effects": String("none"), "action": String("refresh")}
+      left: []
+     Summary [   0.100s] 2 tests run: 0 passed, 2 failed, 1039 skipped
+     right: Object {"effects": String("partial"), "action": String("refresh")}
+     right: [LeftAdmissionLock { root: "/tmp/.tmpETjuO4", lock: Held { lock_id: "01M9WJ5C2RBV6G277QJT0RG5YE" } }]
+    thread 'admission::tests::a_failed_direct_acquisition_keeps_the_lock_it_announced' (11127) panicked at crates/omnigraph-cluster/src/admission.rs:1278:13:
+    thread 'app::tests::a_failed_admission_stamp_reports_the_lock_it_leaves' (11126) panicked at crates/omnigraph-cli/src/app_tests.rs:736:9:
+
+## Green: all of the above with the fixes
+        PASS [   0.047s] ( 1/10) omnigraph-storage tests::remote_conditional_updates_require_backend_etags
+        PASS [   0.066s] ( 2/10) omnigraph-cluster admission::tests::a_failed_direct_acquisition_keeps_the_lock_it_announced
+        PASS [   0.164s] ( 3/10) omnigraph-cli::integration cli_cluster::cluster_force_unlock_wrong_id_exits_nonzero
+        PASS [   0.370s] ( 4/10) omnigraph-cli app::tests::a_failed_admission_stamp_reports_the_lock_it_leaves
+        PASS [   0.376s] ( 5/10) omnigraph-cluster deployment::bootstrap::fault_tests::lost_release_acknowledgement_never_replays_over_the_successor
+        PASS [   0.378s] ( 6/10) omnigraph-cluster deployment::bootstrap::fault_tests::release_failures_name_what_storage_left
+        PASS [   0.503s] ( 7/10) omnigraph-cluster deployment::bootstrap::fault_tests::committed_claim_with_lost_response_grants_no_replay_admission
+        PASS [   0.982s] ( 8/10) omnigraph-cli app::tests::direct_deployment_delivery_failure_retains_one_result_and_original_identity
+        PASS [   3.351s] ( 9/10) omnigraph-cli::integration cli_cluster_e2e::cluster_e2e_offline_deployment_has_root_only_receipts_and_explicit_unlock
+        PASS [   7.219s] (10/10) omnigraph-cli::integration cli_data::direct_writes_to_a_cluster_graph_obey_its_applied_policy_issue_1414
+     Summary [   7.222s] 10 tests run: 10 passed, 1198 skipped
+DST golden dst_bench_cost_count_golden: unchanged, test result: ok
