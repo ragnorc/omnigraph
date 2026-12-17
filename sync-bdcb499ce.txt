@@ -1,0 +1,33 @@
+$ git log -1 --oneline origin/main
+df6566c71 docs: archive 61 finished RFCs as frozen one-page records (#1722)
+$ git merge-base --is-ancestor origin/main gq3/phase-0-front-end
+$ git merge-tree --write-tree origin/main gq3/phase-0-front-end
+14967b6cf63ffe642c61c2613788e04cdfebe300
+$ git rev-parse gq3/phase-0-front-end^{tree}
+14967b6cf63ffe642c61c2613788e04cdfebe300
+$ git merge-base --is-ancestor origin/main gq3/lean-harness
+$ git merge-tree --write-tree origin/main gq3/lean-harness
+02e474af35fea5cac471a07bd29de5598577ad99
+$ git rev-parse gq3/lean-harness^{tree}
+02e474af35fea5cac471a07bd29de5598577ad99
+$ git diff --shortstat gq3/phase-0-front-end gq3/lean-harness
+ 56 files changed, 9502 insertions(+), 116 deletions(-)
+$ git diff --exit-code 7cefe825d gq3/lean-harness -- formal
+exit 0
+$ python3 scripts/predecessors.py commit gq-2
+df6566c714e8a184f88e1f739d7ec49fdb3cafa3
+Archive and documentation checks on the language and Lean branches
+Documentation OK (853 Markdown files checked).
+AGENTS.md ↔ docs indexes OK (96 links, 91 docs); engine reads no setting variable.
+Predecessors OK (every registry row is well formed and asked for, every named row exists).
+Documentation OK (855 Markdown files checked).
+AGENTS.md ↔ docs indexes OK (97 links, 91 docs); engine reads no setting variable.
+Predecessors OK (every registry row is well formed and asked for, every named row exists).
+GQT guide examples, extracted from the two complete cases in FORMAT.md
+ok example0 2.29s
+ok example1 2.38s
+Pinned GQ 2 migration, documented queries, refusal and canonical form tests
+GQ 2 texts: 2695; schema refused: 36; compiled as written: 774 (of which canonical forms respelled: 14); fixed and compiled: 1814 (1801 without review fixes); stuck: 107 {"T4": 1, "T42": 3, "T65": 3, "T68": 76, "T7": 1, "T75": 5, "T91": 18} (without review fixes: 120 {"T3": 2, "T4": 1, "T42": 3, "T65": 3, "T68": 76, "T69": 1, "T7": 1, "T74": 3, "T75": 4, "T81": 8, "T91": 18}); does not converge: 0
+declarations compiled: 2599; IR equal to the hand rewrite: 2443; listed differences: 145; no counterpart: 13
+rows held to plan equality (map.test-kept-where-written): 130
+test result: ok. 20 passed; 0 failed; 4 ignored; 0 measured; 46 filtered out; finished in 41.11s
