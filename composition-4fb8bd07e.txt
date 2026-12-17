@@ -1,0 +1,65 @@
+Omnigraph GQ at 4fb8bd07e
+
+Input   query q() { match { $p: P, and($p.name = "A" or $p.name = "B", $p.active) } return { $p.name } }
+Fixed   query q() { match { $p: P, (($p.name = "A" or $p.name = "B") and ($p.active)) } return { $p.name } }
+Typed selection matches the intended grouping.
+Input   query q() { match { $p: P, and($p.name = "A" or $p.name = "B", $p.active) } delete $p }
+Fixed   query q() { match { $p: P, (($p.name = "A" or $p.name = "B") and ($p.active)) } delete $p }
+Typed selection matches the intended grouping.
+
+The repair above on inactive A and active B
+node P { name: String @key active: Bool }
+--- seed
+{"type":"P","data":{"name":"A","active":false}}
+{"type":"P","data":{"name":"B","active":true}}
+--- query
+query q() { match { $p: P, (($p.name = "A" or $p.name = "B") and ($p.active)) } return { $p.name } }
+--- expect unordered
+{"p.name":"B"}
+--- expect shape
+p.name: String
+--- mutate
+query q() { match { $p: P, (($p.name = "A" or $p.name = "B") and ($p.active)) } delete $p }
+--- expect affected: nodes=1 edges=0
+--- query
+query remaining() { match { $p: P } return { $p.name } }
+--- expect unordered
+{"p.name":"A"}
+--- expect shape
+p.name: String
+
+ok grouping 2.25s
+
+Independent regression probes
+ok call_inline 2.31s
+ok explicit_order 2.25s
+ok group_key 2.25s
+ok group_nested 2.24s
+ok group_writes 2.29s
+ok joined_limit 2.25s
+ok sole_limit 2.24s
+ok two_calls 2.24s
+
+Compiler, planner, migration and direct-engine tests on Rust 1.97.1
+test query::fix::tests::keyword_call_fixes_preserve_operand_and_result_boundaries ... ok
+test result: ok. 462 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 14.25s
+test result: ok. 98 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.14s
+test fix_gq_2::printed_fixes_respell_the_gq_2_corpus_into_its_hand_rewrite ... ok
+test result: ok. 13 passed; 0 failed; 4 ignored; 0 measured; 53 filtered out; finished in 116.47s
+ok from_a_declared_read_binds_its_arguments 1.57s
+ok issue_955_aggregate_comparison 2.01s
+ok limit_without_order_cuts_the_tie_rule 1.89s
+ok write_group_selection_runs_through_the_read_planner 2.70s
+test result: ok. 684 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 311.67s
+
+CSV duplicate-key refusal, seed 0, step 6
+0 passed {'requests': 11, 'repeat_reads': 0, 'manifest_meta.head': 1, 'manifest_meta.head_failed': 1, 'table_data.delete': 3, 'table_data.put': 3, 'table_other.get': 2, 'table_other.head': 1}
+1 passed {'requests': 11, 'repeat_reads': 0, 'manifest_meta.head': 1, 'manifest_meta.head_failed': 1, 'table_data.delete': 3, 'table_data.put': 3, 'table_other.get': 2, 'table_other.head': 1}
+2 passed {'requests': 11, 'repeat_reads': 0, 'manifest_meta.head': 1, 'manifest_meta.head_failed': 1, 'table_data.delete': 3, 'table_data.put': 3, 'table_other.get': 2, 'table_other.head': 1}
+3 passed {'requests': 11, 'repeat_reads': 0, 'manifest_meta.head': 1, 'manifest_meta.head_failed': 1, 'table_data.delete': 3, 'table_data.put': 3, 'table_other.get': 2, 'table_other.head': 1}
+4 passed {'requests': 11, 'repeat_reads': 0, 'manifest_meta.head': 1, 'manifest_meta.head_failed': 1, 'table_data.delete': 3, 'table_data.put': 3, 'table_other.get': 2, 'table_other.head': 1}
+5 passed {'requests': 11, 'repeat_reads': 0, 'manifest_meta.head': 1, 'manifest_meta.head_failed': 1, 'table_data.delete': 3, 'table_data.put': 3, 'table_other.get': 2, 'table_other.head': 1}
+6 passed {'requests': 11, 'repeat_reads': 0, 'manifest_meta.head': 1, 'manifest_meta.head_failed': 1, 'table_data.delete': 3, 'table_data.put': 3, 'table_other.get': 2, 'table_other.head': 1}
+7 passed {'requests': 11, 'repeat_reads': 0, 'manifest_meta.head': 1, 'manifest_meta.head_failed': 1, 'table_data.delete': 3, 'table_data.put': 3, 'table_other.get': 2, 'table_other.head': 1}
+8 passed {'requests': 11, 'repeat_reads': 0, 'manifest_meta.head': 1, 'manifest_meta.head_failed': 1, 'table_data.delete': 3, 'table_data.put': 3, 'table_other.get': 2, 'table_other.head': 1}
+9 passed {'requests': 11, 'repeat_reads': 0, 'manifest_meta.head': 1, 'manifest_meta.head_failed': 1, 'table_data.delete': 3, 'table_data.put': 3, 'table_other.get': 2, 'table_other.head': 1}
