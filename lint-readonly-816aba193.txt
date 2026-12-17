@@ -1,0 +1,109 @@
+Omnigraph read-only lint at 816aba193
+$ omnigraph lint --help
+Usage: omnigraph lint [OPTIONS] --query <QUERY>
+      --query <QUERY>
+          Check one .gq file without changing it
+      --schema <SCHEMA>
+          Check against this schema file or, if omitted, the target graph's schema
+$ cat people.gq
+query q() { match { $p: Person  $p.name != "" } return { $p.name } }
+$ shasum -a 256 people.gq review.gq
+f2eaa981c0e0c32e7b09e1f3e1d64e2d65dc8ef2479a6a70ab097d461e37b80a  people.gq
+f62c20dfe5113c4248a885ae5bd576d7319ae94f7bce67dfeb16bd23f6bc9c2c  review.gq
+$ omnigraph lint --query people.gq --schema schema.pg --json
+{
+  "status": "error",
+  "schema_source": {
+    "kind": "file",
+    "path": "schema.pg"
+  },
+  "query_path": "people.gq",
+  "queries_processed": 0,
+  "errors": 1,
+  "warnings": 0,
+  "infos": 0,
+  "results": [],
+  "findings": [
+    {
+      "severity": "error",
+      "code": "Q016",
+      "message": "line 1, column 31: elements are separated by commas; a space or a newline is not a separator",
+      "fix": "match { $p: Person, $p.name != \"\" }",
+      "suggestion": {
+        "applicability": "machine_applicable",
+        "edits": [
+          {
+            "start": 12,
+            "end": 47,
+            "replacement": "match { $p: Person, $p.name != \"\" }"
+          }
+        ]
+      }
+    }
+  ]
+}
+exit 1
+$ omnigraph lint --query review.gq --schema schema.pg --json
+{
+  "status": "error",
+  "schema_source": {
+    "kind": "file",
+    "path": "schema.pg"
+  },
+  "query_path": "review.gq",
+  "queries_processed": 0,
+  "errors": 1,
+  "warnings": 0,
+  "infos": 0,
+  "results": [],
+  "findings": [
+    {
+      "severity": "error",
+      "code": "Q015",
+      "message": "line 1, column 53: `offset` is paging, which this release does not support yet; it has `limit` only",
+      "fix": "remove `offset 1`",
+      "suggestion": {
+        "applicability": "needs_review",
+        "edits": [
+          {
+            "start": 52,
+            "end": 61,
+            "replacement": ""
+          }
+        ]
+      }
+    }
+  ]
+}
+exit 1
+$ omnigraph lint --query people.gq --schema schema.pg --fix
+error: unexpected argument '--fix' found
+
+Usage: omnigraph lint --query <QUERY> --schema <SCHEMA>
+
+For more information, try '--help'.
+hint: `omnigraph skill show` prints the guide to Omnigraph's query language, commands and errors
+exit 64
+$ shasum -a 256 -c before
+people.gq: OK
+review.gq: OK
+
+Focused CLI tests
+test cli_data::lint_rejects_http_targets_without_schema ... ok
+test cli_data::lint_human_output_reports_warnings ... ok
+test cli_data::lint_json_omits_operation_after_compile_failure ... ok
+test cli_data::lint_json_with_schema_reports_warnings ... ok
+test cli_data::lint_requires_schema_or_resolvable_graph_target ... ok
+test cli_data::lint_human_output_reports_strict_validation_errors ... ok
+test cli_data::lint_can_use_local_graph_via_inline_target ... ok
+test cli_data::lint_can_resolve_graph_from_registered_target ... ok
+test cli_data::lint_reports_suggestions_without_changing_the_source ... ok
+test cli_cluster_e2e::cluster_e2e_lint_leaves_a_stored_query_unchanged_until_edited ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 415 filtered out; finished in 5.80s
+Compiler and query migration tests
+test result: ok. 462 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 6.95s
+test result: ok. 16 passed; 0 failed; 4 ignored; 0 measured; 50 filtered out; finished in 44.97s
+GQ 2 texts: 2695; schema refused: 36; compiled as written: 774 (of which canonical forms respelled: 14); fixed and compiled: 1814 (1801 without review fixes); stuck: 107 {"T4": 1, "T42": 3, "T65": 3, "T68": 76, "T7": 1, "T75": 5, "T91": 18} (without review fixes: 120 {"T3": 2, "T4": 1, "T42": 3, "T65": 3, "T68": 76, "T69": 1, "T7": 1, "T74": 3, "T75": 4, "T81": 8, "T91": 18}); does not converge: 0
+declarations compiled: 2599; IR equal to the hand rewrite: 2443; listed differences: 145; no counterpart: 13
+texts fixed again with comments written between their tokens: 673
+rows held to plan equality (map.test-kept-where-written): 130
