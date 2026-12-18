@@ -1,0 +1,24 @@
+reopened_detached=true kept_format=true retained_deletions=true new_file_only_kind=true
+physical_rows=8192 deleted=1 kind_nulls=0 non79=0
+nullable=true fragments=4 kept_original_files_and_ids=true live_rows=8191 tags_match=true indexed=true indexed_eq_scan=true
+nullable=true update=false patch=false indexed_requested=true accepted kind=None
+nullable=true update=false patch=false indexed_requested=false accepted kind=None
+nullable=true update=true patch=false indexed_requested=true accepted kind=Some(79)
+nullable=true update=true patch=false indexed_requested=false accepted kind=Some(79)
+nullable=true update=true patch=true indexed_requested=true accepted kind=Some(79)
+nullable=true update=true patch=true indexed_requested=false accepted kind=Some(79)
+unknown_type=9999 accepted, mixed coverage candidate_rows=2 typed_rows=1
+omitted_tag accepted nulls=1
+head unchanged and old schema readable
+reopened_detached=true kept_format=true retained_deletions=true new_file_only_kind=true
+physical_rows=8192 deleted=1 kind_nulls=0 non79=0
+nullable=false fragments=4 kept_original_files_and_ids=true live_rows=8191 tags_match=true indexed=true indexed_eq_scan=true
+nullable=false update=false patch=false indexed_requested=true refused missing required kind
+nullable=false update=false patch=false indexed_requested=false refused missing required kind
+nullable=false update=true patch=false indexed_requested=true accepted kind=Some(79)
+nullable=false update=true patch=false indexed_requested=false accepted kind=Some(79)
+nullable=false update=true patch=true indexed_requested=true accepted kind=Some(79)
+nullable=false update=true patch=true indexed_requested=false accepted kind=Some(79)
+unknown_type=9999 accepted, mixed coverage candidate_rows=2 typed_rows=1
+omitted_tag refused Append with different schema: fields did not match, missing=[kind], unexpected=[]
+head unchanged and old schema readable

@@ -1,0 +1,22 @@
+[package]
+name = "endpoint-column-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "endpoint-column-probe"
+path = "probe.rs"
+
+[dependencies]
+lance = { version = "=15.0.0", default-features = false, features = ["aws", "azure", "gcp"] }
+lance-file = "=15.0.0"
+lance-index = "=15.0.0"
+arrow-array = "=59.3.3"
+arrow-schema = "=59.3.3"
+tokio = { version = "=1.53.3", features = ["rt-multi-thread", "macros", "time", "net", "signal", "sync"] }
+
+[profile.dev]
+debug = 0
+
+[workspace]
