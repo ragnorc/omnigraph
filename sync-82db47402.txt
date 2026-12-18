@@ -1,0 +1,89 @@
+$ git log -1 --oneline origin/main
+1310c3d23 feat(cli): list internal format versions by operation (#1738)
+$ git merge-base --is-ancestor origin/main gq3/phase-0-front-end
+$ git merge-tree --write-tree origin/main gq3/phase-0-front-end
+50ba4b98d1eff54acd616b27337bdb37ed449b6c
+$ git rev-parse gq3/phase-0-front-end^{tree}
+50ba4b98d1eff54acd616b27337bdb37ed449b6c
+$ git merge-base --is-ancestor origin/main gq3/lean-harness
+$ git merge-tree --write-tree origin/main gq3/lean-harness
+7e3c683a7f89ef58c7f1351fad823c1f4cebbd22
+$ git rev-parse gq3/lean-harness^{tree}
+7e3c683a7f89ef58c7f1351fad823c1f4cebbd22
+$ git diff --shortstat gq3/phase-0-front-end gq3/lean-harness
+ 56 files changed, 9502 insertions(+), 116 deletions(-)
+$ git diff --exit-code 213875c74 gq3/lean-harness -- formal
+exit 0
+$ python3 ../leancompare25.py
+Harness patch identical apart from line numbers and file IDs: True
+$ cat .github/gq-2-commit
+1310c3d2398562780ce7b4c8ffdba4e8347dcab6
+GQ 2 and GQ 3 format readers
+../gq2cli23b formats --json
+{"format":"graph.fts_compat","purpose":"verify","reads":[1],"writes":[]}
+{"format":"plan.bound","purpose":"load","reads":[11],"writes":[]}
+{"format":"plan.replay","purpose":"replay","reads":[1],"writes":[]}
+{"format":"plan.rules","purpose":"replay","reads":[2],"writes":[]}
+{"format":"plan.semantics","purpose":"replay","reads":[4],"writes":[]}
+../reviewtarget/debug/omnigraph formats --json
+{"format":"graph.fts_compat","purpose":"verify","reads":[2],"writes":[]}
+{"format":"plan.bound","purpose":"load","reads":[19],"writes":[]}
+{"format":"plan.replay","purpose":"replay","reads":[1],"writes":[]}
+{"format":"plan.rules","purpose":"replay","reads":[3],"writes":[]}
+{"format":"plan.semantics","purpose":"replay","reads":[5],"writes":[]}
+Documentation checks on the two branches
+Documentation OK (864 Markdown files checked).
+AGENTS.md ↔ docs indexes OK (96 links, 91 docs); engine reads no setting variable.
+Documentation OK (866 Markdown files checked).
+AGENTS.md ↔ docs indexes OK (97 links, 91 docs); engine reads no setting variable.
+GQT guide examples, extracted from the two complete cases in FORMAT.md
+ok example0 1.22s
+ok example1 1.23s
+Pinned GQ 2 migration, documented queries, refusal and canonical form tests
+GQ 2 texts: 2695; schema refused: 36; compiled as written: 774 (of which canonical forms respelled: 14); fixed and compiled: 1814 (1801 without review fixes); stuck: 107 {"T4": 1, "T42": 3, "T65": 3, "T68": 76, "T7": 1, "T75": 5, "T91": 18} (without review fixes: 120 {"T3": 2, "T4": 1, "T42": 3, "T65": 3, "T68": 76, "T69": 1, "T7": 1, "T74": 3, "T75": 4, "T81": 8, "T91": 18}); does not converge: 0
+declarations compiled: 2599; IR equal to the hand rewrite: 2443; listed differences: 145; no counterpart: 13
+rows held to plan equality (map.test-kept-where-written): 130
+test result: ok. 20 passed; 0 failed; 4 ignored; 0 measured; 46 filtered out; finished in 42.09s
+CLI compatibility, format registry, FTS certificate and DST costs
+test cli_schema_config::version_command_prints_cli_version_http_contract_and_storage_formats_issue_977 ... ok
+test cli_schema_config::formats_lists_the_binarys_exact_capabilities_offline ... ok
+test cli_data::released_catalog_v20_preserves_branch_exports_and_shared_history ... ok
+test gq_compat::gq_2_full_text_rebuild_is_undone_by_the_predecessor ... ok
+test gq_compat::gq_2_names_every_one_way_schema_construct ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 411 filtered out; finished in 5.48s
+test carriers::carrier_contracts_are_preserved ... ok
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.52s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 104 filtered out; finished in 0.01s
+test dst_bench_cost_count_golden ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 88 filtered out; finished in 17.87s
+CLI branch and file census before declaring full-text indexing
+load: no FTS certificate
+test system_local::local_cli_end_to_end_branch_change_merge_flow ... FAILED
+CLI system_local suite with the explicit full-text index and a prebuilt local server
+test system_local::local_cli_end_to_end_branch_change_merge_flow ... ok
+test result: ok. 31 passed; 0 failed; 1 ignored; 0 measured; 384 filtered out; finished in 11.22s
+Generated GQ 2 and GQ 3 reads
+50 reads compared: 24 with rows, 0 refused by both, 1 differing only by a hop range's start node (results.hop-range-self-loop)
+Paired cases and storage comparison (table coverage includes open RFC decisions)
+normal
+cross-version: 535 cases, 3507 steps compared, 100 differences, 100 sanctioned
+     1 open:checked-literal-outside-its-property
+     1 open:empty-list-without-context
+     1 open:full-text-call-as-a-value
+    11 open:write-groups-one-snapshot
+{"unsanctioned":[],"stale_rows":[],"unrunnable":[]}
+measure
+cross-version: 535 cases, 3478 steps compared, 186 differences, 186 sanctioned
+     1 open:checked-literal-outside-its-property
+     6 open:concurrent-index-searches-reread-a-page
+     1 open:empty-list-without-context
+     2 open:full-text-call-as-a-value
+     1 open:fusion-arm-reads-its-population
+     1 open:gq-2-load-warms-its-version
+     5 open:index-probe-where-gq-2-scanned
+     1 open:pushed-filter-late-materializes
+    33 open:write-groups-one-snapshot
+{"unsanctioned":[],"stale_rows":[],"unrunnable":[]}
+::warning::load_csv_overwrite_refusal_late_in_the_source_stages_nothing.gqt: store requests differ between the simulation's two runs of seed 0; its requests are not compared
+::warning::writer_parked_in_its_early_probe_while_a_branch_writer_publishes.gqt: both versions fail step Concurrent (step details omitted)
+::warning::writer_parked_in_its_early_probe_while_a_same_branch_writer_publishes.gqt: both versions fail step Concurrent (step details omitted)
