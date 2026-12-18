@@ -1,0 +1,49 @@
+GQ 2 b0f5a75854107317a33e8c33ebb75f7b6c23a9c3
+GQ 3 cb28681486b5d32317f09a1751c6b013bb02184a
+Lean 935709ea3dfd1439aad3759016d6c8eb8928a030
+Local binaries built at b0f5a7585 and 656e9c48e with CLI and GQT selected together.
+The subsequent comparison table change identifies one open cost for review.
+
+ok concurrent_free_running_32_sessions_replay_under_measure 18.35s
+ok concurrent_free_running_block_replays_under_measure 12.44s
+ok concurrent_free_running_colliding_keys_replay_under_measure 5.22s
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 414 filtered out; finished in 10.74s
+50 reads compared: 24 with rows, 0 refused by both, 1 differing only by a hop range's start node (results.hop-range-self-loop)
+GQ 2 texts: 2702; schema refused: 36; compiled as written: 774 (of which canonical forms respelled: 14); fixed and compiled: 1821 (1808 without review fixes); stuck: 107 {"T4": 1, "T42": 3, "T65": 3, "T68": 76, "T7": 1, "T75": 5, "T91": 18} (without review fixes: 120 {"T3": 2, "T4": 1, "T42": 3, "T65": 3, "T68": 76, "T69": 1, "T7": 1, "T74": 3, "T75": 4, "T81": 8, "T91": 18}); does not converge: 0
+rows held to plan equality (map.test-kept-where-written): 130
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 65 filtered out; finished in 10.60s
+test gq_compat::gq_2_names_every_one_way_schema_construct ... ok
+test gq_compat::gq_2_full_text_rebuild_is_undone_by_the_predecessor ... ok
+test law_two_versions::gq_2_and_gq_3_answer_generated_reads_alike ... ok
+test fix_gq_2::printed_fixes_respell_the_gq_2_corpus_into_its_hand_rewrite ... ok
+
+normal : 538 cases, 3561 steps, 100 listed differences 0 unlisted
+Open items by step and aspect {'open:checked-literal-outside-its-property': 1, 'open:empty-list-without-context': 1, 'open:full-text-call-as-a-value': 1, 'open:write-groups-one-snapshot': 11}
+Findings reclassified for review 0
+measure : 538 cases, 3541 steps, 187 listed differences 0 unlisted
+Open items by step and aspect {'open:checked-literal-outside-its-property': 1, 'open:concurrent-index-searches-reread-a-page': 6, 'open:concurrent-writes-warm-a-different-branch': 1, 'open:empty-list-without-context': 1, 'open:full-text-call-as-a-value': 2, 'open:fusion-arm-reads-its-population': 1, 'open:gq-2-load-warms-its-version': 1, 'open:index-probe-where-gq-2-scanned': 5, 'open:pushed-filter-late-materializes': 1, 'open:write-groups-one-snapshot': 33}
+Findings reclassified for review 1
+::warning::writer_parked_in_its_early_probe_while_a_branch_writer_publishes.gqt stopped on both sides
+::warning::writer_parked_in_its_early_probe_while_a_same_branch_writer_publishes.gqt stopped on both sides
+
+Seed 0. First read site0 then site1. Reverse reads site1 then site0.
+gq-2 last manifest commit south.1
+gq-2 last manifest commit south.1
+gq-2 first and second read
+original 13 3 total 16
+reversed 3 13 total 16
+repeat 1 site0 13 site1 3 CSV step 6 5
+repeat 2 site0 13 site1 3 CSV step 6 5
+repeat 3 site0 13 site1 3 CSV step 6 5
+current last manifest commit north.1
+current last manifest commit north.1
+current first and second read
+original 2 12 total 14
+reversed 12 2 total 14
+repeat 1 site0 2 site1 12 CSV step 6 5
+repeat 2 site0 2 site1 12 CSV step 6 5
+repeat 3 site0 2 site1 12 CSV step 6 5
+
+git diff 213875c74 gq3/lean-harness -- formal
+No differences.
