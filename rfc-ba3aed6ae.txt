@@ -1,0 +1,74 @@
+RFC 884 revision
+ba3aed6ae rfc: separate polymorphic GQ reads from endpoint storage
+ docs/rfcs/2026-10-07-polymorphic-types.md     | 775 ++++++++++++++++++++++++++
+ docs/rfcs/2026-10-12-distributed-sequence.md  | 345 ++++++++++++
+ docs/rfcs/2026-10-12-integer-node-identity.md | 642 +++++++++++++++++++++
+ docs/rfcs/README.md                           |   3 +
+ 4 files changed, 1765 insertions(+)
+Documentation OK (745 Markdown files checked).
+AGENTS.md ↔ docs indexes OK (89 links, 84 docs); engine reads no setting variable.
+passed
+Exploratory compiler + reference prototype on GQ 3 at 501903879 (separate from the RFC diff)
+seed 884: 20000 cases over 1000 schemas in 17.95s; 0 mismatch(es)
+seed 1: 20000 cases over 1000 schemas in 17.97s; 0 mismatch(es)
+seed 2: 20000 cases over 1000 schemas in 17.95s; 0 mismatch(es)
+seed 3: 20000 cases over 1000 schemas in 17.99s; 0 mismatch(es)
+seed 4: 20000 cases over 1000 schemas in 17.86s; 0 mismatch(es)
+seed 5: 20000 cases over 1000 schemas in 18.03s; 0 mismatch(es)
+seed 6: 20000 cases over 1000 schemas in 17.95s; 0 mismatch(es)
+seed 7: 20000 cases over 1000 schemas in 18.30s; 0 mismatch(es)
+seed 20261218: 24000 cases over 1200 schemas in 21.57s; 0 mismatch(es)
+ID-only negative control (expected failure)
+untyped expansion: true; mismatches with rows on both sides: 189
+Targeted experiments, including alternate declared compatibility and bare ID control
+running 2 tests
+test declared_fit_rule ... triple from an interface binding                 base OK   +implementor OK   no shared implementor OK
+narrowing by a second interface                  base OK   +implementor OK   no shared implementor OK
+narrowing to a node type outside the interface   base OK   +implementor OK   no shared implementor T50
+every Named thing and its employer, if any: Ok(["\"Company\" | \"acme\" | null", "\"Company\" | \"alice\" | null", "\"Person\" | \"alice\" | \"acme\"", "\"Person\" | \"bob\" | \"alice\""])
+every Named thing with no employer:         Ok(["\"Company\" | \"acme\"", "\"Company\" | \"alice\""])
+a triple written against its direction:     T82
+a triple from a type that is no endpoint:   T5
+ok
+test untyped_expansion_counterexample ... typed   expansion: ["\"li:2\""]
+untyped expansion: ["\"li:1\"", "\"li:2\""]
+ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.02s
+Existing compiler refusal pin intentionally fails only on the experimental patch
+# omnigraph-compiler --lib (RUST_MIN_STACK=16777216), then omnigraph-reference --lib, then --test dependencies
+test query::check::tests::every_form_polymorphism_adds_is_refused_at_its_construct ... FAILED
+test result: FAILED. 451 passed; 1 failed; 6 ignored; 0 measured; 0 filtered out; finished in 11.05s
+test result: ok. 57 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 4.83s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+Separate endpoint model
+control old_id_collision=2->1 widened_min_before=False qualified_min_after=True
+control narrowing_to_other_member old=[["9","x"],"x"] regenerated=["x","x"]
+control unknown/missing/invalid/readded/dangling refused=9 merge_max_violation_detected=True
+codec cases 11664 configurations=16 collisions=0
+seed 0x8841316 histories 2000 operations 64000 {'null_tags': 12791, 'upsert': 51155, 'cascade': 12845, 'merge_add_only': 2000, 'merge_over_max': 955}
+Engine and detached Lance 15 probes (verified rerun)
+    Finished `test` profile [unoptimized] target(s) in 1.99s
+     Running tests/lance_surface_guards.rs (target/debug/deps/lance_surface_guards-d4dc59fceaf20415)
+
+running 4 tests
+test endpoint_probe::endpoint_probe_compatibility ... current IR validator: invalid accepted SchemaIR: schema feature 'polymorphic-endpoints' is unknown to this build; upgrade omnigraph before opening this graph
+candidate one_way=[] plan error=catalog error: edge 'Knows' has an unresolved endpoint
+stale batch accepted by Lance, missing type read as NULL
+ok
+test endpoint_probe::endpoint_probe_engine ... current graph refuses candidate id for concrete edge as expected
+graph branch merge rows=1 stable_ids=2,1 existing=["same","bob"] candidate_other=[["1","same"],"bob"]
+detached typed lookup type=2 rows=1 scalar_index=true
+detached typed lookup type=1 rows=1 scalar_index=true
+detached bare=2 null_blind=0 graph_visible=1
+detached drop/re-add fresh Lance field, both tags now NULL
+detached Project drops mixed tags without validating membership, concrete-only roundtrip exact
+graph rename preserves=1 drop/re-add new=9
+ok
+test endpoint_probe::endpoint_probe_skew ... non_nullable_commit_error=Invalid user input: Fragment 0 does not contain non-nullable field "__src_kind" (id 3); appending data that omits a non-nullable column is not allowed, /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/lance-table-15.0.0/src/transaction/validate.rs:703:9
+seed=0x8841316 rows=131072 legacy_null=65536 hot_legacy=63614 covered_fragments=4/5 elapsed=237.970366ms
+skew differential=144 scalar_index_plans=144 compared_ID_bags=indexed,unindexed,reference elapsed=1.496272852s
+ok
+test endpoint_probe::endpoint_probe_unique_surrogate ... graph surrogate @unique(@src,@dst,kind) accepted NULL,NULL,79 then refused 79 as expected
+ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 89 filtered out; finished in 1.95s
