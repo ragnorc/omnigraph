@@ -1,0 +1,200 @@
+$ git log -1 --oneline 1310c3d23
+1310c3d23 feat(cli): list internal format versions by operation (#1738)
+$ git merge-base --is-ancestor 1310c3d23 gq3/phase-0-front-end
+$ git merge-tree --write-tree 1310c3d23 gq3/phase-0-front-end
+2c26054c37c5f79be3e8ce508e74d1c500902a68
+$ git rev-parse gq3/phase-0-front-end^{tree}
+2c26054c37c5f79be3e8ce508e74d1c500902a68
+$ git merge-base --is-ancestor 1310c3d23 gq3/lean-harness
+$ git merge-tree --write-tree 1310c3d23 gq3/lean-harness
+494ca1fb1d5c21a72942663cce346d5c4c491622
+$ git rev-parse gq3/lean-harness^{tree}
+494ca1fb1d5c21a72942663cce346d5c4c491622
+$ git diff --shortstat gq3/phase-0-front-end gq3/lean-harness
+ 56 files changed, 9502 insertions(+), 116 deletions(-)
+$ git diff --exit-code 213875c74 gq3/lean-harness -- formal
+exit 0
+$ python3 ../leancompare27.py
+Harness patch identical apart from line numbers and file IDs: True
+$ cat .github/gq-2-commit
+1310c3d2398562780ce7b4c8ffdba4e8347dcab6
+GQ 2 and GQ 3 format readers
+../gq2cli23b formats --json
+{"format":"graph.fts_compat","purpose":"verify","reads":[1],"writes":[]}
+{"format":"plan.bound","purpose":"load","reads":[11],"writes":[]}
+{"format":"plan.replay","purpose":"replay","reads":[1],"writes":[]}
+{"format":"plan.rules","purpose":"replay","reads":[2],"writes":[]}
+{"format":"plan.semantics","purpose":"replay","reads":[4],"writes":[]}
+../reviewtarget/debug/omnigraph formats --json
+{"format":"graph.fts_compat","purpose":"verify","reads":[2],"writes":[]}
+{"format":"plan.bound","purpose":"load","reads":[19],"writes":[]}
+{"format":"plan.replay","purpose":"replay","reads":[1],"writes":[]}
+{"format":"plan.rules","purpose":"replay","reads":[3],"writes":[]}
+{"format":"plan.semantics","purpose":"replay","reads":[5],"writes":[]}
+Documentation checks on the two branches
+Documentation OK (864 Markdown files checked).
+AGENTS.md ↔ docs indexes OK (96 links, 91 docs); engine reads no setting variable.
+Documentation OK (866 Markdown files checked).
+AGENTS.md ↔ docs indexes OK (97 links, 91 docs); engine reads no setting variable.
+GQT guide examples, extracted from the two complete cases in FORMAT.md
+ok example0 1.24s
+ok example1 1.26s
+Pinned GQ 2 migration, documented queries, refusal and canonical form tests
+GQ 2 texts: 2695; schema refused: 36; compiled as written: 774 (of which canonical forms respelled: 14); fixed and compiled: 1814 (1801 without review fixes); stuck: 107 {"T4": 1, "T42": 3, "T65": 3, "T68": 76, "T7": 1, "T75": 5, "T91": 18} (without review fixes: 120 {"T3": 2, "T4": 1, "T42": 3, "T65": 3, "T68": 76, "T69": 1, "T7": 1, "T74": 3, "T75": 4, "T81": 8, "T91": 18}); does not converge: 0
+declarations compiled: 2599; IR equal to the hand rewrite: 2443; listed differences: 145; no counterpart: 13
+rows held to plan equality (map.test-kept-where-written): 130
+test result: ok. 20 passed; 0 failed; 4 ignored; 0 measured; 46 filtered out; finished in 42.09s
+CLI compatibility, format registry, FTS certificate and DST costs
+test cli_schema_config::version_command_prints_cli_version_http_contract_and_storage_formats_issue_977 ... ok
+test cli_schema_config::formats_lists_the_binarys_exact_capabilities_offline ... ok
+test cli_data::released_catalog_v20_preserves_branch_exports_and_shared_history ... ok
+test gq_compat::gq_2_full_text_rebuild_is_undone_by_the_predecessor ... ok
+test gq_compat::gq_2_names_every_one_way_schema_construct ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 411 filtered out; finished in 5.48s
+test carriers::carrier_contracts_are_preserved ... ok
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.52s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 104 filtered out; finished in 0.01s
+test dst_bench_cost_count_golden ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 88 filtered out; finished in 17.87s
+CLI branch and file census before declaring full-text indexing
+load: no FTS certificate
+test system_local::local_cli_end_to_end_branch_change_merge_flow ... FAILED
+CLI system_local suite with the explicit full-text index and a prebuilt local server
+test system_local::local_cli_end_to_end_branch_change_merge_flow ... ok
+test result: ok. 31 passed; 0 failed; 1 ignored; 0 measured; 384 filtered out; finished in 11.22s
+Generated GQ 2 and GQ 3 reads
+50 reads compared: 24 with rows, 0 refused by both, 1 differing only by a hop range's start node (results.hop-range-self-loop)
+Paired cases and storage comparison (table coverage includes open RFC decisions)
+normal
+cross-version: 535 cases, 3507 steps compared, 100 differences, 100 sanctioned
+     1 open:checked-literal-outside-its-property
+     1 open:empty-list-without-context
+     1 open:full-text-call-as-a-value
+    11 open:write-groups-one-snapshot
+{"unsanctioned":[],"stale_rows":[],"unrunnable":[]}
+measure
+cross-version: 535 cases, 3478 steps compared, 186 differences, 186 sanctioned
+     1 open:checked-literal-outside-its-property
+     6 open:concurrent-index-searches-reread-a-page
+     1 open:empty-list-without-context
+     2 open:full-text-call-as-a-value
+     1 open:fusion-arm-reads-its-population
+     1 open:gq-2-load-warms-its-version
+     5 open:index-probe-where-gq-2-scanned
+     1 open:pushed-filter-late-materializes
+    33 open:write-groups-one-snapshot
+{"unsanctioned":[],"stale_rows":[],"unrunnable":[]}
+::warning::load_csv_overwrite_refusal_late_in_the_source_stages_nothing.gqt: store requests differ between the simulation's two runs of seed 0;
+::warning::writer_parked_in_its_early_probe_while_a_branch_writer_publishes.gqt: both versions fail step Concurrent:(ConcurrentStep { sessions:
+::warning::writer_parked_in_its_early_probe_while_a_same_branch_writer_publishes.gqt: both versions fail step Concurrent:(ConcurrentStep { sessi
+Schema rollback regression and contracts at 89d340f7f
+test schema::one_way::tests::each_row_names_a_release_no_later_than_the_open_cycle ... ok
+test schema::one_way::tests::a_property_reports_every_row_it_writes_with_its_position ... ok
+test schema::one_way::tests::constructs_outside_the_table_are_not_reported ... ok
+test schema::one_way::tests::a_row_matches_a_whole_declaration ... ok
+test schema::one_way::tests::each_row_matches_its_own_example_and_not_its_baseline ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 453 filtered out; finished in 0.02s
+test tests::plan_embeds_migration_preview_for_schema_update ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 0.39s
+test output::tests::schema_human_reports_preserve_empty_unsupported_and_applied_shapes ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 409 filtered out; finished in 0.01s
+test gq_compat::gq_2_full_text_rebuild_is_undone_by_the_predecessor ... ok
+test cli_schema_config::schema_plan_and_apply_name_each_one_way_construct ... ok
+test gq_compat::gq_2_names_every_one_way_schema_construct ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 413 filtered out; finished in 6.54s
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.80s
+GQ 2 initialized a graph with one populated vector and a named embedding model.
+GQ 3 respelled the annotation, then added a nullable field in the same apply.
+Before the fix, plan and apply omitted the rollback warning.
+{"applied":null,"one_way_constructs":null,"one_way_note":null}
+{"applied":true,"one_way_constructs":null,"one_way_note":null}
+schema evolution is locked down in phase 1: schema-contract source is not a valid accepted schema definition: parse error:  --> 1:89
+With the fix, both report it. GQ 2 still rejects the new spelling. Control omits model.
+{"applied":null,"one_way_constructs":[{"construct":"property_named_argument","description":"a named argument written with `:` in a property annotation","first_release":"0.19.0","type_name":"Doc","property":"emb","line":1,"column":59}],"one_way_note":"binaries before 0.19.0 and builds without gq_language in omnigraph version --json refuse the whole graph after this apply. To roll back, apply a schema that stores none of these constructs or restore a pre-upgrade backup."}
+{"applied":true,"one_way_constructs":[{"construct":"property_named_argument","description":"a named argument written with `:` in a property annotation","first_release":"0.19.0","type_name":"Doc","property":"emb","line":1,"column":59}],"one_way_note":"binaries before 0.19.0 and builds without gq_language in omnigraph version --json refuse the whole graph after this apply. To roll back, apply a schema that stores none of these constructs or restore a pre-upgrade backup."}
+schema evolution is locked down in phase 1: schema-contract source is not a valid accepted schema definition: parse error:  --> 1:89
+  |
+1 | node Doc { slug: String @key title: String extra: String? emb: Vector(4)? @embed(title, model: "m") }
+  |                                                                                         ^---
+{"type":"Doc","id":"a","data":{"emb":[0.5,0.25,-1.0,0.0],"slug":"a","title":"falcon"}}
+{"applied":null,"one_way_constructs":null,"one_way_note":null}
+{"applied":true,"one_way_constructs":null,"one_way_note":null}
+control rollback ok
+{"type":"Doc","id":"a","data":{"emb":[0.5,0.25,-1.0,0.0],"slug":"a","title":"falcon"}}
+Modal campaign on 948889ace vs GQ 2 1310c3d23 (seed ranges 1000-1047, 2004-2051)
+seed 1001 gen      oneway     phase=done               cmds=1071 checks=1250 failures=1 180s
+seed 1026 gen      oneway     phase=done               cmds=969 checks=1118 failures=1 178s
+seed 1042 gen      spelling   phase=done               cmds=1318 checks=1541 failures=1 212s
+{"commands": 60670, "checks": 70337, "failures": 3, "completed": 48}
+seed 2017 gen      spelling   phase=done               cmds=1294 checks=1532 failures=1 250s
+seed 2012 gen      spelling   phase=done               cmds=1396 checks=1620 failures=1 300s
+seed 2026 gen      oneway     phase=done               cmds=1517 checks=1797 failures=1 259s
+seed 2032 gen      spelling   phase=done               cmds=1228 checks=1446 failures=1 231s
+{"commands": 69288, "checks": 81210, "failures": 4, "completed": 48}
+Replays of those seven failures on 501903879
+selftest ok: 13 assertions
+{"version":"0.18.2","gq_language":"3.0"}
+seed 1001 gen      oneway     phase=done               cmds=1071 checks=1250 failures=0 73s
+{"commands": 1071, "checks": 1250, "failures": 0, "completed": 1}
+seed 1026 gen      oneway     phase=done               cmds=969 checks=1118 failures=0 67s
+{"commands": 969, "checks": 1118, "failures": 0, "completed": 1}
+seed 1042 gen      spelling   phase=done               cmds=1318 checks=1541 failures=0 87s
+{"commands": 1318, "checks": 1541, "failures": 0, "completed": 1}
+1026 done []
+property_named_argument: [['schema', 'plan'], ['schema', 'apply'], ['schema', 'plan'], ['schema', 'apply']]
+1042 done []
+property_named_argument: [['schema', 'plan'], ['schema', 'apply']]
+1001 done []
+property_named_argument: [['schema', 'plan'], ['schema', 'apply'], ['schema', 'plan'], ['schema', 'apply']]
+selftest ok: 13 assertions
+{"version":"0.18.2","gq_language":"3.0"}
+seed 2012 gen      spelling   phase=done               cmds=1396 checks=1620 failures=0 107s
+{"commands": 1396, "checks": 1620, "failures": 0, "completed": 1}
+seed 2017 gen      spelling   phase=done               cmds=1294 checks=1532 failures=0 88s
+{"commands": 1294, "checks": 1532, "failures": 0, "completed": 1}
+seed 2026 gen      oneway     phase=done               cmds=1517 checks=1797 failures=0 97s
+{"commands": 1517, "checks": 1797, "failures": 0, "completed": 1}
+seed 2032 gen      spelling   phase=done               cmds=1228 checks=1446 failures=0 98s
+{"commands": 1228, "checks": 1446, "failures": 0, "completed": 1}
+2012 done []
+property_named_argument: [['schema', 'plan'], ['schema', 'apply']]
+2017 done []
+property_named_argument: [['schema', 'plan'], ['schema', 'apply']]
+2026 done []
+property_named_argument: [['schema', 'plan'], ['schema', 'apply'], ['schema', 'plan'], ['schema', 'apply']]
+2032 done []
+property_named_argument: [['schema', 'plan'], ['schema', 'apply']]
+Full local rerun at 501903879 including four additional seeds (2000-2003)
+original (96, 129958, 151547, 7) shared (96, 129957, 151545, 0) total (100, 134608, 156948, 0)
+original Counter({'fts': 20, 'oneway': 20, 'spelling': 19, 'pingpong': 19, 'concurrent': 18})
+replay Counter({'fts': 20, 'oneway': 20, 'spelling': 19, 'pingpong': 19, 'concurrent': 18})
+expanded Counter({'fts': 21, 'oneway': 21, 'spelling': 20, 'concurrent': 19, 'pingpong': 19})
+A separate local run on the corrected build completed all 96 original seeds and four more with 156,948 checks across 134,608 commands and no failures.
+The workload of seed 1030 differed by one command. With PYTHONHASHSEED=0 on the same CLI:
+seed 1030 signals  fts        phase=done               cmds=1757 checks=2044 failures=0 577s
+Release cycle, OpenAPI and CLI at 89d340f7f
+{"base":"refs/tags/v0.18.1","version":"v0.19.0"}
+{"version":"0.19.0"}
+{"version":"0.19.0","gq_language":"3.0","http_contract":"0.15"}
+test openapi::openapi_info_contains_version ... ok
+test openapi::openapi_spec_is_up_to_date ... ok
+test skill::tests::format_specimen_skill_export ... ok
+Ran 97 tests in 6.792s
+Ran 18 tests in 0.011s
+Seven original failures and seed 1030 on the release build (debug CLI)
+seed 1001 gen      oneway     phase=done               cmds=1071 checks=1250 failures=0 65s
+seed 1026 gen      oneway     phase=done               cmds=969 checks=1118 failures=0 61s
+seed 1030 signals  fts        phase=done               cmds=1756 checks=2042 failures=0 100s
+seed 1042 gen      spelling   phase=done               cmds=1318 checks=1541 failures=0 78s
+property_named_argument: [['schema', 'plan'], ['schema', 'apply'], ['schema', 'plan'], ['schema', 'apply']]
+property_named_argument: [['schema', 'plan'], ['schema', 'apply']]
+property_named_argument: []
+property_named_argument: [['schema', 'plan'], ['schema', 'apply'], ['schema', 'plan'], ['schema', 'apply']]
+seed 2012 gen      spelling   phase=done               cmds=1396 checks=1620 failures=0 126s
+seed 2017 gen      spelling   phase=done               cmds=1294 checks=1532 failures=0 95s
+seed 2026 gen      oneway     phase=done               cmds=1517 checks=1797 failures=0 110s
+seed 2032 gen      spelling   phase=done               cmds=1228 checks=1446 failures=0 110s
+property_named_argument: [['schema', 'plan'], ['schema', 'apply']]
+property_named_argument: [['schema', 'plan'], ['schema', 'apply']]
+property_named_argument: [['schema', 'plan'], ['schema', 'apply'], ['schema', 'plan'], ['schema', 'apply']]
+property_named_argument: [['schema', 'plan'], ['schema', 'apply']]
