@@ -1,0 +1,101 @@
+GQ 3 review regressions and compatibility checks
+GQ 3    7103204ce660a3aa664fe0e302ecf3d74affc4cd
+GQ 2    728ddd5c46465cc693547a80a88a191f0c2565ff
+Lean    87245921bde0adb253819d51366ddd7c2c72ccc6
+Focused cases and unit tests on 1ed8e05b0. Subsequent commits changed documentation and tests only.
+
+Compiler and planner library tests
+test result: ok. 451 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 20.94s
+test result: ok. 99 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+Baseline failures on a017fe036 using the new cases
+FAIL ranking_preserves_projected_columns 1.29s
+step 1 (query): query failed: the projection input carries no column 'n' the alias names
+FAIL optional_keeps_outer_variable_names 1.16s
+step 1 (query): reference comparison: the engine and the reference disagree (expected = reference, actual = engine): the rows differ, compared bit for bit (1 and 2 rows)
+FAIL aggregate_overflow_respects_written_order 1.18s
+step 1 (query): expected an error containing "E3", but the query succeeded
+
+T9 failure on b132ab971 when returning the whole node
+step 13 (query): error does not contain "T9: `big` reads `$f.min_members` beside an aggregate. Return `$f.min_members` as a group key or aggregate it": type error: T9: `big` reads `$f` beside an aggregate, and no return item groups by it; return the column as an item, or aggregate it
+
+Regression cases on this branch
+ok aggregate_overflow_respects_written_order 2.20s
+ok bm25_exact_scan_answers_every_index_state 1.80s
+ok issue_955_aggregate_comparison 2.93s
+ok issue_955_t9 2.32s
+ok limit_without_order_cuts_the_tie_rule 2.67s
+ok optional_keeps_outer_variable_names 2.05s
+ok ranking_preserves_projected_columns 1.68s
+ok size_and_cast_registry_rows_convert_literal_forms 1.83s
+
+Direct engine after separating cases by index setup (7103204ce)
+ok distance_preserves_projected_columns 6.74s
+ok ranking_preserves_projected_columns 7.40s
+
+Local GQT on 0860755c2, before separating the fixture, two workers
+test result: ok. 73 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 693 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 80.61s
+test result: ok. 693 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 97.48s
+test result: ok. 52 passed; 0 failed; 18 ignored; 0 measured; 0 filtered out; finished in 177.56s
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 58.72s
+
+Strict input and catalog checks
+test commands::control::output::tests::policy_explanation_preserves_optional_context_and_write_failures ... ok
+test commands::control::output::tests::graph_inventory_keeps_discovery_and_operator_shapes ... ok
+test commands::control::output::tests::served_query_catalog_prints_the_route_body_and_the_direct_layout ... ok
+test commands::control::output::tests::stored_query_list_preserves_annotations_and_json_fields ... ok
+test commands::control::output::tests::stored_query_validation_preserves_success_errors_and_warnings ... ok
+test engine::scalar_rows::size_counts_null_elements_in_stored_lists ... ok
+
+Focused review probes on the direct engine (7701337dd)
+ok average_control 3.68s
+ok distance_payload 3.84s
+ok nearest_payload 4.01s
+ok optional_capture 4.46s
+ok optional_control 4.03s
+ok overflow_after_test 2.11s
+ok overflow_before_test 2.17s
+ok overflow_unfiltered 3.82s
+ok ranked_payload 3.50s
+ok stddev_after_test 2.33s
+ok stddev_before_test 2.22s
+ok stddev_unfiltered 1.49s
+ok unranked_payload 1.59s
+0 failed
+
+Same three rows and ascending limit 1, followed by explicit nulls first on GQ 3 (7701337dd)
+query q() { match { $d: Doc } return { $d.slug, $d.n } order { $d.n asc } limit 1 }
+{"version":"0.18.2","gq_language":null}
+d.slug | d.n
+-------+-----
+c      | null
+{"version":"0.19.0","gq_language":"3.0"}
+d.slug | d.n
+-------+----
+a      | 7
+OK    query `q` (read)
+INFO  `q` orders a nullable key without explicit null placement. GQ 3 puts nulls last ascending and first descending. To keep GQ 2 order, use `nulls first` ascending or `nulls last` descending.
+INFO  line 1, column 64: `$d.n asc` is `$d.n`, the same typed IR
+INFO  Lint complete: 1 queries processed (0 error(s), 0 warning(s), 2 info item(s))
+d.slug | d.n
+-------+-----
+c      | null
+
+GQT cross-version comparison, ordinary then measured
+Reused 7701337dd comparison traces and reran the changed T9 case with 1ed8e05b0.
+cross-version: 541 cases, 3581 steps compared, 100 differences, 100 sanctioned
+Listed differences still awaiting an RFC decision: 14
+cross-version: 541 cases, 3561 steps compared, 188 differences, 188 sanctioned
+Listed differences still awaiting an RFC decision: 53
+Storage request increases: 88 of which open: 39
+current stopped under measurement: writer_parked_in_its_early_probe_while_a_branch_writer_publishes.gqt
+current stopped under measurement: writer_parked_in_its_early_probe_while_a_same_branch_writer_publishes.gqt
+gq-2 stopped under measurement: writer_parked_in_its_early_probe_while_a_branch_writer_publishes.gqt
+gq-2 stopped under measurement: writer_parked_in_its_early_probe_while_a_same_branch_writer_publishes.gqt
+
+Harness comparison
+Harness patch identical apart from line numbers and file IDs: True
+56 files changed, 9502 insertions(+), 116 deletions(-)
