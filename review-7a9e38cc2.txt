@@ -148,3 +148,33 @@ Documentation OK (881 Markdown files checked).
 Ran 17 tests in 0.013s
 
 OK
+
+Nightly breadth with GQ 2 required
+1502 reads compared: 833 with rows, 0 refused by both, 36 differing only by a hop range's start node (results.hop-range-self-loop)
+test law_two_versions::gq_2_and_gq_3_answer_generated_reads_alike_at_nightly_breadth ... ok
+
+Engine integration tests for write costs
+test write_cost::keyed_insert_opens_table_at_most_once ... ok
+test write_cost::schema_apply_writes_no_control_object ... ok
+test write_cost::keyed_insert_routes_through_fenced_adapter_only ... ok
+test write_cost::ensure_indices_writes_no_control_object ... ok
+test write_cost::branch_merge_writes_no_control_object ... ok
+test write_cost::optimize_writes_no_control_object ... ok
+test write_cost::unique_probe_io_is_flat_in_delta_rows ... ok
+test write_cost::selection_insert_opens_each_table_once_per_statement ... ok
+test write_cost::named_write_capture_reuses_the_exact_local_publication ... ok
+test write_cost::write_schema_io_is_bounded_to_capture_fence_and_effect_gate ... ok
+test write_cost::manifest_reads_capture_warm_probe ... ok
+test write_cost::branch_claim_adds_no_request_to_a_write ... ok
+test write_cost::single_insert_data_write_is_bounded ... ok
+test write_cost::write_op_count_ceiling_at_shallow_depth ... ok
+test write_cost::load_csv_reuses_endpoint_reads_and_falls_back_under_a_small_pool ... ok
+test write_cost::selection_delete_evaluates_membership_a_chunk_at_a_time ... ok
+test write_cost::selection_update_over_more_entities_than_a_table_stages_is_refused_before_its_scan ... ok
+test write_cost::internal_table_scans_are_flat_without_compaction ... ok
+test write_cost::data_table_reads_split_into_flat_opener_and_scan_flat_with_session ... ok
+test write_cost::internal_table_scans_are_flat_in_history ... ok
+test write_cost::multi_table_staging_is_flat_in_history ... ok
+test write_cost::ensure_indices_manifest_reads_are_flat_in_history ... ok
+test write_cost::optimize_manifest_reads_are_flat_in_history ... ok
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 738 filtered out; finished in 1.61s
