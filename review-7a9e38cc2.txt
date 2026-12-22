@@ -1,0 +1,150 @@
+GQ 3 • Pinned write reads and staged row selection
+GQ 3   7a9e38cc2595e7735b5e3e9ced6829e6bb55ba52
+Lean   8a230bcc355e0a43404b5c8df9b79cce857bae62
+GQ 2   53a453544f8185b73f1504e25cc3d5b9e51bd05f
+
+Two updates on a subset of 8192 rows, with every key and value checked after admission or refusal
+case version requests bytes_read repeat_reads
+full_4096_all.gqt before 4230 15210864 4184
+full_4096_all.gqt final 61 289936 20
+full_4096_unchanged.gqt before 1500 5400864 1449
+full_4096_unchanged.gqt final 64 363808 23
+full_4097_all.gqt before 127 353616 90
+full_4097_all.gqt final 52 243168 20
+full_4097_unchanged.gqt before 127 353616 90
+full_4097_unchanged.gqt final 52 243168 20
+wide_8192.gqt before 8 8164 0
+wide_8192.gqt final 8 8164 0
+
+wide_8192 is a separate selective read control. The other cases select 4096 or 4097 rows.
+all changes every selected row on the first update. unchanged leaves one value unchanged.
+
+GQT runs with each catalog setting (the two graph_log-only cases require graph_log)
+off ok branch_create_in_doubt_is_deleted_by_the_same_handle 1.13s
+off ok concurrent_writers_cross_the_sixteenth_publication 1.55s
+off ok concurrent_writers_on_a_simulated_bucket 1.17s
+off ok concurrent_writers_on_two_branches_cross_main_s_sixteenth_publication 1.42s
+off ok consecutive_in_doubt_publications_around_the_sixteenth_each_land 1.46s
+off ok contended_and_lost_publications_past_a_branch_s_sixteenth_land_once 1.46s
+off ok failed_commits_around_the_sixteenth_publication_leave_no_row 1.39s
+off ok in_doubt_inserts_around_the_sixteenth_publication_are_read_by_their_handle 1.21s
+off ok in_doubt_publication_at_main_s_sixteenth_then_a_write_on_another_branch 1.44s
+off ok log_fold_reopens_past_a_checkpoint 0.01s
+off ok log_fork_past_a_checkpoint_reads_cold 0.01s
+off ok lost_acknowledgements_around_the_sixteenth_publication_are_read_back 1.43s
+off ok issue_925_multi_update_reads_latest_pending_version 3.34s
+graph_log ok branch_create_in_doubt_is_deleted_by_the_same_handle 1.13s
+graph_log ok concurrent_writers_cross_the_sixteenth_publication 1.56s
+graph_log ok concurrent_writers_on_a_simulated_bucket 1.19s
+graph_log ok concurrent_writers_on_two_branches_cross_main_s_sixteenth_publication 4.00s
+graph_log ok consecutive_in_doubt_publications_around_the_sixteenth_each_land 3.88s
+graph_log ok contended_and_lost_publications_past_a_branch_s_sixteenth_land_once 5.12s
+graph_log ok failed_commits_around_the_sixteenth_publication_leave_no_row 4.34s
+graph_log ok in_doubt_inserts_around_the_sixteenth_publication_are_read_by_their_handle 3.21s
+graph_log ok in_doubt_publication_at_main_s_sixteenth_then_a_write_on_another_branch 6.53s
+graph_log ok log_fold_reopens_past_a_checkpoint 7.23s
+graph_log ok log_fork_past_a_checkpoint_reads_cold 4.47s
+graph_log ok lost_acknowledgements_around_the_sixteenth_publication_are_read_back 5.14s
+graph_log ok issue_925_multi_update_reads_latest_pending_version 2.35s
+
+DST golden changes relative to e5806674e
+-UpdateRowsBlob1M             l.get        calls=17
++UpdateRowsBlob1M             l.get        calls=15
+-UpdateCopyBlob1M             l.get        calls=25
++UpdateCopyBlob1M             l.get        calls=19
+-ReplaceCopy4Blob1M           l.get        calls=17
++ReplaceCopy4Blob1M           l.get        calls=13
+-SelectedUpdate4096           l.get        calls=113
++SelectedUpdate4096           l.get        calls=48
+-SelectedUpdate4097           l.get        calls=108
++SelectedUpdate4097           l.get        calls=40
++SelectedUpdatePartial        l.get        calls=41
++SelectedUpdatePartial        l.list       calls=1
++SelectedUpdatePartial        l.put        calls=6
+test dst_bench_cost_count_golden ... ok
+
+Migration and rollback
+test gq_compat::gq_2_full_text_rebuild_is_undone_by_the_predecessor ... ok
+test gq_compat::gq_2_names_every_one_way_schema_construct ... ok
+test law_two_versions::gq_2_and_gq_3_answer_generated_reads_alike_at_nightly_breadth ... ignored, nightly: 1,500 generated reads; the gate runs 48
+test law_two_versions::the_printers_write_one_tree_in_two_versions ... ok
+test law_two_versions::gq_2_filters_cover_the_whole_numeric_zero_interval ... ok
+50 reads compared: 24 with rows, 0 refused by both, 1 differing only by a hop range's start node (results.hop-range-self-loop)
+test law_two_versions::gq_2_and_gq_3_answer_generated_reads_alike ... ok
+GQ 2 texts: 2810; schema refused: 36; compiled as written: 842 (of which canonical forms respelled: 14); fixed and compiled: 1861 (1847 without review fixes); stuck: 107 {"T4": 1, "T42": 3, "T65": 3, "T68": 76, "T7": 1, "T75": 5, "T91": 18} (without review fixes: 121 {"T3": 2, "T4": 1, "T42": 3, "T65": 3, "T68": 76, "T69": 1, "T7": 1, "T74": 4, "T75": 4, "T81": 8, "T91": 18}); does not converge: 0
+Unfixed GQ 2 occurrences: 107 across 28 files, 46 distinct source texts (before edits, ignoring schema)
+declarations compiled: 2713; IR equal to the hand rewrite: 2557; listed differences: 145; no counterpart: 13
+rows held to plan equality (map.test-kept-where-written): 130
+test fix_gq_2::printed_fixes_respell_the_gq_2_corpus_into_its_hand_rewrite ... ok
+
+Cross-version comparison against the pinned GQ 2 runner
+normal cross-version: 553 cases, 3784 steps compared, 93 differences, 92 sanctioned, 1 open, 0 unlisted
+  Open by aspect
+  rows 1
+  affected 0
+  steps 0
+  error 0
+  requests 0
+  Stale entries 0 unrunnable 0
+measure cross-version: 553 cases, 3764 steps compared, 171 differences, 142 sanctioned, 29 open, 0 unlisted
+  Open by aspect
+  rows 1
+  affected 0
+  steps 0
+  error 0
+  requests 28
+  Stale entries 0 unrunnable 0
+  writer_parked_in_its_early_probe_while_a_branch_writer_publishes.gqt both versions stopped at the same step
+  writer_parked_in_its_early_probe_while_a_same_branch_writer_publishes.gqt both versions stopped at the same step
+
+Measured steps in the shared corpus
+case step version requests bytes_read
+update_scan_holds_pending_and_matched_rows 1 gq-2 16408 59091680
+update_scan_holds_pending_and_matched_rows 1 current 61 257264
+update_scan_holds_pending_and_matched_rows 4 gq-2 5 59136
+update_scan_holds_pending_and_matched_rows 4 current 37 174336
+issue_1278_keyed_writes 2 gq-2 5 6441
+issue_1278_keyed_writes 2 current 9 10735
+list_membership_over_indexed_columns_across_writes_and_restart 12 gq-2 25 18918
+list_membership_over_indexed_columns_across_writes_and_restart 12 current 26 17221
+reserved_word_property_in_mutation_predicate 3 gq-2 21 12067
+reserved_word_property_in_mutation_predicate 3 current 19 9109
+
+All open request increases, largest first
+update_scan_holds_pending_and_matched_rows.gqt 4 5 store requests became 37
+concurrent_free_running_block_replays_under_measure.gqt 3 3 store requests became 12
+planner/anti_join_exists_on_a_ranked_binding.gqt 4 12 store requests became 20
+issue_1278_keyed_writes.gqt 2 5 store requests became 9
+issue_925_multi_update_reads_latest_pending_version.gqt 9 6 store requests became 10
+fix_draws_rrf_with_its_fusion_constant.gqt 2 11 store requests became 14
+planner/access_path_hash_join.gqt 7 9 store requests became 12
+planner/key_narrowing_only_on_a_top_level_equality.gqt 1 5 store requests became 8
+write_max_bytes_update_carried_blob.gqt 3 17 store requests became 20
+filtered_nearest_no_match_is_empty.gqt 1 10 store requests became 12
+issue_1303_update_admission_ignores_fragment_neighbours.gqt 9 22 store requests became 24
+planner/cost_decisions_in_the_explain_document.gqt 7 7 store requests became 9
+planner/nearest_pushes_every_grammar_filter_shape_into_the_scan.gqt 7 4 store requests became 6
+planner/ranked_access_on_the_scan.gqt 3 4 store requests became 6
+planner/row_estimates_in_the_explain_document.gqt 4 6 store requests became 8
+conjunction_filter_prefilters_nearest.gqt 1 13 store requests became 14
+issue_1279_negative_literals_in_filters_inserts_and_updates.gqt 6 17 store requests became 18
+issue_1279_negative_literals_in_filters_inserts_and_updates.gqt 9 12 store requests became 13
+issue_640_search_score_projection.gqt 5 3 store requests became 4
+issue_659_compiler_scopes.gqt 29 4 store requests became 5
+issue_787_rrf_order_keys_after_fused_score.gqt 3 11 store requests became 12
+issue_925_multi_update_reads_latest_pending_version.gqt 5 21 store requests became 22
+list_membership_over_indexed_columns_across_writes_and_restart.gqt 12 25 store requests became 26
+planner/anti_join_correlated_filter_keeps_the_plan.gqt 1 3 store requests became 4
+planner/key_filter_costs_one_source.gqt 2 7 store requests became 8
+update_column_patch_matches_whole_row_update.gqt 4 50 store requests became 51
+write_max_bytes_insert_then_update_same_row.gqt 1 4 store requests became 5
+write_max_bytes_update_after_duplicate_upserts.gqt 6 3 store requests became 4
+
+Documentation and comparator tests
+AGENTS.md ↔ docs indexes OK (98 links, 91 docs); engine reads no setting variable.
+Documentation OK (881 Markdown files checked).
+.................
+----------------------------------------------------------------------
+Ran 17 tests in 0.013s
+
+OK
