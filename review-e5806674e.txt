@@ -1,0 +1,124 @@
+GQ 3 • scalar matches, write compatibility and migration
+GQ 3   e5806674ed2c8a480a077eb74ceba0a365b86972
+Lean   465a0d8f2d26895cdfda8976237278d93e6a42cd
+GQ 2   728ddd5c46465cc693547a80a88a191f0c2565ff
+
+Focused GQT runs on the CLI build
+ok blob_update_carries_unassigned_blobs 2.91s
+ok constants_evaluated_per_invocation 1.57s
+ok list_membership_over_indexed_columns_across_writes_and_restart 3.46s
+ok reserved_word_property_in_mutation_predicate 1.45s
+ok write_max_bytes_insert_then_update_same_row 1.52s
+ok write_max_bytes_superseded_upsert_payload 1.48s
+ok write_max_bytes_update_after_duplicate_upserts 1.65s
+
+Planner and format tests
+test validate::tests::scalar_input_survives_bound_plan_replay ... ok
+test validate::tests::stored_writer_specimens ... ok
+test result: ok. 100 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.11s
+test a_dump_failure_survives_broken_stderr ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test bound_plan::saved_plan_version_refuses_both_legacy_and_future_readers ... ok
+test result: ok. 108 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+test carriers::carrier_contracts_are_preserved ... ok
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.52s
+crates/omnigraph-formats/specimens/plan.bound/v21/body.json only bound_plan_version changed
+crates/omnigraph-formats/specimens/plan.replay/v1/body.json only bound_plan_version changed
+crates/omnigraph-formats/specimens/plan.rules/v3/body.json only bound_plan_version changed
+crates/omnigraph-formats/specimens/plan.semantics/v5/body.json only bound_plan_version changed
+
+Migration and rollback
+test gq_compat::gq_2_full_text_rebuild_is_undone_by_the_predecessor ... ok
+test gq_compat::gq_2_names_every_one_way_schema_construct ... ok
+test law_two_versions::gq_2_and_gq_3_answer_generated_reads_alike_at_nightly_breadth ... ignored, nightly: 1,500 generated reads; the gate runs 48
+test law_two_versions::the_printers_write_one_tree_in_two_versions ... ok
+test law_two_versions::gq_2_filters_cover_the_whole_numeric_zero_interval ... ok
+test law_two_versions::gq_2_and_gq_3_answer_generated_reads_alike ... ok
+GQ 2 texts: 2715; schema refused: 36; compiled as written: 776 (of which canonical forms respelled: 14); fixed and compiled: 1832 (1819 without review fixes); stuck: 107 {"T4": 1, "T42": 3, "T65": 3, "T68": 76, "T7": 1, "T75": 5, "T91": 18} (without review fixes: 120 {"T3": 2, "T4": 1, "T42": 3, "T65": 3, "T68": 76, "T69": 1, "T7": 1, "T74": 3, "T75": 4, "T81": 8, "T91": 18}); does not converge: 0
+Unfixed GQ 2 occurrences: 107 across 28 files, 46 distinct source texts (before edits, ignoring schema)
+declarations compiled: 2619; IR equal to the hand rewrite: 2463; listed differences: 145; no counterpart: 13
+rows held to plan equality (map.test-kept-where-written): 130
+test fix_gq_2::printed_fixes_respell_the_gq_2_corpus_into_its_hand_rewrite ... ok
+Occurrences in branch_merge_d50 fixtures and workloads: 73
+
+Cross-version comparison against the pinned GQ 2 runner
+normal cross-version: 541 cases, 3584 steps compared, 93 differences, 92 sanctioned, 1 open, 0 unlisted
+  Open by aspect
+  rows 1
+  affected 0
+  steps 0
+  error 0
+  requests 0
+  Stale entries 0 unrunnable 0
+measure cross-version: 541 cases, 3564 steps compared, 182 differences, 142 sanctioned, 40 open, 0 unlisted
+  Open by aspect
+  rows 1
+  affected 0
+  steps 0
+  error 0
+  requests 39
+  Stale entries 0 unrunnable 0
+  writer_parked_in_its_early_probe_while_a_branch_writer_publishes.gqt both versions stopped at the same step
+  writer_parked_in_its_early_probe_while_a_same_branch_writer_publishes.gqt both versions stopped at the same step
+
+Open observations in the six write fixtures
+list_membership_over_indexed_columns_across_writes_and_restart.gqt 12 requests 25 store requests became 57
+reserved_word_property_in_mutation_predicate.gqt 3 requests 21 store requests became 33
+write_max_bytes_insert_then_update_same_row.gqt 1 requests 4 store requests became 9
+write_max_bytes_insert_then_update_same_row.gqt 2 rows 0 rows became 1, contents differ
+write_max_bytes_update_after_duplicate_upserts.gqt 6 requests 3 store requests became 4
+
+All open request increases, largest first
+update_scan_holds_pending_and_matched_rows.gqt 4 5 store requests became 108
+list_membership_over_indexed_columns_across_writes_and_restart.gqt 12 25 store requests became 57
+issue_925_multi_update_reads_latest_pending_version.gqt 5 21 store requests became 47
+reserved_word_property_in_mutation_predicate.gqt 3 21 store requests became 33
+issue_925_multi_update_reads_latest_pending_version.gqt 9 6 store requests became 16
+concurrent_free_running_block_replays_under_measure.gqt 3 3 store requests became 12
+issue_1303_update_admission_ignores_fragment_neighbours.gqt 9 22 store requests became 31
+issue_1303_update_admission_ignores_fragment_neighbours.gqt 10 25 store requests became 34
+issue_1278_keyed_writes.gqt 2 5 store requests became 13
+planner/anti_join_exists_on_a_ranked_binding.gqt 4 12 store requests became 20
+write_max_bytes_update_carried_blob.gqt 3 17 store requests became 24
+issue_1279_negative_literals_in_filters_inserts_and_updates.gqt 6 17 store requests became 23
+issue_1279_negative_literals_in_filters_inserts_and_updates.gqt 9 12 store requests became 18
+issue_925_multi_update_reads_latest_pending_version.gqt 1 23 store requests became 29
+detached_abandoned_mixed_write_stays_invisible.gqt 8 48 store requests became 53
+issue_925_multi_update_reads_latest_pending_version.gqt 7 15 store requests became 20
+update_column_patch_matches_whole_row_update.gqt 4 50 store requests became 55
+write_max_bytes_insert_then_update_same_row.gqt 1 4 store requests became 9
+detached_abandoned_mixed_write_stays_invisible.gqt 2 26 store requests became 30
+update_column_patch_matches_whole_row_update.gqt 14 9 store requests became 13
+update_column_patch_matches_whole_row_update.gqt 16 11 store requests became 15
+update_column_patch_matches_whole_row_update.gqt 20 52 store requests became 56
+fix_draws_rrf_with_its_fusion_constant.gqt 2 11 store requests became 14
+planner/access_path_hash_join.gqt 7 9 store requests became 12
+planner/key_narrowing_only_on_a_top_level_equality.gqt 1 5 store requests became 8
+update_column_patch_matches_whole_row_update.gqt 28 57 store requests became 60
+update_column_patch_matches_whole_row_update.gqt 29 57 store requests became 60
+filtered_nearest_no_match_is_empty.gqt 1 10 store requests became 12
+planner/cost_decisions_in_the_explain_document.gqt 7 7 store requests became 9
+planner/nearest_pushes_every_grammar_filter_shape_into_the_scan.gqt 7 4 store requests became 6
+planner/ranked_access_on_the_scan.gqt 3 4 store requests became 6
+planner/row_estimates_in_the_explain_document.gqt 4 6 store requests became 8
+conjunction_filter_prefilters_nearest.gqt 1 13 store requests became 14
+issue_640_search_score_projection.gqt 5 3 store requests became 4
+issue_659_compiler_scopes.gqt 29 4 store requests became 5
+issue_787_rrf_order_keys_after_fused_score.gqt 3 11 store requests became 12
+planner/anti_join_correlated_filter_keeps_the_plan.gqt 1 3 store requests became 4
+planner/key_filter_costs_one_source.gqt 2 7 store requests became 8
+write_max_bytes_update_after_duplicate_upserts.gqt 6 3 store requests became 4
+
+Documentation and comparator tests
+AGENTS.md ↔ docs indexes OK (98 links, 92 docs); engine reads no setting variable.
+Documentation OK (880 Markdown files checked).
+.................
+----------------------------------------------------------------------
+Ran 17 tests in 0.019s
+
+OK
+
+Nightly breadth, run locally with GQ 2 required
+1502 reads compared: 833 with rows, 0 refused by both, 36 differing only by a hop range's start node (results.hop-range-self-loop)
+test law_two_versions::gq_2_and_gq_3_answer_generated_reads_alike_at_nightly_breadth ... ok
