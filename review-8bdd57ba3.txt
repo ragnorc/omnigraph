@@ -1,0 +1,57 @@
+GQ 3 write scans and compatibility comparison
+GQ 3    8bdd57ba3fd03ba06f7574fecbd71b0ad2149f57
+GQ 2    728ddd5c46465cc693547a80a88a191f0c2565ff
+Lean    17fa1f28ba32199b1357ca11f6327654dba6fbed
+Before  5a9cfca364648569b68972186154a1eaafaa6e1f
+
+Deterministic simulation, seed 0. Counts include the whole step.
+case, step, requests before and after, bytes read before and after
+issue_1278_keyed_writes.gqt 2 13 13 13555 13555
+issue_925_multi_update_reads_latest_pending_version.gqt 7 21 20 4812 4074
+update_scan_holds_pending_and_matched_rows.gqt 1 5589 126 20069104 445696
+update_scan_holds_pending_and_matched_rows.gqt 4 110 108 275264 274592
+write_max_bytes_insert_then_update_same_row.gqt 1 10 9 7414 6200
+
+GQ 2 comparisons
+normal cross-version: 541 cases, 3581 steps compared, 100 differences, 92 sanctioned, 8 open, 0 unlisted
+open by aspect
+  rows 3
+  affected 2
+  steps 3
+  error 0
+  requests 0
+stale 0 unrunnable 0
+measure cross-version: 541 cases, 3561 steps compared, 188 differences, 142 sanctioned, 46 open, 0 unlisted
+open by aspect
+  rows 3
+  affected 2
+  steps 3
+  error 0
+  requests 38
+stale 0 unrunnable 0
+writer_parked_in_its_early_probe_while_a_branch_writer_publishes.gqt: both versions fail step Concurrent:(ConcurrentStep { sessions: [SessionOp { label: "w1", group: "w1", worker: Worker { index: 0, count: 1 }, branch: "main", source: "query add_dave() { insert Per under simulation with `session `w1` finished without its entry 3 `park head __manifest/_versions/``; the steps after it are not compared
+writer_parked_in_its_early_probe_while_a_same_branch_writer_publishes.gqt: both versions fail step Concurrent:(ConcurrentStep { sessions: [SessionOp { label: "w1", group: "w1", worker: Worker { index: 0, count: 1 }, branch: "main", source: "query add_dave() { insert Per under simulation with `session `w1` finished without its entry 3 `park head __manifest/_versions/``; the steps after it are not compared
+
+Focused GQT cases
+ok issue_1278_keyed_writes 3.11s
+ok issue_925_multi_update_reads_latest_pending_version 2.49s
+ok update_scan_holds_pending_and_matched_rows 4.89s
+ok write_max_bytes_insert_then_update_same_row 2.53s
+
+DST cost golden
+test dst_bench_cost_count_golden ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 88 filtered out; finished in 36.43s
+SelectedUpdate4096           l.get        calls=113
+SelectedUpdate4096           l.list       calls=1
+SelectedUpdate4096           l.put        calls=6
+SelectedUpdate4097           l.get        calls=108
+
+Documentation and comparator tests
+AGENTS.md ↔ docs indexes OK (98 links, 92 docs); engine reads no setting variable.
+Documentation OK (879 Markdown files checked).
+.................
+----------------------------------------------------------------------
+Ran 17 tests in 0.020s
+
+OK
