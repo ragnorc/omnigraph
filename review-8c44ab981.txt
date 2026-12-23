@@ -1,0 +1,191 @@
+GQ 3 retrieval and migration checks
+Language 8c44ab98162dd19d45fe5001bdfca4269a25ca83
+Lean sync 1b961a77a1f0b48d39399387113e4871abc905ef
+GQ 2 53a453544f8185b73f1504e25cc3d5b9e51bd05f
+
+EXHAUSTIVE NEAREST
+Modal, local graph, seed 20261223. Generated 12,000 documents in 64 clusters.
+40 query vectors, 16 dimensions. The independent Python/NumPy oracle computes
+distances on stored vectors and sorts ties by slug. No remote embedding calls.
+Stock build before the fix (e119d1e4d), windows identical to the oracle
+noindex 880 of 880
+idx1 880 of 880
+
+The 64-partition stress graph was built with a temporary partition-count override.
+No query-side probes are needed to reproduce the miss. Stock builds use one partition.
+Before the fix, recall: 1 on L2, ten neighbors, 40 queries per filter
+grp < all recall@10 0.98 exhaustive 0 of 40
+grp < 100 recall@10 0.955 exhaustive 0 of 40
+grp < 10 recall@10 0.705 exhaustive 0 of 40
+Local mechanism regression before the fix (fixed centroids)
+left: [11]
+right: [64]
+After applying the two engine changes to the same CLI and reopening the stress graph
+Query 37, grp < 10
+== nearest($pop, $d.emb, $q, k: 10, recall: 1)
+['d00000', 'd03005', 'd03007', 'd06009', 'd02007', 'd06006', 'd10003', 'd05009', 'd10001', 'd11007']
+ranking: {'by': 'nearest', 'order': 'ascending', 'exhaustive': True, 'score_columns': ['dist']}
+== distance($pop, $d.emb, $q)
+['d00000', 'd03005', 'd03007', 'd06009', 'd02007', 'd06006', 'd10003', 'd05009', 'd10001', 'd11007']
+ranking: None
+
+recall: 1 with ann_nprobes=1
+ordered IDs identical 720 of 720 exhaustive 720 incorrect exhaustive 0
+field k group-threshold queries identical recall@k exhaustive max-scaled-distance-error-on-matching-lists
+emb 1 all 40 40 1.0 40 1.1e-07
+emb 10 all 40 40 1.0 40 1.8e-07
+emb 100 all 40 40 1.0 40 2.5e-07
+embc 1 all 40 40 1.0 40 1.8e-07
+embc 10 all 40 40 1.0 40 1.9e-07
+embc 100 all 40 40 1.0 40 2.4e-07
+embd 1 all 40 40 1.0 40 1.3e-07
+embd 10 all 40 40 1.0 40 2.8e-07
+embd 100 all 40 40 1.0 40 2.8e-07
+embn 1 all 40 40 1.0 40 1.1e-07
+embn 10 all 40 40 1.0 40 1.8e-07
+embn 100 all 40 40 1.0 40 2.5e-07
+emb 10 100 40 40 1.0 40 2.2e-07
+emb 100 100 40 40 1.0 40 2.6e-07
+emb 10 10 40 40 1.0 40 1.8e-07
+emb 100 10 40 40 1.0 40 2.4e-07
+emb 10 1 40 40 1.0 40 2.2e-07
+emb 100 1 40 40 1.0 40 2.2e-07
+
+ann_nprobes=0
+ordered IDs identical 720 of 720 exhaustive 720 incorrect exhaustive 0
+field k group-threshold queries identical recall@k exhaustive max-scaled-distance-error-on-matching-lists
+emb 1 all 40 40 1.0 40 1.1e-07
+emb 10 all 40 40 1.0 40 1.8e-07
+emb 100 all 40 40 1.0 40 2.5e-07
+embc 1 all 40 40 1.0 40 1.8e-07
+embc 10 all 40 40 1.0 40 1.9e-07
+embc 100 all 40 40 1.0 40 2.4e-07
+embd 1 all 40 40 1.0 40 1.3e-07
+embd 10 all 40 40 1.0 40 2.8e-07
+embd 100 all 40 40 1.0 40 2.8e-07
+embn 1 all 40 40 1.0 40 1.1e-07
+embn 10 all 40 40 1.0 40 1.8e-07
+embn 100 all 40 40 1.0 40 2.5e-07
+emb 10 100 40 40 1.0 40 2.2e-07
+emb 100 100 40 40 1.0 40 2.6e-07
+emb 10 10 40 40 1.0 40 1.8e-07
+emb 100 10 40 40 1.0 40 2.4e-07
+emb 10 1 40 40 1.0 40 2.2e-07
+emb 100 1 40 40 1.0 40 2.2e-07
+
+Default cap, no explicit recall
+ordered IDs identical 573 of 720 exhaustive 120 incorrect exhaustive 0
+field k group-threshold queries identical recall@k exhaustive max-scaled-distance-error-on-matching-lists
+emb 1 all 40 39 0.975 0 1.1e-07
+emb 10 all 40 34 0.98 0 1.8e-07
+emb 100 all 40 21 0.97775 0 2.5e-07
+embc 1 all 40 40 1.0 0 1.8e-07
+embc 10 all 40 37 0.9925 0 1.9e-07
+embc 100 all 40 37 0.99925 0 2.4e-07
+embd 1 all 40 40 1.0 0 1.3e-07
+embd 10 all 40 40 1.0 0 2.8e-07
+embd 100 all 40 38 0.9995 0 2.8e-07
+embn 1 all 40 40 1.0 0 1.1e-07
+embn 10 all 40 39 0.9975 0 1.8e-07
+embn 100 all 40 17 0.9725 0 2.5e-07
+emb 10 100 40 28 0.955 0 2.2e-07
+emb 100 100 40 0 0.809 0 0
+emb 10 10 40 3 0.705 0 1.6e-07
+emb 100 10 40 40 1.0 40 2.4e-07
+emb 10 1 40 40 1.0 40 2.2e-07
+emb 100 1 40 40 1.0 40 2.2e-07
+emb L2, embc cosine, embd dot, embn nullable L2. Group thresholds 100, 10, 1 select 10%, 1%, 0.1%.
+Error scale is max(1, abs(expected)). Recall compares IDs, not semantic relevance.
+
+Fusion, L2 k=10 and dot k=20, both recall: 1. Fused scores within 1e-12.
+group-threshold identical exhaustive queries
+1000 40 40 40
+100 40 40 40
+10 40 40 40
+1 40 40 40
+Exhaustive edge cases passed 31 including ties, empty filters, traversal, exists, duplicate targets, stale rows, deletes, rebuild and optimize.
+
+LEXICAL AND HYBRID, BEFORE THE VECTOR FIX
+Synthetic note queries. Each probe set ran on the same fixtures with and without indexes.
+idx1 BM25 same order 68 of 68 max score error 0.0
+standard_v1 match_terms truth tables 294 differences 0
+literal string checks 156 differences 0
+RRF same order 200 of 200 max score error 0.0
+noindex BM25 same order 68 of 68 max score error 0.0
+standard_v1 match_terms truth tables 294 differences 0
+literal string checks 156 differences 0
+RRF same order 200 of 200 max score error 0.0
+4,000 notes, 20 queries, 20 synthetic relevant notes per query. Weights ordered vector, lexical.
+P@10 R@10 R@20 nDCG@10 configuration
+1.0000 0.5000 0.6975 0.8632 lexical-only bm25
+0.6100 0.3050 0.5375 0.4841 vector-only nearest k=50
+0.6100 0.3050 0.5375 0.4841 exact vector distance
+0.7950 0.3975 0.7925 0.7753 rrf nearest k=10 + bm25 w=(1.0, 1.0)
+0.6100 0.3050 0.7925 0.6122 rrf nearest k=10 + bm25 w=(3.0, 1.0)
+1.0000 0.5000 0.7000 0.9249 rrf nearest k=10 + bm25 w=(1.0, 3.0)
+0.9000 0.4500 0.7725 0.9699 rrf nearest k=50 + bm25 w=(1.0, 1.0)
+0.8650 0.4325 0.6075 0.9543 rrf nearest k=50 + bm25 w=(3.0, 1.0)
+1.0000 0.5000 0.7000 1.0000 rrf nearest k=50 + bm25 w=(1.0, 3.0)
+0.9350 0.4675 0.7500 0.9806 rrf nearest k=200 + bm25 w=(1.0, 1.0)
+0.8650 0.4325 0.6100 0.9543 rrf nearest k=200 + bm25 w=(3.0, 1.0)
+0.9900 0.4950 0.6925 0.9967 rrf nearest k=200 + bm25 w=(1.0, 3.0)
+0.8250 0.4125 0.7725 0.7614 rrf k=50 w=(1,1) rank_constant=1
+
+The labels and hard negatives were generated together. They show how rankings respond to arm
+depth and weights. They cannot establish production relevance or a universal best configuration.
+
+FILTERED FUSION MIGRATION
+20 eligible identities, one at a time. Expected rows checked by the GQT runner.
+old = previous T65 suggestion, fixed = reviewed population placement. Lint only reports edits.
+k=1   g2     original            20/20
+k=1   old    machine_applicable  6/20
+k=1   fixed  needs_review        20/20
+k=2   g2     original            20/20
+k=2   old    machine_applicable  6/20
+k=2   fixed  needs_review        20/20
+k=4   g2     original            20/20
+k=4   old    machine_applicable  6/20
+k=4   fixed  needs_review        20/20
+k=8   g2     original            20/20
+k=8   old    machine_applicable  8/20
+k=8   fixed  needs_review        20/20
+k=16  g2     original            20/20
+k=16  old    machine_applicable  16/20
+k=16  fixed  needs_review        20/20
+k=20  g2     original            20/20
+k=20  old    machine_applicable  20/20
+k=20  fixed  needs_review        20/20
+Same fixture family, costs from the GQ 2 and pre-fix GQ 3 profiled runs.
+version scenario requests data-GET bytes
+('g2', 'base') 12 10 11680
+('g2', 'empty') 4 2 4602
+('g2', 'filled') 12 10 11680
+('g2', 'flip') 12 10 11258
+('g2', 'late') 12 10 11680
+('g3', 'base') 20 18 25070
+('g3', 'empty') 9 7 16107
+('g3', 'filled') 11 9 12535
+('g3', 'flip') 20 18 23970
+('g3', 'late') 30 28 39906
+('g3', 'reversed') 20 18 25070
+base has one eligible target among the initial two candidates. filled admits both. late requires a third scan.
+
+LOCAL CHECKS
+compiler test result: ok. 452 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 5.78s
+search test result: ok. 39 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.99s
+dst test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 88 filtered out; finished in 39.83s
+annmigration test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 414 filtered out; finished in 8.47s
+annmigration 50 reads compared: 24 with rows, 0 refused by both, 1 differing only by a hop range's start node (results.hop-range-self-loop)
+annmigration GQ 2 texts: 2810; schema refused: 36; compiled as written: 842 (of which canonical forms respelled: 14); fixed and compiled: 1861 (1835 without review fixes); stuck: 107 {"T4": 1, "T42": 3, "T65": 3, "T68": 76, "T7": 1, "T75": 5, "T91": 18} (without review fixes: 133 {"T3": 2, "T4": 1, "T42": 3, "T65": 19, "T68": 76, "T69": 1, "T7": 1, "T74": 4, "T81": 8, "T91": 18}); does not converge: 0
+annmigration rows held to plan equality (map.test-kept-where-written): 130
+annmigration test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 65 filtered out; finished in 13.85s
+annmeasure cross-version: 553 cases, 3764 steps compared, 171 differences, 142 sanctioned, 29 open, 0 unlisted
+not sanctioned by the RFC (open:fusion-window-refill): planner/anti_join_exists_on_a_ranked_binding.gqt step 4 requests: 12 store requests became 20
+annnormal cross-version: 553 cases, 3784 steps compared, 93 differences, 92 sanctioned, 1 open, 0 unlisted
+
+LOCAL PROFILE CHECKS
+13 documents, 12 labeled queries, three analyzers and a fourth field with scoring disabled.
+Each probe checks match_terms and BM25 membership or T87 on the unranked field.
+Cases include case, NFC, accents, English stemming, stop words, identifier edits, empty and null.
+loaded 96 96
+indexed 96 96
