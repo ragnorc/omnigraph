@@ -1,0 +1,25 @@
+$ cargo dev-nextest -E 'test(/managed::auth::renewal::tests::<7 new tests>/)'   # on origin/main logic
+
+FAIL  a_pending_record_from_an_earlier_release_recovers_by_retrying_its_refresh_token
+      left: "pending"
+      right: "ready"
+FAIL  an_unverified_saved_access_token_is_verified_before_it_is_used
+      left: "pending"
+      right: "ready"
+FAIL  a_rotation_the_keychain_refuses_leaves_the_previous_record_to_retry
+      left: "pending"
+      right: "ready"
+FAIL  transient_exchange_exhaustion_is_retried_by_the_next_invocation
+      left: Null
+      right: "exchange"
+FAIL  verification_outage_after_rotation_keeps_the_rotation_and_never_its_authority
+      left: String("refresh_outcome_unknown")
+      right: "identity_verification_unavailable"
+FAIL  renewal_during_selection_verifies_the_session_once
+      Err type=identity_verification_unavailable
+      detail="could not verify the session with the managed API"
+FAIL  one_slow_verification_inside_the_api_authority_budget_is_not_abandoned
+      Err type=refresh_outcome_unknown
+      detail="renewal may have completed; run login --target NAME explicitly to recover"
+
+Summary [  15.149s] 7 tests run: 0 passed, 7 failed, 810 skipped

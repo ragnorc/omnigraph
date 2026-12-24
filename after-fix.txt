@@ -1,0 +1,16 @@
+$ cargo dev-nextest -E 'test(/managed::auth::renewal::tests::<12 renewal tests>/)'   # this branch
+
+PASS  [ 0.071s]  keychain_probe_failure_prevents_the_first_provider_effect
+PASS  [ 0.083s]  an_unverified_saved_access_token_is_verified_before_it_is_used
+PASS  [ 0.121s]  a_rotation_the_keychain_refuses_leaves_the_previous_record_to_retry
+PASS  [ 0.121s]  verification_retry_after_outside_budget_keeps_the_unverified_rotation
+PASS  [ 0.121s]  renewal_during_selection_verifies_the_session_once
+PASS  [ 0.125s]  a_pending_record_from_an_earlier_release_recovers_by_retrying_its_refresh_token
+PASS  [ 0.165s]  verified_write_failure_propagates_and_keeps_the_rotation_without_replay
+PASS  [ 0.457s]  identity_drift_after_rotation_never_makes_the_rotation_usable
+PASS  [ 1.503s]  verification_outage_after_rotation_keeps_the_rotation_and_never_its_authority
+PASS  [ 1.763s]  concurrent_refresh_waiter_observes_one_completed_rotation
+PASS  [ 3.979s]  transient_exchange_exhaustion_is_retried_by_the_next_invocation
+PASS  [ 5.087s]  one_slow_verification_inside_the_api_authority_budget_is_not_abandoned
+
+Summary [   5.089s] 12 tests run: 12 passed, 804 skipped
