@@ -1,0 +1,60 @@
+GQ 3 migration checks
+GQ 3 82d8a0ab0cc62606c7e8752de4e5755bf3ea173e
+Lean 50a2f67fc15af75071dff7e3ddbb348650268b59
+GQ 2 53a453544f8185b73f1504e25cc3d5b9e51bd05f
+Verified that the complete 56-file Lean patch is byte-identical before and after sync. No changes to formal/.
+
+Migration replay
+GQ 2 declaration steps excluded because they expect errors: 296
+GQ 2 texts: 3222; schema refused: 51; compiled as written: 856 (of which canonical forms respelled: 14); fixed and compiled: 2233 (2172 without review fixes); stuck: 133 {"T4": 1, "T42": 3, "T65": 17, "T68": 76, "T7": 1, "T75": 10, "T91": 25} (without review fixes: 194 {"T3": 2, "T4": 1, "T42": 3, "T65": 36, "T68": 76, "T69": 1, "T7": 1, "T74": 4, "T75": 2, "T81": 43, "T91": 25}); does not converge: 0
+Unfixed GQ 2 occurrences: 133 across 38 files, 71 distinct source texts (before edits, ignoring schema)
+declarations compiled: 3094; IR equal to the hand rewrite: 2865; listed differences: 214; no counterpart: 22
+texts fixed again with comments written between their tokens: 805
+rows held to plan equality (map.test-kept-where-written): 198
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 69 filtered out; finished in 64.78s
+
+Read-only CLI checks
+query q() { match { $p: Person } return { $p.name } order { $p.age desc } limit 2 }
+exit 0 warnings 1 errors 0 file unchanged
+L221 warning `q` orders a nullable key without explicit null placement. GQ 3 puts nulls last ascending and first descending. A `limit` can now select different rows. To keep GQ 2 order, use `nulls first` ascending or `nulls last` descending.
+query q() { match { $p: Person } return { $p.name } order { $p.age desc nulls last } limit 2 }
+exit 0 warnings 0 errors 0 file unchanged
+query m() { match { $p: Person } update $p set { age: 30 } match { $q: Person } update $q set { age: 40 } }
+exit 1 warnings 1 errors 1 file unchanged
+T91  `m`: group 2 selects on type `Person`, which an earlier group of the write changes; every group of a write selects on the snapshot the write started from, so this selection would not see that change Use one `match` only when every statement should run for the same original rows. To read new values, use a second write. It commits separately, so its failure cannot roll back the first write.
+
+Five changed GQT cases
+ok detached_abandoned_mixed_write_stays_invisible 1.33s
+ok detached_merge_publish_outcome_in_doubt 1.75s
+ok detached_rewriting_merge_fails_between_phases 1.49s
+ok issue_925_multi_update_reads_latest_pending_version 1.78s
+ok write_max_bytes_insert_then_update_same_row 1.57s
+
+Changed cases, ordinary comparison
+cross-version: 5 cases, 44 steps compared, 2 differences, 1 sanctioned, 1 open, 0 unlisted
+::warning::not sanctioned by the RFC (open:write-groups-one-snapshot): write_max_bytes_insert_then_update_same_row.gqt step 2 rows: 0 rows became 1, contents differ
+
+Changed cases, measured comparison
+cross-version: 5 cases, 44 steps compared, 5 differences, 1 sanctioned, 4 open, 0 unlisted
+::warning::not sanctioned by the RFC (open:write-groups-one-snapshot): issue_925_multi_update_reads_latest_pending_version.gqt step 5 requests: 21 store requests became 22
+::warning::not sanctioned by the RFC (open:write-groups-one-snapshot): issue_925_multi_update_reads_latest_pending_version.gqt step 9 requests: 6 store requests became 10
+::warning::not sanctioned by the RFC (open:write-groups-one-snapshot): write_max_bytes_insert_then_update_same_row.gqt step 1 requests: 4 store requests became 5
+::warning::not sanctioned by the RFC (open:write-groups-one-snapshot): write_max_bytes_insert_then_update_same_row.gqt step 2 rows: 0 rows became 1, contents differ
+
+Retrieval evidence at the prior GQ 3 head 439245695. Search implementation and defaults unchanged.
+Cranfield 1,400 documents. Holdout of 112 questions, 113 for tuning, split seed 20261223.
+Relevance by question ordinal. Grades 1-4 have gains 4-1. Grade -1 and unjudged have zero gain.
+Fusion used equal weights, rank constant 60, exact nearest with 50 candidates, BM25 over all matches.
+method	queries	precision@10	recall@20	nDCG@10
+MiniLM
+bm25_full	112	0.25804	0.53697	0.39319
+rrf_default_k50	112	0.28393	0.5997	0.43175
+vec_exact_full	112	0.26875	0.55508	0.38934
+BGE
+bm25_full	112	0.25804	0.53697	0.39319
+rrf_default_k50	112	0.2875	0.56371	0.42554
+vec_exact_full	112	0.275	0.55977	0.39463
+Separate known-item experiment on 100 samples per column. Hits at 1 and at 10 for report number, surname and full citation respectively.
+| `bm25` | 99 / 100 | 100 / 100 | 97 / 100 |
+| `nearest` | 5 / 24 | 80 / 92 | 39 / 73 |
+| `rrf` default | 19 / 58 | 95 / 100 | 60 / 88 |
