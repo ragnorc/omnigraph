@@ -1,0 +1,135 @@
+Omnigraph GQ 3 integration checks
+GQ 2 f058f13c28e5a1cfa0dcf04591a4c727a90b8706
+GQ 3 1343dae5b8f180799d3789c8d1eb86d8d08fe58c
+Lean cbec4fff0c3c7318ffff915c5b7ec4ee1dd1c1e9
+Harness patch identical apart from line numbers and file IDs: True
+56 files changed, 9502 insertions(+), 116 deletions(-)
+No changes under formal/.
+
+A match needs read permission before a branch can be created.
+test a_write_with_a_match_needs_read_as_well_as_change ... ok
+test a_write_with_a_match_needs_read_as_well_as_change ... FAILED
+match on a missing branch: expected OmniError::Policy, got: Completion { evidence: PartlyPublished { step_unpublished: false }, source: Policy("policy denied: policy denied action 'read' on branch 'review' for actor 'act-allowed'; a write with a `match` reads branch 'review' to select its rows, so it needs `read` there as well as `change`") }
+test a_branch_deleted_after_a_mutation_created_it_is_not_created_again ... ok
+test a_mutation_whose_create_loses_the_name_goes_on_as_a_write ... ok
+test a_mutation_that_loses_the_name_beside_a_moved_base_answers_the_base ... ok
+test a_branch_deleted_under_a_mutation_that_had_opened_it_is_not_created_again ... ok
+test a_mutation_that_created_its_branch_can_lose_it_to_a_second_writer ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 1.15s
+test a_mutation_that_names_a_base_needs_the_creation_grant_whatever_its_branch ... ok
+test a_write_with_a_match_needs_read_as_well_as_change ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 27 filtered out; finished in 0.61s
+test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.37s
+
+GQT branch creation and plan budget refusal
+ok mutation_in_doubt_after_creating_its_branch_is_refused_by_its_head_when_sent_again 1.89s
+ok mutation_stopped_after_creating_its_branch_leaves_an_unwritten_branch 0.18s
+ok mutation_that_fails_after_creating_its_branch_leaves_the_branch 0.31s
+ok mutation_whose_branch_create_loses_its_acknowledgement_still_writes 0.21s
+ok mutation_whose_branch_row_outcome_stays_in_doubt_leaves_a_not_ready_branch 0.24s
+ok mutation_with_a_base_and_a_named_head 0.64s
+ok mutation_with_a_base_creates_its_missing_branch 0.44s
+ok mutation_with_a_base_is_refused_before_any_effect 0.21s
+ok mutation_with_a_base_on_a_branch_that_is_not_ready_or_pending_retirement 0.32s
+ok mutation_with_a_base_on_a_live_branch_reads_no_more 0.30s
+ok mutation_with_a_base_recreates_a_deleted_branch 0.77s
+ok mutation_with_a_base_sent_again_after_its_branch_was_merged_and_deleted 0.63s
+ok plan_budget_above_the_ceiling_is_refused 0.15s
+13 of 13 cases passed
+cross-version: 12 cases, 110 steps compared, 0 differences, 0 sanctioned, 0 open, 0 unlisted
+cross-version: 12 cases, 110 steps compared, 0 differences, 0 sanctioned, 0 open, 0 unlisted
+store requests: 110 step totals compared
+
+mutation_with_a_base_on_a_live_branch_reads_no_more
+GQ  seed  step  mutation requests  table_meta.get
+ 2     0     3                 32               1
+ 2     0     4                 32               1
+ 2    42     3                 32               1
+ 2    42     4                 32               1
+ 3     0     3                 31               0
+ 3     0     4                 31               0
+ 3    42     3                 31               0
+ 3    42     4                 31               0
+
+DST live branch probes, totals and all changed path classes
+GQ 2
+MutateWithBaseOnLiveBranch   l.get        calls=23
+MutateWithBaseOnLiveBranch   l.list       calls=2
+MutateWithBaseOnLiveBranch   l.put        calls=6
+SecondWriteAfterBranchCreate l.get        calls=23
+SecondWriteAfterBranchCreate l.list       calls=2
+SecondWriteAfterBranchCreate l.put        calls=6
+GQ 3
+MutateWithBaseOnLiveBranch   l.get        calls=22
+MutateWithBaseOnLiveBranch   l.list       calls=2
+MutateWithBaseOnLiveBranch   l.put        calls=6
+SecondWriteAfterBranchCreate l.get        calls=22
+SecondWriteAfterBranchCreate l.list       calls=2
+SecondWriteAfterBranchCreate l.put        calls=6
+- 1 MutateWithBaseOnLiveBranch l.get nodes/0000000000000002-000000000000000b/_versions/*#range
+- 1 SecondWriteAfterBranchCreate l.get nodes/0000000000000002-000000000000000b/_versions/*#range
+Golden before updating both entries and after
+test dst_bench_cost_count_golden ... FAILED
+test dst_bench_cost_count_golden ... ok
+
+HTTP policy, OpenAPI, mutations, stored queries and MCP
+test auth_policy::policy_a_match_write_needs_read_as_well_as_change ... ok
+test openapi::openapi_spec_is_up_to_date ... ok
+test result: ok. 308 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 5.68s
+
+Entire GQT corpus plus CLI, GQT, dispatch and migration tests
+723 of 723 cases passed
+test result: ok. 401 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 4.89s
+test result: ok. 75 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+test result: ok. 62 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.22s
+test result: ok. 259 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.91s
+crates/omnigraph-gqt/cases/mutation_with_a_base_and_a_named_head.gqt	age_nobody	1	ir
+crates/omnigraph-gqt/cases/mutation_with_a_base_and_a_named_head.gqt	age_nobody	2	ir
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 420 filtered out; finished in 7.16s
+GQ 2 declaration steps excluded because they expect errors: 323
+GQ 2 texts: 3303; schema refused: 51; compiled as written: 908 (of which canonical forms respelled: 14); fixed and compiled: 2262 (2201 without review fixes); stuck: 133 {"T4": 1, "T42": 3, "T65": 17, "T68": 76, "T7": 1, "T75": 10, "T91": 25} (without review fixes: 194 {"T3": 2, "T4": 1, "T42": 3, "T65": 36, "T68": 76, "T69": 1, "T7": 1, "T74": 4, "T75": 2, "T81": 43, "T91": 25}); does not converge: 0
+declarations compiled: 3175; IR equal to the hand rewrite: 2946; listed differences: 214; no counterpart: 22
+rows held to plan equality (map.test-kept-where-written): 198
+test fix_gq_2::printed_fixes_respell_the_gq_2_corpus_into_its_hand_rewrite ... ok
+test result: ok. 15 passed; 0 failed; 3 ignored; 0 measured; 53 filtered out; finished in 46.31s
+
+Cross-version final-full
+cross-version: 570 cases, 3923 steps compared, 93 differences, 92 sanctioned, 1 open, 0 unlisted
+
+Cross-version final-measure
+cross-version: 570 cases, 3903 steps compared, 172 differences, 142 sanctioned, 30 open, 0 unlisted
+store requests: 3634 step totals compared
+Incomplete: writer_parked_in_its_early_probe_while_a_branch_writer_publishes.gqt
+Incomplete: writer_parked_in_its_early_probe_while_a_same_branch_writer_publishes.gqt
+Step request increases: 79
+Open increases: 29
+concurrent_free_running_block_replays_under_measure.gqt 3 requests 3 store requests became 12
+conjunction_filter_prefilters_nearest.gqt 1 requests 13 store requests became 14
+filtered_nearest_no_match_is_empty.gqt 1 requests 10 store requests became 12
+fix_draws_rrf_with_its_fusion_constant.gqt 2 requests 11 store requests became 14
+issue_1278_keyed_writes.gqt 2 requests 5 store requests became 9
+issue_1279_negative_literals_in_filters_inserts_and_updates.gqt 6 requests 17 store requests became 18
+issue_1279_negative_literals_in_filters_inserts_and_updates.gqt 9 requests 12 store requests became 13
+issue_1303_update_admission_ignores_fragment_neighbours.gqt 9 requests 22 store requests became 24
+issue_640_search_score_projection.gqt 5 requests 3 store requests became 4
+issue_659_compiler_scopes.gqt 29 requests 4 store requests became 5
+issue_787_rrf_order_keys_after_fused_score.gqt 3 requests 11 store requests became 12
+issue_925_multi_update_reads_latest_pending_version.gqt 5 requests 21 store requests became 22
+issue_925_multi_update_reads_latest_pending_version.gqt 9 requests 6 store requests became 10
+list_membership_over_indexed_columns_across_writes_and_restart.gqt 12 requests 25 store requests became 26
+planner/access_path_hash_join.gqt 7 requests 9 store requests became 12
+planner/anti_join_correlated_filter_keeps_the_plan.gqt 1 requests 3 store requests became 4
+planner/anti_join_exists_on_a_ranked_binding.gqt 4 requests 12 store requests became 20
+planner/cost_decisions_in_the_explain_document.gqt 7 requests 7 store requests became 9
+planner/cost_decisions_pinned_from_a_case.gqt 9 requests 9 store requests became 11
+planner/key_filter_costs_one_source.gqt 2 requests 7 store requests became 8
+planner/key_narrowing_only_on_a_top_level_equality.gqt 1 requests 5 store requests became 8
+planner/nearest_pushes_every_grammar_filter_shape_into_the_scan.gqt 7 requests 4 store requests became 6
+planner/ranked_access_on_the_scan.gqt 3 requests 4 store requests became 6
+planner/row_estimates_in_the_explain_document.gqt 4 requests 6 store requests became 8
+update_column_patch_matches_whole_row_update.gqt 4 requests 50 store requests became 51
+update_scan_holds_pending_and_matched_rows.gqt 4 requests 5 store requests became 37
+write_max_bytes_insert_then_update_same_row.gqt 1 requests 4 store requests became 5
+write_max_bytes_insert_then_update_same_row.gqt 2 rows 0 rows became 1, contents differ
+write_max_bytes_update_after_duplicate_upserts.gqt 6 requests 3 store requests became 4
+write_max_bytes_update_carried_blob.gqt 3 requests 17 store requests became 20
