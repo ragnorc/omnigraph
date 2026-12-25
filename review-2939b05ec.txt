@@ -1,0 +1,172 @@
+Omnigraph GQ 3 integration checks
+GQ 2 1b4dc8ddb5b143fbc3e946fa96c14a9575c8c390
+GQ 3 2939b05ec7a7366cd73cba59312f20b12e79254b
+Lean 5f7a5c30fe4c9a2e60fa1cfa9d53760e1c196028
+Harness patch identical apart from line numbers and file IDs: True
+56 files changed, 9502 insertions(+), 116 deletions(-)
+No changes under formal/.
+
+Historical field names on a relocated root, before and after the ownership fix
+test a_dataset_base_follows_the_opened_root_in_one_module_issue_1233 ... FAILED
+test branch_base::tests::a_base_store_opened_before_the_rule_is_not_read_issue_1233 ... ok
+test branch_base::tests::a_branch_base_follows_the_opened_root_issue_1233 ... ok
+test branch_base::tests::any_other_base_refuses_the_dataset_issue_1233 ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 107 filtered out; finished in 0.06s
+test a_dataset_base_follows_the_opened_root_in_one_module_issue_1233 ... ok
+test graph_visible_write_chokepoints_are_registered ... ok
+test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.35s
+ok issue_1058_a_read_at_a_commit_sees_its_own_schema 1.56s
+
+The new commit-ID route test before and after porting its unattached write
+test changes_cost::graph_diff_to_a_commit_id_takes_the_route_its_lineage_allows ... FAILED
+test branching::a_moved_graph_does_not_read_a_missing_file_at_the_original_issue_1233 ... ok
+test point_in_time::historical_query_binds_properties_by_identity_issue_1058 ... ok
+test point_in_time::historical_query_resolves_rename_by_identity_but_rejects_reincarnation ... ok
+test branching::a_moved_graph_serves_every_branch_from_its_own_files_issue_1233 ... ok
+test changes_cost::graph_diff_to_a_commit_id_takes_the_route_its_lineage_allows ... ok
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 722 filtered out; finished in 4.83s
+
+DST object paths, CommitIdDiffPage, by verb and object family
+Temporary instrument: diff_cost_rows with arm_with_paths and ledger.path_log, seed 24901.
+verb family GQ2 GQ3 delta
+idle branches 1
+l.get __manifest/_refs 20 20 0
+l.get __manifest/_versions 5 5 0
+l.get __manifest/data 8 8 0
+l.get __manifest/tree/_versions 6 6 0
+l.get __manifest/tree/data 16 16 0
+l.get nodes/_deletions/arrow 1 1 0
+l.get nodes/_versions/manifest 6 4 -2
+l.get nodes/data/lance 10 10 0
+l.list __history 1 1 0
+l.list __manifest/_versions 5 5 0
+l.list __manifest/tree/_versions 4 4 0
+idle branches 9
+l.get __manifest/_refs 52 52 0
+l.get __manifest/_versions 5 5 0
+l.get __manifest/data 40 40 0
+l.get __manifest/tree/_versions 14 14 0
+l.get __manifest/tree/data 16 16 0
+l.get nodes/_deletions/arrow 1 1 0
+l.get nodes/_versions/manifest 6 4 -2
+l.get nodes/data/lance 10 10 0
+l.list __history 1 1 0
+l.list __manifest/_versions 5 5 0
+l.list __manifest/tree/_versions 12 12 0
+GQ 2 repeats a HEAD and reads bytes 0..4096 on the same detached node manifest.
+GQ 3 reads its tail once after HEAD. Both sides read the same number of data file ranges.
+GQ 2
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/_versions/d13667808402109098642.manifest#head
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/_versions/d13667808402109098642.manifest#0..1133
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/_versions/d9319169209047740026.manifest#head
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/_versions/d9319169209047740026.manifest#30271..34367
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/_deletions/0-12227012912279089884-14643527852304126729.arrow#0..634
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/_versions/d9319169209047740026.manifest#head
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/_versions/d9319169209047740026.manifest#0..4096
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/000000101011111100101101cc899247a6b2308605628f72e1.lance#0..1219
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/000000101011111100101101cc899247a6b2308605628f72e1.lance#0..1219
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/000000101011111100101101cc899247a6b2308605628f72e1.lance#0..1219
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/1100010011101011001011002dc3dc46bfbed355b2576fd269.lance#0..909
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/00100001100011011111011086b3c14993a977e562c00a775f.lance#0..909
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/000000101011111100101101cc899247a6b2308605628f72e1.lance#0..1219
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/1100010011101011001011002dc3dc46bfbed355b2576fd269.lance#0..909
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/00100001100011011111011086b3c14993a977e562c00a775f.lance#0..909
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/000000101011111100101101cc899247a6b2308605628f72e1.lance#0..1219
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/000000101011111100101101cc899247a6b2308605628f72e1.lance#0..1219
+CommitIdDiffPageIdle1        l.get        calls=72
+CommitIdDiffPageIdle1        l.list       calls=10
+CommitIdDiffContinuationIdle1 l.get        calls=43
+CommitIdDiffContinuationIdle1 l.list       calls=6
+CommitIdDiffPageIdle9        l.get        calls=144
+CommitIdDiffPageIdle9        l.list       calls=18
+CommitIdDiffContinuationIdle9 l.get        calls=43
+CommitIdDiffContinuationIdle9 l.list       calls=6
+GQ 3
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/_versions/d14038293686580838861.manifest#head
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/_versions/d14038293686580838861.manifest#0..1063
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/_versions/d12227012912279089884.manifest#head
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/_versions/d12227012912279089884.manifest#30066..34162
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/_deletions/0-13667808402109098642-2376426967412172337.arrow#0..634
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/000000101011111100101101cc899247a6b2308605628f72e1.lance#0..1219
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/000000101011111100101101cc899247a6b2308605628f72e1.lance#0..1219
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/000000101011111100101101cc899247a6b2308605628f72e1.lance#0..1219
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/0111010011101101110101109d2ef14cb1a03791fb26dc31a4.lance#0..909
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/01011011101111001010010099f1fb4671afb8cd28fd596b2a.lance#0..909
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/000000101011111100101101cc899247a6b2308605628f72e1.lance#0..1219
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/0111010011101101110101109d2ef14cb1a03791fb26dc31a4.lance#0..909
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/01011011101111001010010099f1fb4671afb8cd28fd596b2a.lance#0..909
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/000000101011111100101101cc899247a6b2308605628f72e1.lance#0..1219
+OBS CommitIdDiffPageIdle1 l.get nodes/0000000000000002-000000000000000b/data/000000101011111100101101cc899247a6b2308605628f72e1.lance#0..1219
+CommitIdDiffPageIdle1        l.get        calls=70
+CommitIdDiffPageIdle1        l.list       calls=10
+CommitIdDiffContinuationIdle1 l.get        calls=43
+CommitIdDiffContinuationIdle1 l.list       calls=6
+CommitIdDiffPageIdle9        l.get        calls=142
+CommitIdDiffPageIdle9        l.list       calls=18
+CommitIdDiffContinuationIdle9 l.get        calls=43
+CommitIdDiffContinuationIdle9 l.list       calls=6
+Cost golden after replay
+test dst_bench_cost_count_golden ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 88 filtered out; finished in 17.27s
+
+HTTP contract 1 and OpenAPI drift
+test client::tests::graph_http_discovery_refuses_before_data_dispatch ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 410 filtered out; finished in 0.13s
+test openapi::openapi_spec_is_up_to_date ... ok
+test result: ok. 107 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 1.61s
+
+GQT corpus and CLI, GQT, dispatch checks
+711 of 711 cases passed
+test result: ok. 401 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 4.76s
+test result: ok. 75 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+test result: ok. 62 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.56s
+test result: ok. 258 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s
+
+Migration tests
+test gq_compat::gq_2_full_text_rebuild_is_undone_by_the_predecessor ... ok
+test gq_compat::gq_2_names_every_one_way_schema_construct ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 418 filtered out; finished in 10.45s
+GQ 2 texts: 3249; schema refused: 51; compiled as written: 856 (of which canonical forms respelled: 14); fixed and compiled: 2260 (2199 without review fixes); stuck: 133 {"T4": 1, "T42": 3, "T65": 17, "T68": 76, "T7": 1, "T75": 10, "T91": 25} (without review fixes: 194 {"T3": 2, "T4": 1, "T42": 3, "T65": 36, "T68": 76, "T69": 1, "T7": 1, "T74": 4, "T75": 2, "T81": 43, "T91": 25}); does not converge: 0
+rows held to plan equality (map.test-kept-where-written): 198
+test result: ok. 15 passed; 0 failed; 3 ignored; 0 measured; 53 filtered out; finished in 62.63s
+
+Cross-version full
+cross-version: 558 cases, 3813 steps compared, 93 differences, 92 sanctioned, 1 open, 0 unlisted
+
+Cross-version measure
+cross-version: 558 cases, 3793 steps compared, 172 differences, 142 sanctioned, 30 open, 0 unlisted
+store requests: 3524 step totals compared
+Incomplete: writer_parked_in_its_early_probe_while_a_branch_writer_publishes.gqt
+Incomplete: writer_parked_in_its_early_probe_while_a_same_branch_writer_publishes.gqt
+Step request increases: 79
+Open increases: 29
+concurrent_free_running_block_replays_under_measure.gqt 3 requests 3 store requests became 12
+conjunction_filter_prefilters_nearest.gqt 1 requests 13 store requests became 14
+filtered_nearest_no_match_is_empty.gqt 1 requests 10 store requests became 12
+fix_draws_rrf_with_its_fusion_constant.gqt 2 requests 11 store requests became 14
+issue_1278_keyed_writes.gqt 2 requests 5 store requests became 9
+issue_1279_negative_literals_in_filters_inserts_and_updates.gqt 6 requests 17 store requests became 18
+issue_1279_negative_literals_in_filters_inserts_and_updates.gqt 9 requests 12 store requests became 13
+issue_1303_update_admission_ignores_fragment_neighbours.gqt 9 requests 22 store requests became 24
+issue_640_search_score_projection.gqt 5 requests 3 store requests became 4
+issue_659_compiler_scopes.gqt 29 requests 4 store requests became 5
+issue_787_rrf_order_keys_after_fused_score.gqt 3 requests 11 store requests became 12
+issue_925_multi_update_reads_latest_pending_version.gqt 5 requests 21 store requests became 22
+issue_925_multi_update_reads_latest_pending_version.gqt 9 requests 6 store requests became 10
+list_membership_over_indexed_columns_across_writes_and_restart.gqt 12 requests 25 store requests became 26
+planner/access_path_hash_join.gqt 7 requests 9 store requests became 12
+planner/anti_join_correlated_filter_keeps_the_plan.gqt 1 requests 3 store requests became 4
+planner/anti_join_exists_on_a_ranked_binding.gqt 4 requests 12 store requests became 20
+planner/cost_decisions_in_the_explain_document.gqt 7 requests 7 store requests became 9
+planner/cost_decisions_pinned_from_a_case.gqt 9 requests 9 store requests became 11
+planner/key_filter_costs_one_source.gqt 2 requests 7 store requests became 8
+planner/key_narrowing_only_on_a_top_level_equality.gqt 1 requests 5 store requests became 8
+planner/nearest_pushes_every_grammar_filter_shape_into_the_scan.gqt 7 requests 4 store requests became 6
+planner/ranked_access_on_the_scan.gqt 3 requests 4 store requests became 6
+planner/row_estimates_in_the_explain_document.gqt 4 requests 6 store requests became 8
+update_column_patch_matches_whole_row_update.gqt 4 requests 50 store requests became 51
+update_scan_holds_pending_and_matched_rows.gqt 4 requests 5 store requests became 37
+write_max_bytes_insert_then_update_same_row.gqt 1 requests 4 store requests became 5
+write_max_bytes_insert_then_update_same_row.gqt 2 rows 0 rows became 1, contents differ
+write_max_bytes_update_after_duplicate_upserts.gqt 6 requests 3 store requests became 4
+write_max_bytes_update_carried_blob.gqt 3 requests 17 store requests became 20
