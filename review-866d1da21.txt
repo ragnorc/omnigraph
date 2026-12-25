@@ -1,0 +1,190 @@
+Omnigraph GQ 3 integration checks
+GQ 2 f058f13c28e5a1cfa0dcf04591a4c727a90b8706
+GQ 3 866d1da21f1fb634ba4b84492cfc4232afad75fd
+Lean 935fb79fdd61d3e7b8e707387edadb4de6d7fcd0
+Harness patch identical apart from line numbers and file IDs: True
+56 files changed, 9502 insertions(+), 116 deletions(-)
+No changes under formal/.
+
+Migration baseline
+GQ 2 texts: 3303; schema refused: 51; compiled as written: 908 (of which canonical forms respelled: 14); fixed and compiled: 2262 (2201 without review fixes); stuck: 133 {"T4": 1, "T42": 3, "T65": 17, "T68": 76, "T7": 1, "T75": 10, "T91": 25} (without review fixes: 194 {"T3": 2, "T4": 1, "T42": 3, "T65": 36, "T68": 76, "T69": 1, "T7": 1, "T74": 4, "T75": 2, "T81": 43, "T91": 25}); does not converge: 0
+Unfixed GQ 2 occurrences: 133 across 38 files, 71 distinct source texts (before edits, ignoring schema)
+
+First run with the new guard
+manual migrations without a compiling counterpart in a successful step:
+crates/omnigraph-gqt/cases/issue_1277_composed_and_wide_predicates_keep_null_rows_out.gqt: delete_after_disjoint_negated_statements #1
+crates/omnigraph-gqt/cases/issue_925_multi_update_reads_latest_pending_version.gqt: stale_pending_version_must_not_match_later_where #1
+crates/omnigraph-gqt/cases/issue_955_aggregate_comparison.gqt: aggregate_metadata_name_still_orders #1
+crates/omnigraph-gqt/cases/issue_955_aggregate_comparison.gqt: constant_edge_type_still_orders_groups #1
+crates/omnigraph-gqt/cases/meta_fields_resolve_by_role.gqt: aggregate_identity_order #1
+crates/omnigraph-gqt/cases/overlapping_delete_predicates_count_the_union.gqt: delete_three_overlapping #1
+crates/omnigraph-gqt/cases/projection_returns_a_bare_node_and_typed_literals.gqt: empty_list_literal #1
+
+Pinned replay after the hand rewrites
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 420 filtered out; finished in 6.15s
+GQ 2 declaration steps excluded because they expect errors: 325
+in-tree GQ 2 cases paired with their hand rewrite: 6
+GQ 2 texts: 3309; schema refused: 51; compiled as written: 912 (of which canonical forms respelled: 14); fixed and compiled: 2262 (2201 without review fixes); stuck: 135 {"T4": 1, "T42": 3, "T65": 17, "T68": 76, "T7": 1, "T75": 10, "T91": 27} (without review fixes: 196 {"T3": 2, "T4": 1, "T42": 3, "T65": 36, "T68": 76, "T69": 1, "T7": 1, "T74": 4, "T75": 2, "T81": 43, "T91": 27}); does not converge: 0
+Unfixed GQ 2 occurrences: 135 across 39 files, 73 distinct source texts (before edits, ignoring schema)
+declarations compiled: 3179; IR equal to the hand rewrite: 2950; listed differences: 214; no counterpart: 22
+Manual migrations with a compiling counterpart: 135
+rows held to plan equality (map.test-kept-where-written): 198
+test result: ok. 15 passed; 0 failed; 3 ignored; 0 measured; 53 filtered out; finished in 40.51s
+The manual examples compile. Matching a declaration name does not prove semantic equivalence.
+
+Rollback controls, run directly against the predecessor
+ok write_max_bytes_update_same_row 1.29s
+ok write_max_bytes_insert_then_update_same_row 0.16s
+2 of 2 cases passed
+
+Candidate
+ok write_max_bytes_insert_then_update_same_row 0.32s
+ok write_max_bytes_update_same_row 0.43s
+724 of 724 cases passed
+
+Cross-version comparison
+cross-version: 571 cases, 3931 steps compared, 92 differences, 92 sanctioned, 0 open, 0 unlisted
+cross-version: 571 cases, 3911 steps compared, 169 differences, 169 sanctioned, 0 open, 0 unlisted
+store requests: 3642 step totals compared
+Measurement gap: writer_parked_in_its_early_probe_while_a_branch_writer_publishes.gqt
+Measurement gap: writer_parked_in_its_early_probe_while_a_same_branch_writer_publishes.gqt
+
+Per-step increases. A ceiling is a regression check on this simulation only.
+case  step  GQ2  GQ3  maximum  reason
+bare_node_projection_search_scan.gqt 2 5 6 6 cost.exact-lexical-scan
+bm25_distinct_scores_rank_descending.gqt 2 3 4 4 cost.exact-lexical-scan
+bm25_ties_after_traversal.gqt 2 3 4 4 cost.exact-lexical-scan
+concurrent_free_running_block_replays_under_measure.gqt 3 3 12 12 cost.cold-branch
+conjunction_filter_prefilters_nearest.gqt 1 13 14 14 cost.cold-index-page
+expression_type_errors.gqt 8 2 8 8 cost.accepted-refusal
+filtered_nearest_no_match_is_empty.gqt 1 10 12 12 cost.cold-index-page
+fix_draws_rrf_with_its_fusion_constant.gqt 2 11 14 14 cost.scalar-probe
+issue_1278_keyed_writes.gqt 2 5 9 9 cost.group-selection
+issue_1279_negative_literals_in_filters_inserts_and_updates.gqt 6 17 18 18 cost.group-selection
+issue_1279_negative_literals_in_filters_inserts_and_updates.gqt 9 12 13 13 cost.group-selection
+issue_566_order_key_binds_to_return_item.gqt 6 2 3 3 cost.accepted-refusal
+issue_640_search_score_projection.gqt 5 3 4 4 cost.scalar-probe
+issue_640_search_score_projection.gqt 9 5 6 6 cost.exact-lexical-scan
+issue_640_search_score_projection.gqt 10 2 4 4 cost.accepted-refusal
+issue_659_compiler_scopes.gqt 11 2 5 5 cost.accepted-refusal
+issue_659_compiler_scopes.gqt 12 2 6 6 cost.accepted-refusal
+issue_659_compiler_scopes.gqt 13 2 4 4 cost.accepted-refusal
+issue_659_compiler_scopes.gqt 29 4 5 5 cost.late-materialization
+issue_659_edge_selection_contract.gqt 4 2 11 11 cost.accepted-refusal
+issue_747_full_text_calls_need_a_full_text_index.gqt 6 3 4 4 cost.exact-lexical-scan
+issue_787_rrf_order_keys_after_fused_score.gqt 2 4 6 6 cost.exact-lexical-scan
+issue_787_rrf_order_keys_after_fused_score.gqt 3 11 12 12 cost.scalar-probe
+issue_788_search_led_aggregate_order_keys.gqt 2 3 4 4 cost.exact-lexical-scan
+issue_788_search_led_aggregate_order_keys.gqt 3 3 4 4 cost.exact-lexical-scan
+issue_788_search_led_aggregate_order_keys.gqt 4 4 6 6 cost.exact-lexical-scan
+issue_788_search_led_aggregate_order_keys.gqt 5 4 6 6 cost.exact-lexical-scan
+issue_925_multi_update_reads_latest_pending_version.gqt 5 21 22 22 cost.group-selection
+issue_925_multi_update_reads_latest_pending_version.gqt 9 6 10 10 cost.group-selection
+list_membership_over_indexed_columns_across_writes_and_restart.gqt 12 25 26 26 cost.group-selection
+nearest_bm25_and_rrf_rank_the_search_fixture.gqt 3 3 4 4 cost.exact-lexical-scan
+nearest_bm25_and_rrf_rank_the_search_fixture.gqt 4 5 6 6 cost.exact-lexical-scan
+optimize_catches_up_the_edge_index_and_changes_no_answer.gqt 5 45 49 49 cost.key-string-btree
+planner/access_path_hash_join.gqt 2 6 7 7 cost.exact-lexical-scan
+planner/access_path_hash_join.gqt 5 5 6 6 cost.exact-lexical-scan
+planner/access_path_hash_join.gqt 7 9 12 12 cost.scalar-probe
+planner/access_path_id_lookup.gqt 2 6 7 7 cost.exact-lexical-scan
+planner/anti_join_correlated_filter_keeps_the_plan.gqt 1 3 4 4 cost.cold-version
+planner/anti_join_exists_on_a_ranked_binding.gqt 4 12 20 20 cost.fusion-window-refill
+planner/contains_beside_search_and_ranking.gqt 3 4 5 5 cost.exact-lexical-scan
+planner/contains_beside_search_and_ranking.gqt 4 3 4 4 cost.exact-lexical-scan
+planner/cost_decisions_in_the_explain_document.gqt 7 7 9 9 cost.cold-index-page
+planner/cost_decisions_pinned_from_a_case.gqt 9 9 11 11 cost.scalar-probe
+planner/hydrate_return_columns_above_a_fusion.gqt 2 3 4 4 cost.exact-lexical-scan
+planner/issue_750_destination_search_membership.gqt 2 5 6 6 cost.exact-lexical-scan
+planner/issue_750_destination_search_membership.gqt 4 7 8 8 cost.exact-lexical-scan
+planner/issue_750_destination_search_membership.gqt 6 7 8 8 cost.exact-lexical-scan
+planner/issue_750_destination_search_membership.gqt 7 5 6 6 cost.exact-lexical-scan
+planner/issue_750_destination_search_membership.gqt 8 4 6 6 cost.exact-lexical-scan
+planner/issue_789_ranked_binding_roots_its_component.gqt 2 10 13 13 cost.exact-lexical-scan
+planner/issue_789_ranked_binding_roots_its_component.gqt 3 9 10 10 cost.exact-lexical-scan
+planner/issue_789_ranked_binding_roots_its_component.gqt 4 5 7 7 cost.exact-lexical-scan
+planner/key_filter_costs_one_source.gqt 2 7 8 8 cost.scalar-probe
+planner/key_narrowing_only_on_a_top_level_equality.gqt 1 5 8 8 cost.cold-index-page
+planner/nearest_pushes_every_grammar_filter_shape_into_the_scan.gqt 7 4 6 6 cost.cold-index-page
+planner/ranked_access_on_the_scan.gqt 3 4 6 6 cost.cold-index-page
+planner/ranked_access_on_the_scan.gqt 4 4 5 5 cost.exact-lexical-scan
+planner/row_estimates_in_the_explain_document.gqt 4 6 8 8 cost.scalar-probe
+rank_call_nested_in_a_boolean_projection.gqt 5 3 4 4 cost.exact-lexical-scan
+rank_call_nested_in_a_boolean_projection.gqt 6 3 4 4 cost.exact-lexical-scan
+rank_call_nested_in_a_boolean_projection.gqt 7 5 6 6 cost.exact-lexical-scan
+rank_call_nested_in_a_boolean_projection.gqt 8 5 6 6 cost.exact-lexical-scan
+rank_key_asc_direction_refused.gqt 4 5 6 6 cost.exact-lexical-scan
+ranked_destination_filter_on_a_variable_length_hop_keeps_every_path.gqt 2 4 5 5 cost.exact-lexical-scan
+ranked_destination_filter_on_a_variable_length_hop_keeps_every_path.gqt 3 5 8 8 cost.exact-lexical-scan
+rrf_decoy_flood_does_not_flip_the_fused_winner.gqt 3 7 8 8 cost.exact-lexical-scan
+rrf_tied_rows_under_limit.gqt 2 6 7 7 cost.exact-lexical-scan
+rrf_tied_rows_under_limit.gqt 3 6 7 7 cost.exact-lexical-scan
+signed_zero_comparisons.gqt 10 6 15 15 cost.signed-zero
+signed_zero_comparisons.gqt 11 15 16 16 cost.signed-zero
+text_search_fuzzy_and_match_text_filters.gqt 2 2 4 4 cost.exact-lexical-scan
+text_search_fuzzy_and_match_text_filters.gqt 3 2 4 4 cost.exact-lexical-scan
+text_search_fuzzy_and_match_text_filters.gqt 6 3 4 4 cost.exact-lexical-scan
+update_scan_holds_pending_and_matched_rows.gqt 4 5 37 37 cost.group-selection
+write_max_bytes_insert_then_update_same_row.gqt 2 2 4 4 cost.cold-version
+write_max_bytes_update_after_duplicate_upserts.gqt 6 3 4 4 cost.cold-version
+write_max_bytes_update_same_row.gqt 1 4 5 5 cost.group-selection
+
+Negative control, one extra request in a copied measurement
+::error::unsanctioned difference: planner/cost_decisions_pinned_from_a_case.gqt step 9 requests: 9 store requests became 12 (maximum 11)
+  exit 1
+
+DST storage costs
+test dst_bench_cost_count_golden ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 88 filtered out; finished in 25.42s
+
+Plan reuse and scan access
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 600 filtered out; finished in 0.15s
+
+Filtered scan experiment: store requests in update_scan_holds_pending_and_matched_rows
+                         4096 rows     4097 rows
+GQ 2                      16408 5
+retained scan             61 37
+byte test only            23 5
+rejected byte + row       23 5
+Cases that ruled out the byte test alone
+concurrent_writers_on_two_branches_cross_main_s_sixteenth_publication.gqt 9 GQ 2 6 retained scan 6 byte test only 19 rejected byte + row 6
+issue_801_in_predicate_over_a_list.gqt 13 GQ 2 2 retained scan 2 byte test only 3 rejected byte + row 2
+null_constant_refused_on_non_nullable_property.gqt 7 GQ 2 2 retained scan 2 byte test only 3 rejected byte + row 2
+omitted_required_param_refused.gqt 10 GQ 2 2 retained scan 2 byte test only 3 rejected byte + row 2
+
+Selective reads: one match among 512 rows
+one match read 153658 of 148600 bytes
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 600 filtered out; finished in 0.23s
+test engine::plan_source::scan_access::planning_cost::a_filtered_scan_leaves_unmatched_keys_in_storage ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 600 filtered out; finished in 0.15s
+
+One matching row, before and after backing out forced early projection
+Field, rows, requests, bytes (seed 0)
+payload 256 f0e6a2628 8 8164
+payload 256 866d1da21 8 8164
+payload 257 f0e6a2628 6 282479
+payload 257 866d1da21 8 8296
+payload 512 f0e6a2628 6 150494
+payload 512 866d1da21 8 11364
+payload 2048 f0e6a2628 6 173156
+payload 2048 866d1da21 9 13324
+payload 4096 f0e6a2628 8 135785
+payload 4096 866d1da21 10 20553
+key 256 f0e6a2628 8 7414
+key 256 866d1da21 8 7414
+key 257 f0e6a2628 7 280389
+key 257 866d1da21 8 7546
+key 512 f0e6a2628 7 146356
+key 512 866d1da21 8 8566
+key 2048 f0e6a2628 6 156827
+key 2048 866d1da21 8 10531
+key 4096 f0e6a2628 7 97099
+key 4096 866d1da21 8 13963
+
+Rejected intermediate version: force early for identity and filter only
+Field, rows, requests, bytes (seed 0)
+key 256 8 7414
+key 257 7 280389
+key 512 7 146356
+key 2048 6 156827
+key 4096 7 97099
