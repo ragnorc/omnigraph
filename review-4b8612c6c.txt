@@ -1,0 +1,30 @@
+Omnigraph GQ 3 moved-root test
+GQ 3 4b8612c6ca07afc033d563c7c54e48de540574af
+Lean ab824996202318ef83f42b3dbc89f6620328a4d8
+Harness patch identical apart from line numbers and file IDs: True
+No changes under formal/.
+crates/omnigraph/tests/integration/branching.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+-        "node Renamed @rename_from(\"Unused\") { file: Blob? name: String @key }",
++        "node Renamed @rename_from(Unused) { file: Blob? name: String @key }",
+Only the schema submitted to apply changed. All snapshot and fingerprint assertions are unchanged.
+
+Before: all branching tests
+test branching::an_empty_version_with_other_columns_is_refused_issue_1233 ... ok
+test branching::an_empty_version_keeps_the_columns_of_its_commit_issue_1233 ... FAILED
+test branching::a_moved_graph_does_not_read_a_missing_file_at_the_original_issue_1233 ... ok
+test branching::a_moved_graph_serves_every_branch_from_its_own_files_issue_1233 ... ok
+called `Result::unwrap()` on an `Err` value: Completion { evidence: BeforeEffect, source: Compiler(Parse("`\"Unused\"` is written `Unused`: a named argument is `name: value`, and an enumerated value or a name is a bare word; a schema already accepted with the old spelling still opens and is respelled at its next apply")) }
+test result: FAILED. 64 passed; 1 failed; 0 ignored; 0 measured; 698 filtered out; finished in 3.18s
+
+After: branching, issue_1233, changes_cost and point_in_time
+test branching::an_empty_version_with_other_columns_is_refused_issue_1233 ... ok
+test branching::an_empty_version_keeps_the_columns_of_its_commit_issue_1233 ... ok
+test branching::a_moved_graph_does_not_read_a_missing_file_at_the_original_issue_1233 ... ok
+test point_in_time::historical_query_resolves_rename_by_identity_but_rejects_reincarnation ... ok
+test point_in_time::historical_query_binds_properties_by_identity_issue_1058 ... ok
+test branching::a_moved_graph_serves_every_branch_from_its_own_files_issue_1233 ... ok
+test changes_cost::graph_diff_to_a_commit_id_takes_the_route_its_lineage_allows ... ok
+test result: ok. 106 passed; 0 failed; 0 ignored; 0 measured; 657 filtered out; finished in 5.64s
+
+The preceding build used the same production code. Its integration evidence is in review-2939b05ec.txt.
