@@ -9,6 +9,10 @@
 //! while every intermediate draw stays well-typed: generation is
 //! type-directed, never generate-then-filter.
 //!
+//! A generated read takes arguments of its declared types. [`args`] holds
+//! the rest: every shape of written value against every declared parameter
+//! type, as finite lists a law runs whole.
+//!
 //! Gated on `cfg(test)` or the `test-util` feature: only test builds of
 //! this crate and of its dependents' dev-dependencies compile it.
 
@@ -18,6 +22,7 @@ use proptest::prelude::*;
 
 use crate::query::value::Literal;
 
+pub mod args;
 pub mod misprint;
 pub mod search;
 

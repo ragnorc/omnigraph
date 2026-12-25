@@ -1,13 +1,14 @@
 //! The compiler's intermediate representations: the typed core IR every
 //! declaration lowers to ([`core`]), the bound expression its terms hold
-//! ([`expr`]), and the load and write-table IR of `load` statements and
-//! schema writes.
+//! ([`expr`]), the core's interchange encoding ([`wire`]), and the load and
+//! write-table IR of `load` statements and schema writes.
 
 pub mod coerce;
 pub mod core;
 pub mod expr;
 pub mod fold;
 pub mod load;
+pub mod wire;
 pub mod write;
 
 pub use core::{Fresh, FreshRole};
