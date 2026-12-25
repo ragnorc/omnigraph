@@ -1,0 +1,167 @@
+Omnigraph GQ 3 cross-version review
+GQ 2 5d565ec15b0c5763b8b046d8295974d4d663dfce
+GQ 3 aaaf21f0f51793ea162c7e31e543694b94aad0f4
+Lean 39d5d3459c81365ef08b49cfb0614d7748f83428
+Changes from the preceding GQ 3 run at 259a00826a84509183af7b6234106cd40ec7dd4b
+docs/dev/test-ownership.md |  9 +++++
+ scripts/cross-version.py   | 98 +++++++++++++++++++++++++++++++++++-----------
+ 2 files changed, 84 insertions(+), 23 deletions(-)
+Harness patch identical apart from line numbers and file IDs: True
+No changes under formal/.
+
+$ python3 scripts/cross-version.py --self-test
+...................
+----------------------------------------------------------------------
+Ran 19 tests in 0.011s
+
+OK
+
+Negative control: planner/cost_decisions_pinned_from_a_case.gqt
+Edited a copy of the current seed 0 ledger, step 1 requests 20 -> 21.
+The real open step 9 remains listed. Tested with --measure --reuse.
+Before
+cross-version: 1 cases, 11 steps compared, 1 differences, 0 sanctioned, 1 open, 0 unlisted
+  exit 0
+After
+cross-version: 1 cases, 11 steps compared, 2 differences, 0 sanctioned, 1 open, 1 unlisted
+store requests: 10 step totals compared
+::error::unsanctioned difference: planner/cost_decisions_pinned_from_a_case.gqt step 1 requests: 20 store requests became 21
+  exit 1
+
+Full comparison: replayed stored traces with --reuse and unchanged engines.
+cross-version: 558 cases, 3813 steps compared, 93 differences, 92 sanctioned, 1 open, 0 unlisted
+cross-version: 558 cases, 3793 steps compared, 172 differences, 142 sanctioned, 30 open, 0 unlisted
+store requests: 3524 step totals compared
+Stopped on both sides: writer_parked_in_its_early_probe_while_a_branch_writer_publishes.gqt
+Stopped on both sides: writer_parked_in_its_early_probe_while_a_same_branch_writer_publishes.gqt
+20 fewer paired results under measurement. No change to the findings or shared failures.
+Step slots checked: 3488 -> 3524. Of 36 loop totals in 31 cases, 33 fell and three were unchanged.
+The step slot excludes separate worker, runner and setup traffic.
+
+$ python3 scripts/cross-version.py run ... --measure --jobs 4 (all cases with open observations)
+1 cross-version: 27 cases, 254 steps compared, 54 differences, 24 sanctioned, 30 open, 0 unlisted store requests: 245 step totals compared
+2 cross-version: 27 cases, 254 steps compared, 54 differences, 24 sanctioned, 30 open, 0 unlisted store requests: 245 step totals compared
+3 cross-version: 27 cases, 254 steps compared, 54 differences, 24 sanctioned, 30 open, 0 unlisted store requests: 245 step totals compared
+All three fresh runs agreed on the observations below. Costs are requests, not bytes or latency.
+Current step | GQ 2 step | GQ 2 -> GQ 3 | case | reason under review
+3 | 3 | 3 -> 12 | concurrent_free_running_block_replays_under_measure.gqt | concurrent-writes-warm-a-different-branch
+1 | 1 | 13 -> 14 | conjunction_filter_prefilters_nearest.gqt | concurrent-index-searches-reread-a-page
+1 | 1 | 10 -> 12 | filtered_nearest_no_match_is_empty.gqt | concurrent-index-searches-reread-a-page
+2 | 2 | 11 -> 14 | fix_draws_rrf_with_its_fusion_constant.gqt | index-probe-where-gq-2-scanned
+2 | 2 | 5 -> 9 | issue_1278_keyed_writes.gqt | write-groups-one-snapshot
+6 | 6 | 17 -> 18 | issue_1279_negative_literals_in_filters_inserts_and_updates.gqt | write-groups-one-snapshot
+9 | 9 | 12 -> 13 | issue_1279_negative_literals_in_filters_inserts_and_updates.gqt | write-groups-one-snapshot
+9 | 9 | 22 -> 24 | issue_1303_update_admission_ignores_fragment_neighbours.gqt | write-groups-one-snapshot
+5 | 5 | 3 -> 4 | issue_640_search_score_projection.gqt | index-probe-where-gq-2-scanned
+29 | 29 | 4 -> 5 | issue_659_compiler_scopes.gqt | pushed-filter-late-materializes
+3 | 3 | 11 -> 12 | issue_787_rrf_order_keys_after_fused_score.gqt | index-probe-where-gq-2-scanned
+5 | 4 | 21 -> 22 | issue_925_multi_update_reads_latest_pending_version.gqt | write-groups-one-snapshot
+9 | 8 | 6 -> 10 | issue_925_multi_update_reads_latest_pending_version.gqt | write-groups-one-snapshot
+12 | 12 | 25 -> 26 | list_membership_over_indexed_columns_across_writes_and_restart.gqt | write-groups-one-snapshot
+7 | 7 | 9 -> 12 | planner/access_path_hash_join.gqt | index-probe-where-gq-2-scanned
+1 | 1 | 3 -> 4 | planner/anti_join_correlated_filter_keeps_the_plan.gqt | gq-2-load-warms-its-version
+4 | 4 | 12 -> 20 | planner/anti_join_exists_on_a_ranked_binding.gqt | fusion-window-refill
+7 | 7 | 7 -> 9 | planner/cost_decisions_in_the_explain_document.gqt | concurrent-index-searches-reread-a-page
+9 | 9 | 9 -> 11 | planner/cost_decisions_pinned_from_a_case.gqt | index-probe-where-gq-2-scanned
+2 | 2 | 7 -> 8 | planner/key_filter_costs_one_source.gqt | index-probe-where-gq-2-scanned
+1 | 1 | 5 -> 8 | planner/key_narrowing_only_on_a_top_level_equality.gqt | concurrent-index-searches-reread-a-page
+7 | 7 | 4 -> 6 | planner/nearest_pushes_every_grammar_filter_shape_into_the_scan.gqt | concurrent-index-searches-reread-a-page
+3 | 3 | 4 -> 6 | planner/ranked_access_on_the_scan.gqt | concurrent-index-searches-reread-a-page
+4 | 4 | 6 -> 8 | planner/row_estimates_in_the_explain_document.gqt | index-probe-where-gq-2-scanned
+4 | 4 | 50 -> 51 | update_column_patch_matches_whole_row_update.gqt | write-groups-one-snapshot
+4 | 4 | 5 -> 37 | update_scan_holds_pending_and_matched_rows.gqt | write-groups-one-snapshot
+1 | 1 | 4 -> 5 | write_max_bytes_insert_then_update_same_row.gqt | write-groups-one-snapshot
+6 | 6 | 3 -> 4 | write_max_bytes_update_after_duplicate_upserts.gqt | write-groups-one-snapshot
+3 | 3 | 17 -> 20 | write_max_bytes_update_carried_blob.gqt | write-groups-one-snapshot
+
+Separate concurrent worker slots, seed 0, 30 cases, 34 measured blocks.
+Combined worker requests fell in 25 blocks and tied in 9. Six of 149 worker slots rose.
+These slots are outside the 29 steps above. No weighted workload inference.
+case step worker GQ2 GQ3
+concurrent_free_running_32_sessions_replay_under_measure.gqt 1 north.2 53 66
+concurrent_free_running_32_sessions_replay_under_measure.gqt 1 south.3 53 66
+concurrent_free_running_32_sessions_replay_under_measure.gqt 1 east.4 53 66
+concurrent_free_running_32_sessions_replay_under_measure.gqt 1 west.4 53 66
+concurrent_free_running_32_sessions_replay_under_measure.gqt 1 west.5 47 60
+concurrent_free_running_32_sessions_replay_under_measure.gqt 1 west.6 53 60
+32 concurrent writers (worker slots only), seeds 0 through 9, all replays matched
+seed  GQ2_sum GQ3_sum delta GQ2_max GQ3_max workers_with_more_requests
+0 1860 1818 -42 67 66 6
+1 1860 1818 -42 67 66 6
+2 1860 1818 -42 67 66 6
+3 1860 1818 -42 67 66 6
+4 1860 1818 -42 67 66 6
+5 1860 1818 -42 67 66 6
+6 1860 1818 -42 67 66 6
+7 1860 1818 -42 67 66 6
+8 1860 1818 -42 67 66 6
+9 1860 1818 -42 67 66 6
+workers higher in every seed: 6
+workers higher in any seed: 6
+
+Rollback controls: same schema, data, payload, budgets and postconditions in each pair.
+Runner input files are in controls-aaaf21f0f/ on this evidence branch.
+Run each v2 file with the pinned GQ 2 omnigraph-gqt and each v3 file with GQ 3.
+Original comparison stays open: GQ 2 starts empty and GQ 3 starts with a row.
+Seeded: stage a fresh key, assign a 2115-byte Blob to the existing key, change its note.
+4093 and 4229 refused. Original note remained, a 2114-byte carry probe succeeded, fresh key reusable.
+4230 admitted. Both keys visible, updated note, carry probe refused.
+Conflict: strict insert twice on one key at 4093. Both refused, no rows, key reusable.
+Patch: insert then keyed upsert admitted at 2115, 4093 and 4230, refused at 2114.
+A keyed patch has a different working set and cannot substitute for the scan in this test.
+Local filesystem + deterministic simulation, seeds 0 and 42, including replay.
+ok seeded_4093_v2 1.60s
+ok seeded_4093_v3 1.69s
+ok seeded_4229_v2 1.59s
+ok seeded_4229_v3 1.75s
+ok seeded_4230_v2 1.56s
+ok seeded_4230_v3 1.73s
+ok conflict_4093_v2 1.69s
+ok conflict_4093_v3 1.77s
+ok patch_2114_v2 1.67s
+ok patch_2114_v3 1.69s
+ok patch_2115_v2 1.63s
+ok patch_2115_v3 1.77s
+ok patch_4093_v2 1.71s
+ok patch_4093_v3 1.77s
+ok patch_4230_v2 1.67s
+ok patch_4230_v3 1.46s
+
+Newly compared loop totals
+case current_step GQ2_step kind GQ2_requests GQ3_requests
+block_closed_before_a_restart_is_released_at_the_production_budget.gqt 5 5 Mutate 115 113
+cold_merge_base_after_target_merged_older_branch.gqt 5 5 Mutate 67 63
+cold_merge_base_released_into_history.gqt 5 5 Mutate 153 150
+concurrent_writers_cross_the_sixteenth_publication.gqt 1 1 Mutate 175 165
+concurrent_writers_on_two_branches_cross_main_s_sixteenth_publication.gqt 2 2 Mutate 194 182
+consecutive_in_doubt_publications_around_the_sixteenth_each_land.gqt 1 1 Mutate 191 180
+contended_and_lost_publications_past_a_branch_s_sixteenth_land_once.gqt 2 2 Mutate 437 425
+failed_commits_around_the_sixteenth_publication_leave_no_row.gqt 1 1 Mutate 191 180
+failed_releasing_publish_keeps_rows_and_retries.gqt 3 3 Mutate 115 113
+fork_of_a_deleted_unmerged_branch_merges_after_release.gqt 7 7 Mutate 153 150
+generated_keyed_edges_merge_without_explicit_ids.gqt 1 1 Load 38 38
+header_line_spells_the_substitution_marker.gqt 1 1 Mutate 29 28
+in_doubt_inserts_around_the_sixteenth_publication_are_read_by_their_handle.gqt 1 1 Mutate 194 182
+in_doubt_publication_at_main_s_sixteenth_then_a_write_on_another_branch.gqt 2 2 Mutate 207 195
+issue_1427_merge_in_stages_past_validation_key_limit.gqt 3 3 Mutate 49 44
+issue_1427_merge_in_stages_past_validation_key_limit.gqt 5 5 Mutate 46 45
+issue_1427_merge_rows_sharing_a_fragment_with_nulls.gqt 3 3 Mutate 49 44
+issue_1427_merge_rows_sharing_a_fragment_with_nulls.gqt 6 6 Mutate 51 49
+issue_1427_three_way_merge_past_validation_budget.gqt 5 5 Mutate 75 73
+issue_1427_wide_row_merges_on_the_proven_insert_route.gqt 4 4 Mutate 55 50
+issue_1427_wide_row_merges_on_the_proven_insert_route.gqt 6 6 Mutate 53 48
+issue_1427_wide_row_merges_on_the_proven_insert_route.gqt 10 10 Mutate 55 53
+issue_764_relationship_count_filter.gqt 4 4 Query 12 12
+issue_856_merge_again_after_fast_forward.gqt 2 2 Mutate 78 72
+issue_856_merge_again_after_fast_forward.gqt 3 3 Control 94 90
+issue_856_repeat_fast_forward_past_validation_budget.gqt 4 4 Mutate 75 73
+lost_acknowledgements_around_the_sixteenth_publication_are_read_back.gqt 1 1 Mutate 175 165
+merge_base_recorded_in_a_released_merge_commit.gqt 7 7 Mutate 139 104
+merge_dies_after_archiving_the_source_and_the_source_releases_itself.gqt 4 4 Mutate 115 113
+planner/cost_decisions_pinned_from_a_case.gqt 1 1 Query 20 20
+read_beside_the_history_release.gqt 3 3 Mutate 115 113
+releasing_publish_dies_before_the_cas_and_a_fresh_process_retries.gqt 5 5 Mutate 115 113
+releasing_publish_loses_its_acknowledgement_and_a_fresh_process_merges.gqt 5 5 Mutate 115 113
+restart_survives_reopen.gqt 1 1 Mutate 29 28
+rows_survive_history_release_and_reopen.gqt 3 3 Mutate 115 113
+second_writer_queued_behind_the_releasing_publish_lands.gqt 5 5 Mutate 115 113
