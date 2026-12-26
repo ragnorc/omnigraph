@@ -1,0 +1,9 @@
+Namespace RFC  afdf549f33c55e3c913a3fc45e91e718ef6d15e4
+Base  971f44c9109f4c20fce4192dadc285e2d640e0f2
+
+ ...-15-schema-namespaces-and-multi-file-schemas.md | 779 +++++++++++++++++++++
+ docs/rfcs/README.md                                |   1 +
+ 2 files changed, 780 insertions(+)
+AGENTS.md ↔ docs indexes OK (92 links, 85 docs); engine reads no setting variable.
+Documentation OK (777 Markdown files checked).
+typos (draft and index) passed
