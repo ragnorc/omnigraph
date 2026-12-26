@@ -1,0 +1,141 @@
+Omnigraph GQ 3 acceptance checks
+GQ 2 f058f13c28e5a1cfa0dcf04591a4c727a90b8706
+GQ 3 decebf3cab8657193f59cc0c838d2fde5ba2b2b0
+Lean e77246b5785f1e0726013124c99b2b638b5ce140
+Harness patch identical apart from line numbers and file IDs: True
+ 56 files changed, 9502 insertions(+), 116 deletions(-)
+No changes under formal/. No change to compiler, planner or engine since the model run.
+
+Scripted concurrency
+GQ 2 before
+step 1 (concurrent): session `w1` finished without its entry 3 `park head __manifest/_versions/`
+0 of 2 cases passed
+GQ 3 before
+step 1 (concurrent): session `w1` finished without its entry 3 `park head __manifest/_versions/`
+0 of 2 cases passed
+Overlapping request regression before
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 411 filtered out; finished in 0.00s
+test concurrent::tests::overlapping_requests_each_take_one_turn ... FAILED
+assertion failed: futures::poll!(&mut second).is_pending()
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.05s
+GQ 3 after
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 411 filtered out; finished in 0.00s
+test concurrent::tests::overlapping_requests_each_take_one_turn ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.01s
+2 of 2 cases passed
+GQ 2 with the shared test gate
+2 of 2 cases passed
+Saved failures replayed against scripts/cross-version.py
+missing-before
+::warning::writer_parked_in_its_early_probe_while_a_branch_writer_publishes.gqt
+::warning::writer_parked_in_its_early_probe_while_a_same_branch_writer_publishes.gqt
+missing-after
+::error::not comparable: writer_parked_in_its_early_probe_while_a_branch_writer_publishes.gqt
+::error::not comparable: writer_parked_in_its_early_probe_while_a_branch_writer_publishes.gqt
+::error::not comparable: writer_parked_in_its_early_probe_while_a_same_branch_writer_publishes.gqt
+::error::not comparable: writer_parked_in_its_early_probe_while_a_same_branch_writer_publishes.gqt
+
+Fresh paired runs
+full
+cross-version: 571 cases, 3931 steps compared, 92 differences, 92 sanctioned, 0 open, 0 unlisted
+     1 language.accepted-block-compared
+     1 language.accepted-item-beside-aggregates
+     1 language.accepted-lexical-under-not-or
+     1 language.accepted-order-key-not-returned
+     4 language.accepted-unbound-triple
+    32 language.diagnostic
+     1 language.full-text-value
+     3 language.grouped-order-meta-field
+     1 language.integer-range
+     2 language.rrf-two-bindings
+     1 language.untyped-empty-list
+     1 results.avg-exact-integer
+     1 results.bm25-f64
+     2 results.bm25-score-rename
+     2 results.distance-rename
+     2 results.hop-range-self-loop
+     1 results.index-state
+     7 results.integer-float-comparison
+     1 results.mutation-where-lexical
+     3 results.null-order
+    12 results.signed-zero
+     1 schema.reserved-edge-renamed
+     4 settings.catalogue-operators
+     4 settings.engine-setting-removed
+     3 writes.selection
+No missing cases, stale exceptions, or unlisted differences.
+Steps with more requests 0
+measure
+cross-version: 571 cases, 3931 steps compared, 169 differences, 169 sanctioned, 0 open, 0 unlisted
+store requests: 3656 step totals compared
+     7 cost.accepted-refusal
+     1 cost.cold-branch
+     6 cost.cold-index-page
+     3 cost.cold-version
+    40 cost.exact-lexical-scan
+     1 cost.fusion-window-refill
+     8 cost.group-selection
+     1 cost.key-string-btree
+     1 cost.late-materialization
+     7 cost.scalar-probe
+     2 cost.signed-zero
+     1 language.accepted-block-compared
+     1 language.accepted-item-beside-aggregates
+     1 language.accepted-lexical-under-not-or
+     1 language.accepted-order-key-not-returned
+     4 language.accepted-unbound-triple
+    32 language.diagnostic
+     1 language.full-text-value
+     3 language.grouped-order-meta-field
+     1 language.integer-range
+     2 language.rrf-two-bindings
+     1 language.untyped-empty-list
+     1 results.avg-exact-integer
+     1 results.bm25-f64
+     2 results.bm25-score-rename
+     2 results.distance-rename
+     2 results.hop-range-self-loop
+     1 results.index-state
+     7 results.integer-float-comparison
+     1 results.mutation-where-lexical
+     3 results.null-order
+    12 results.signed-zero
+     1 schema.reserved-edge-renamed
+     4 settings.catalogue-operators
+     4 settings.engine-setting-removed
+     3 writes.selection
+No missing cases, stale exceptions, or unlisted differences.
+Steps with more requests 77
+
+Direct GQT corpus
+724 of 724 cases passed
+test query::check::tests::desugaring::a_refusal_in_property_braces_is_its_written_out_tests_refusal ... ok
+test query::check::tests::desugaring::every_surface_form_lowers_to_the_term_the_table_names ... ok
+test query::check::tests::desugaring::the_closure_table ... ok
+test query::check::tests::desugaring::two_forms_share_a_term_only_when_lint_names_one_canonical ... ok
+test query::check::tests::desugaring::lint_names_each_non_canonical_form_with_its_canonical_fix ... ok
+test result: ok. 197 passed; 0 failed; 4 ignored; 0 measured; 257 filtered out; finished in 16.07s
+test result: ok. 401 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 16.64s
+test result: ok. 76 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.56s
+
+Offline GQ 3 compiler replay
+120 of 120 GQ 3 repair verdicts reproduced by read-only lint
+e3-08 Q014 Q026 1
+e3-08 Q014 T84 4
+e3-09 Q014 T84 5
+e3-20 Q014 Q016 5
+e3-23 T8 Q001 5
+e3-24 T68 Q016 3
+e3-24 T68 T41 1
+e3-24 T68 T79 1
+
+Documentation and CI guards
+AGENTS.md ↔ docs indexes OK (99 links, 92 docs); engine reads no setting variable.
+Documentation OK (897 Markdown files checked).
+self-test OK (11 report shapes)
+ok: reader closure holds over crates/tools string literals (2 classes, 4 listed readers)
+self-test ok
+ok: 5 required contexts report on merge_group; CI Gate needs 10 jobs as ci_gate.py lists
+
+GQT all-targets Clippy, toolchain 1.97.1
+Finished `dev` profile [unoptimized] target(s) in 16m 32s
