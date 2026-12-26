@@ -1,0 +1,19 @@
+$ cargo dev-nextest -E 'test(/<renewal V3 tests>/)'   # this branch
+
+PASS  [ 0.088s]  deferral_backs_off_per_failure_honours_retry_after_and_stays_bounded
+PASS  [ 0.090s]  format_specimen_v2_session_restores_as_a_v3_exchange
+PASS  [ 0.090s]  a_deferred_exchange_is_not_repeated_while_the_standing_token_serves
+PASS  [ 0.090s]  format_specimen_saved_session_and_index
+PASS  [ 0.090s]  while_the_api_is_deferred_a_request_uses_the_valid_token_and_a_selection_refuses
+PASS  [ 0.091s]  a_concurrent_waiter_honours_the_deferral_its_holder_saved
+PASS  [ 0.135s]  logout_forgets_a_deferred_renewal
+PASS  [ 0.136s]  identity_drift_is_never_covered_by_the_still_valid_token
+PASS  [ 0.137s]  a_deferred_exchange_survives_restart_honours_retry_after_and_ends_with_the_token
+PASS  [ 0.137s]  an_expired_rotation_is_renewed_with_its_own_refresh_token
+PASS  [ 0.140s]  a_pending_record_from_an_earlier_release_recovers_by_retrying_its_refresh_token
+PASS  [ 1.387s]  selection_verifies_the_standing_token_while_the_provider_is_unavailable
+PASS  [ 1.472s]  a_v2_reader_never_finds_an_unverified_rotation_it_could_send
+PASS  [ 3.518s]  verification_outage_after_rotation_keeps_the_rotation_and_never_its_authority
+PASS  [ 9.995s]  transient_exchange_exhaustion_is_retried_by_the_next_invocation
+
+Summary [   9.997s] 15 tests run: 15 passed, 818 skipped

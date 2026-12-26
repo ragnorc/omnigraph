@@ -1,0 +1,12 @@
+$ cargo dev-nextest -E 'test(/<3 review-finding tests>/)'   # previous PR head 8dbaa08f + merge of main
+
+FAIL  a_deferred_exchange_is_not_repeated_while_the_standing_token_serves
+      left: 2
+      right: 1
+FAIL  selection_verifies_the_standing_token_while_the_provider_is_unavailable
+      Err type=refresh_outcome_unknown  (stage=exchange status=503 attempts=3)
+FAIL  a_v2_reader_never_finds_an_unverified_rotation_it_could_send
+      left: Some("eyJhbGciOiJSUzI1NiIsImtpZCI6ImtleSJ9.eyJ…"  (the unverified rotated JWT)
+      right: None
+
+Summary [   1.427s] 3 tests run: 0 passed, 3 failed, 822 skipped
