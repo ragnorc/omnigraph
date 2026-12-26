@@ -143,6 +143,45 @@ class Delivery(unittest.TestCase):
             self.client.call(self.target, "branch", "list")["branches"], ["main"]
         )
 
+    def test_resume_when_source_is_unavailable(self):
+        self.replica.run()
+        call = Client.call
+        for published in (False, True):
+            self.write(self.source, person(str(published)))
+
+            def lose_reply(client, graph, *args):
+                if args[:2] == ("commit", "publish"):
+                    if published:
+                        call(client, graph, *args)
+                    raise Refused("outcome unknown")
+                return call(client, graph, *args)
+
+            with (
+                patch.object(Client, "call", lose_reply),
+                self.assertRaisesRegex(Refused, "outcome unknown"),
+            ):
+                self.replica.run()
+            pending, rows = self.state()
+            self.assertNotEqual(pending["source"], pending["delivered"])
+
+            def offline(client, graph, *args):
+                if graph == self.source:
+                    raise Refused("source unavailable")
+                return call(client, graph, *args)
+
+            with (
+                patch.object(Client, "call", offline),
+                self.assertRaisesRegex(Refused, "source unavailable"),
+            ):
+                self.replica.run()
+            recovered, actual = self.state()
+            self.assertEqual(recovered["delivered"], pending["source"])
+            self.assertEqual(recovered["target"]["head"], pending["proposal"]["head"])
+            self.assertIsNone(recovered["stage"])
+            self.assertEqual(actual, rows)
+            self.assertEqual(self.replica.run(), 0)
+            self.verify()
+
     def test_prefix(self):
         self.assertEqual(self.replica.run(), 0)
         self.write(self.source, person("first"))

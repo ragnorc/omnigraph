@@ -91,8 +91,10 @@ there is nothing more to deliver.
    can inherit exactly the same head.
 3. Verify the target's resulting commit, cursor and complete image before
    advancing `delivered` in the journal. On restart, reconcile pending work
-   before polling the source. A lost reply is resolved by observing the
-   recorded id or retrying that same proposal.
+   before contacting the source. A lost reply is resolved by observing
+   the recorded id or retrying that same proposal. If the source is down,
+   pending delivery can still finish. The job reports the source error when
+   it tries to fetch new work.
 
 Retry a failed job with its original journal. A poll budget failure leaves
 a durable prefix. The reported count covers newly consumed feed commits,

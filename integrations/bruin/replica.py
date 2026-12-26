@@ -84,10 +84,9 @@ class Replica:
             "clear": clear,
         }
 
-    def _check_schema(self):
-        for graph in (self.source, self.destination):
-            actual = self.client.call(graph, "schema", "show")["schema_source"]
-            require(actual == self.schema, "schema differs from the configured mapping")
+    def _check_schema(self, graph):
+        actual = self.client.call(graph, "schema", "show")["schema_source"]
+        require(actual == self.schema, "schema differs from the configured mapping")
 
     def _retire(self, db, state):
         # The staging namespace belongs exclusively to this journal. Only a
@@ -221,7 +220,7 @@ class Replica:
                     state["binding"] == self.binding,
                     "journal belongs to a different replication",
                 )
-            self._check_schema()
+            self._check_schema(self.destination)
             if state and state["delivered"] != state["source"]:
                 require(
                     not rebaseline,
@@ -232,6 +231,9 @@ class Replica:
                 self._retire(db, state)
                 block, _, _ = self.client.poll(self.destination, state["target"])
                 require(block is None, "destination has diverged")
+            # Pending delivery depends only on the saved image and destination.
+            # A source outage must not strand an accepted target publication.
+            self._check_schema(self.source)
             if not state or rebaseline:
                 point, rows = self.client.baseline(self.source, work)
                 target, existing = self.client.baseline(self.destination, work)
