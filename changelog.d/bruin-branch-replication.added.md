@@ -1,0 +1,1 @@
+- Try the Bruin Python asset in `integrations/bruin` to copy a small, fixed-schema graph to a dedicated branch and resume interrupted deliveries from a local journal.

@@ -34,3 +34,4 @@ demo/*.omni/
 mdrip/
 crates/omnigraph/benches/results.jsonl
 .bench/
+.bruin.yml

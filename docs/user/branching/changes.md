@@ -236,6 +236,10 @@ Delivery is at least once: retrying a cursor may replay the next complete
 commit. Apply each block idempotently by `graph_commit_id`, then persist the
 terminal cursor atomically with the applied blocks.
 
+The [Bruin replication example](../../../integrations/bruin/README.md)
+stores a fixed-schema image and its source cursor together. It uses a separate
+delivery checkpoint to recover an interrupted publish to a dedicated branch.
+
 Cursors are opaque and caller-owned; the server stores no consumer position.
 A cursor is bound to its graph, branch lifetime, and filter scope. Reusing it
 with a different scope, or using a page token as a cursor, returns `400`.

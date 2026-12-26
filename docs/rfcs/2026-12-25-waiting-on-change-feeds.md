@@ -3,7 +3,7 @@ rfc: "2026-12-25-waiting-on-change-feeds"
 title: "Waiting on a branch change feed"
 track: maintainer
 status: draft
-implementation: not-started
+implementation: partial
 authors:
   - MR Engineering
 created: 2026-12-25
@@ -244,6 +244,14 @@ A separate local experiment captured three source merge commits under one cursor
 At `1b4dc8ddb5b1` the Rust SDK ran with both the chain and test log catalogs. A page returned two of three changes from commit A, with B already visible. After C landed, a reopened reader resumed the same page token twice. Default limits returned the rest of A and B. Repeating `max_commits=1` returned just the rest of A, then separate cursor reads returned B and C in order. Only C reported caught up. A row limit cannot express this guarantee.
 
 A disposable transport prototype at `f058f13c` passed the same commit budget through the existing poll command and HTTP handler. The direct and served CLI tests agreed with one change per page and one commit per page while a second commit waited. The HTTP test split a two-row commit across requests, advanced to the next commit from the terminal cursor and counted an empty filtered block. It accepted 512 and refused zero, 513, malformed and duplicate values. OpenAPI generation passed. These checks cover the budget alone. The proposed read name, waiting and query handoff remain unimplemented.
+
+### Recovery with a dedicated destination
+
+The [Bruin asset](../../integrations/bruin/README.md) exercises E1–E6, read:5–7, write:5–7 and merge:3 on a small fixed-schema replica. Storing the complete image costs work proportional to its size even for a one-row change. This allows a full comparison of the proposed effect and installed image, including the transition to zero edges or zero rows. The destination sees one publication per changed image. The source and destination have independent commit ids.
+
+The [replacement tests](../../integrations/bruin/tests/test_replica.py) deleted and recreated the destination at its original head. Replacement just before publication invalidated the proposal. Replacement **before preparation** let the proposal name the new lifetime and publish successfully. Checking only after publication detected the error after the wrong destination had changed. Revalidate the original cursor once the proposal has captured its target and before submitting it. On restart, check the same cursor before retrying that id. This still requires a stable deployment binding.
+
+A loopback run with Bruin v0.11.868 and a one-change page killed the CLI after a successful HTTP publication, before the dispatcher received the result. After the test server was killed, restart refused the stale admission. The fixture verified process death and released that exact admission. On restart the worker observed the recorded id and the same terminal cursor, with one two-row publication. Clearing all six rows and inserting one more produced two further destination commits. This is recovery under exclusive dispatch. A second independent journal or a writable clone would violate its assumptions.
 
 ### Destination measurements
 

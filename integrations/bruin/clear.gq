@@ -1,0 +1,4 @@
+query clear() {
+    delete Knows where @id = @id
+    delete Person where @id = @id
+}

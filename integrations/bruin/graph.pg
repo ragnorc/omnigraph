@@ -1,0 +1,11 @@
+node Person {
+    slug: String @key
+    number: I64
+    population: U64
+    time: DateTime
+    note: String?
+    value: F64
+}
+edge Knows: Person -> Person {
+    role: String?
+}

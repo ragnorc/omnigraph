@@ -1,0 +1,20 @@
+# The source and destination already have the schema in graph.pg.
+journal = "/var/lib/omnigraph/replica/state.sqlite"
+schema = "graph.pg"
+clear = "clear.gq"
+polls = 32
+
+[source]
+target = "warehouse"
+graph = "people"
+branch = "main"
+
+[destination]
+target = "analytics"
+graph = "people-replica"
+branch = "main"
+
+[limits]
+max_bytes = 16777216
+timeout = 120
+page_size = 8192
