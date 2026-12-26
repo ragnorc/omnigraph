@@ -328,6 +328,7 @@ fn openapi_change_feed_is_get_with_cursor_and_start() {
         "start",
         "page_token",
         "limit",
+        "max_commits",
         "kind",
         "type",
         "op",
@@ -340,6 +341,22 @@ fn openapi_change_feed_is_get_with_cursor_and_start() {
     assert!(
         !params.contains(&"max_bytes"),
         "caller byte limits never ride the feed"
+    );
+    let commits = op["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|parameter| parameter["name"] == "max_commits")
+        .unwrap();
+    let schema = &commits["schema"];
+    assert_eq!(schema["minimum"].as_f64(), Some(1.0));
+    assert_eq!(
+        schema["maximum"].as_f64(),
+        Some(omnigraph::changes::CHANGE_FEED_MAX_COMMITS_PER_POLL as f64)
+    );
+    assert_eq!(
+        schema["default"],
+        omnigraph::changes::CHANGE_FEED_DEFAULT_COMMITS_PER_POLL
     );
     let responses = op["responses"].as_object().unwrap();
     for code in [

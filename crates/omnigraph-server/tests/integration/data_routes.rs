@@ -9351,6 +9351,12 @@ async fn commit_changes_limit_bounds_and_token_rejections() {
     let (_temp, app) = app_for_loaded_graph().await;
     let commit_id = load_commit(&app, r#"{"type":"Person","data":{"name":"Bound","age":1}}"#).await;
 
+    let (status, _) = get_json(
+        &app,
+        g(&format!("/commits/{commit_id}/changes?max_commits=1")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = get_json(&app, g(&format!("/commits/{commit_id}/changes?limit=0"))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = get_json(&app, g(&format!("/commits/{commit_id}/changes?limit=8193"))).await;
@@ -9639,6 +9645,103 @@ async fn change_feed_start_beginning_replays_history() {
     );
     assert!(page["cursor"].is_string());
     assert_eq!(page["caught_up"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn change_feed_commit_limit_counts_resumed_and_empty_blocks() {
+    let (_temp, app) = app_for_loaded_graph().await;
+    for (arg, expected) in [
+        ("0", 400),
+        ("513", 413),
+        ("1&max_commits=1", 400),
+        ("-1", 400),
+        ("x", 400),
+        ("512", 200),
+    ] {
+        let (status, _) = get_json(
+            &app,
+            g(&format!("/changes?start=beginning&max_commits={arg}")),
+        )
+        .await;
+        assert_eq!(status.as_u16(), expected, "{arg}");
+    }
+    let (status, cut) = get_json(&app, g("/changes?start=now")).await;
+    assert_eq!(status, StatusCode::OK);
+    let cursor = cut["cursor"].as_str().unwrap();
+    let first = load_commit(
+        &app,
+        concat!(
+            r#"{"type":"Person","data":{"name":"one","age":1}}"#,
+            "\n",
+            r#"{"type":"Person","data":{"name":"two","age":2}}"#
+        ),
+    )
+    .await;
+    let second = load_commit(&app, r#"{"type":"Person","data":{"name":"three","age":3}}"#).await;
+
+    let (status, partial) = get_json(
+        &app,
+        g(&format!("/changes?cursor={cursor}&max_commits=1&limit=1")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(partial["cursor"].is_null() && partial["caught_up"].is_null());
+    assert_eq!(
+        partial["blocks"][0]["cause"]["graph_commit_id"],
+        first.as_str()
+    );
+    assert_eq!(partial["blocks"][0]["changes"].as_array().unwrap().len(), 1);
+
+    let token = partial["next_page_token"].as_str().unwrap();
+    let (status, resumed) = get_json(
+        &app,
+        g(&format!("/changes?page_token={token}&max_commits=1")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(resumed["blocks"].as_array().unwrap().len(), 1);
+    assert_eq!(resumed["blocks"][0]["cause"], partial["blocks"][0]["cause"]);
+    assert_eq!(resumed["blocks"][0]["changes"].as_array().unwrap().len(), 1);
+    assert_ne!(
+        resumed["blocks"][0]["changes"],
+        partial["blocks"][0]["changes"]
+    );
+    assert_eq!(resumed["caught_up"], false);
+
+    let next = resumed["cursor"].as_str().unwrap();
+    let (status, terminal) =
+        get_json(&app, g(&format!("/changes?cursor={next}&max_commits=1"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        terminal["blocks"][0]["cause"]["graph_commit_id"],
+        second.as_str()
+    );
+    assert_eq!(terminal["caught_up"], true);
+
+    // The budget is independent of the captured cut and cursor identity.
+    let (status, larger) = get_json(
+        &app,
+        g(&format!("/changes?page_token={token}&max_commits=2")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        larger["blocks"].as_array().unwrap(),
+        &[resumed["blocks"][0].clone(), terminal["blocks"][0].clone()]
+    );
+    assert_eq!(larger["cursor"], terminal["cursor"]);
+
+    let (status, filtered) =
+        get_json(&app, g("/changes?start=beginning&op=delete&max_commits=1")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(filtered["blocks"].as_array().unwrap().len(), 1);
+    assert!(
+        filtered["blocks"][0]["changes"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(filtered["caught_up"], false);
 }
 
 #[tokio::test(flavor = "multi_thread")]

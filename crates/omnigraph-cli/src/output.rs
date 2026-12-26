@@ -1829,6 +1829,67 @@ pub(crate) fn write_merge_base_human(
     Ok(())
 }
 
+/// A token always splits one block. Check the boundary and the budget before
+/// rendering either form so a bad continuation cannot print a durable cursor.
+pub(crate) enum ChangeFeedStream<W: Write> {
+    Json(ChangeFeedJsonStream<W>),
+    Human(ChangeFeedHumanStream<W>),
+}
+
+impl<W: Write> ChangeFeedStream<W> {
+    pub(crate) fn new(writer: W, json: bool) -> Self {
+        if json {
+            Self::Json(ChangeFeedJsonStream::new(writer))
+        } else {
+            Self::Human(ChangeFeedHumanStream::new(writer))
+        }
+    }
+
+    pub(crate) fn write_page(
+        &mut self,
+        page: &omnigraph_api_types::ChangeFeedOutput,
+        max_commits: Option<usize>,
+        previous_token: Option<&str>,
+    ) -> Result<()> {
+        if max_commits.is_some_and(|max| page.blocks.len() > max) {
+            bail!("change-feed page exceeds the requested commit limit");
+        }
+        let open = match self {
+            Self::Json(output) => &output.current_cause,
+            Self::Human(output) => &output.current_cause,
+        };
+        if previous_token.is_some()
+            && (open.is_none() || open.as_ref() != page.blocks.first().map(|block| &block.cause))
+        {
+            bail!("change-feed continuation did not resume the split commit");
+        }
+        match (
+            page.next_page_token.as_deref(),
+            page.cursor.as_deref(),
+            page.caught_up,
+        ) {
+            (None, Some(cursor), Some(_)) if !cursor.is_empty() => {}
+            (Some(token), None, None)
+                if !token.is_empty()
+                    && Some(token) != previous_token
+                    && !page.blocks.is_empty() => {}
+            _ => bail!("invalid change-feed continuation"),
+        }
+        match self {
+            Self::Json(output) => output.write_page(page),
+            Self::Human(output) => output.write_page(page),
+        }
+    }
+
+    pub(crate) fn finish(self, cursor: Option<&str>, caught_up: Option<bool>) -> Result<()> {
+        match self {
+            Self::Json(output) => output.finish(cursor, caught_up),
+            Self::Human(output) => output.finish(cursor, caught_up),
+        }
+        .map(drop)
+    }
+}
+
 /// Incremental JSON rendering for one auto-paginated feed poll.
 ///
 /// A block may straddle pages. Keeping its JSON object open lets the renderer
@@ -2943,6 +3004,25 @@ mod tests {
             cursor: Some("durable".to_string()),
             caught_up: Some(true),
         };
+
+        for json in [false, true] {
+            let mut bytes = Vec::new();
+            let mut stream = super::ChangeFeedStream::new(&mut bytes, json);
+            stream.write_page(&first, Some(1), None).unwrap();
+            let token = first.next_page_token.as_deref();
+            assert!(stream.write_page(&first, Some(1), token).is_err());
+            assert!(stream.write_page(&second, Some(1), token).is_err());
+            let mut skipped = second.clone();
+            skipped.blocks.remove(0);
+            assert!(stream.write_page(&skipped, Some(1), token).is_err());
+            let mut ambiguous = second.clone();
+            ambiguous.next_page_token = Some("again".to_string());
+            assert!(stream.write_page(&ambiguous, Some(2), token).is_err());
+            stream.write_page(&second, Some(2), token).unwrap();
+            stream
+                .finish(second.cursor.as_deref(), second.caught_up)
+                .unwrap();
+        }
 
         let mut stream = ChangeFeedJsonStream::new(Vec::new());
         stream.write_page(&first).unwrap();

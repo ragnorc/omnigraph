@@ -262,6 +262,10 @@ pub(crate) enum ChangesCommand {
         /// every page)
         #[arg(long)]
         limit: Option<usize>,
+        /// Commit blocks per page, including empty and resumed blocks
+        /// (1 to 512, default 128). Use 1 to consume one whole commit.
+        #[arg(long)]
+        max_commits: Option<usize>,
         /// Filter by entity kind (repeatable): node | edge
         #[arg(long = "kind", value_enum)]
         kinds: Vec<ChangeKindArg>,

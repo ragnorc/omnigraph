@@ -208,6 +208,21 @@ Each poll captures a fixed branch head and returns complete commits in
 first-parent order. A commit with no logical entity changes may still appear
 as an empty block and advance the feed.
 
+Use `--max-commits 1` to process at most one complete commit per invocation.
+This works even when a single commit spans several pages of changes.
+
+```bash
+omnigraph changes poll --cursor "$cursor" --max-commits 1 --target ./graph.omni --json
+```
+
+The limit counts commit blocks **per page** (1 to 512, default 128).
+An empty block counts, and a split block counts again on each page it spans.
+A value greater than one can therefore yield more commits across a whole
+invocation than fit on one page. Use `--limit` to control changes per page
+independently. Over HTTP or MCP, pass `max_commits` on each request,
+including when following a page token. Changing a limit preserves the
+cursor and filter scope.
+
 The durable `cursor` appears only on the terminal page, after every returned
 commit block is complete. A page ending partway through a commit has only a
 `next_page_token`. On the terminal page, `caught_up` says whether the poll

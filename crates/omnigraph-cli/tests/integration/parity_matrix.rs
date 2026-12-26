@@ -1894,6 +1894,60 @@ fn parity_changes_poll_beginning() {
     let p = parity();
     let (l, r) = p.run(&["changes", "poll", "--start", "beginning", "--json"]);
     assert_parity("changes poll", &l, &r);
+    assert!(l.status.success() && r.status.success(), "{l:?} {r:?}");
+    let initial = [parse_stdout_json(&l), parse_stdout_json(&r)];
+    let (l, r) = p.run(&[
+        "mutate",
+        "-e",
+        r#"query add() { insert Person { name: "Later", age: 31 } }"#,
+        "--json",
+    ]);
+    assert!(l.status.success() && r.status.success(), "{l:?} {r:?}");
+    let (l, r) = p.run(&[
+        "changes",
+        "poll",
+        "--start",
+        "beginning",
+        "--max-commits",
+        "1",
+        "--limit",
+        "1",
+        "--json",
+    ]);
+    assert_parity("bounded poll", &l, &r);
+    for (out, original) in [l, r].into_iter().zip(initial) {
+        assert!(out.status.success(), "{out:?}");
+        let page = parse_stdout_json(&out);
+        assert_eq!(page["blocks"].as_array().unwrap().len(), 1);
+        assert!(original["blocks"][0]["changes"].as_array().unwrap().len() > 1);
+        assert_eq!(page["blocks"][0], original["blocks"][0]);
+        assert!(page["cursor"].is_string());
+        assert_eq!(page["caught_up"], false);
+    }
+
+    let (l, r) = p.run(&[
+        "changes",
+        "poll",
+        "--start",
+        "beginning",
+        "--max-commits",
+        "1",
+        "--op",
+        "delete",
+    ]);
+    for out in [l, r] {
+        assert!(out.status.success(), "{out:?}");
+        let human = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(
+            human
+                .lines()
+                .filter(|line| line.starts_with("commit: "))
+                .count(),
+            1,
+            "{human}"
+        );
+        assert!(human.contains("caught_up: false"), "{human}");
+    }
 }
 
 #[test]

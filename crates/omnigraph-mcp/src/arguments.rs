@@ -103,6 +103,8 @@ pub struct ChangesPollArguments {
     pub cursor: Option<String>,
     #[serde(default)]
     pub start: Option<String>,
+    #[serde(default)]
+    pub max_commits: Option<u64>,
     #[serde(flatten)]
     pub filters: ChangeFilters,
 }

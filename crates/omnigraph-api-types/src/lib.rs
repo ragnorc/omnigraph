@@ -1708,6 +1708,9 @@ pub struct ChangeFeedQuery {
     /// the request fails with 413; zero is refused with 400.
     #[param(minimum = 1, maximum = 8192, default = 1000)]
     pub limit: Option<usize>,
+    /// Commit blocks per page, including resumed and empty blocks. Repeat on continuation.
+    #[param(minimum = 1, maximum = 512, default = 128)]
+    pub max_commits: Option<usize>,
     /// Repeatable filter: node | edge.
     #[serde(default)]
     pub kind: Vec<EntityKind>,

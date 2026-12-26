@@ -295,9 +295,8 @@ pub enum ChangeFeedPosition {
     PageToken(String),
 }
 
-/// One feed poll request. `None` limits take the server-owned defaults; the
-/// byte and commit ceilings exist for SDK callers and tests — transports do
-/// not expose them.
+/// One feed page. `None` limits take the engine defaults. Only SDK callers
+/// may set the byte ceiling.
 #[derive(Debug, Clone)]
 pub struct ChangeFeedRequest {
     /// Branch whose first-parent history is polled; `None` means main.
@@ -306,6 +305,7 @@ pub struct ChangeFeedRequest {
     pub scope: ChangeFeedScope,
     pub max_changes: Option<usize>,
     pub max_bytes: Option<u64>,
+    /// Commit blocks in this page, including a resumed block and empty blocks.
     pub max_commits: Option<usize>,
 }
 

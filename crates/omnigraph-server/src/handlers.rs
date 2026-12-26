@@ -4472,6 +4472,7 @@ pub(crate) struct ParsedChangeParams {
     pub start: Option<String>,
     pub page_token: Option<String>,
     pub limit: Option<usize>,
+    pub max_commits: Option<usize>,
     pub kinds: Vec<api::EntityKind>,
     pub types: Vec<String>,
     pub ops: Vec<api::ChangeOp>,
@@ -4546,17 +4547,19 @@ pub(crate) fn parse_change_query(
             "cursor" => set_single(&mut params.cursor, name, value)?,
             "start" => set_single(&mut params.start, name, value)?,
             "page_token" => set_single(&mut params.page_token, name, value)?,
-            "limit" => {
-                let mut slot = None;
-                set_single(&mut slot, name, value)?;
-                let parsed =
-                    slot.as_deref().unwrap().parse::<usize>().map_err(|_| {
-                        ApiError::bad_request("limit must be a non-negative integer")
-                    })?;
-                if params.limit.replace(parsed).is_some() {
-                    return Err(ApiError::bad_request(
-                        "query parameter 'limit' may appear at most once",
-                    ));
+            "limit" | "max_commits" => {
+                let slot = if name == "limit" {
+                    &mut params.limit
+                } else {
+                    &mut params.max_commits
+                };
+                let parsed = value.parse::<usize>().map_err(|_| {
+                    ApiError::bad_request(format!("{name} must be a non-negative integer"))
+                })?;
+                if slot.replace(parsed).is_some() {
+                    return Err(ApiError::bad_request(format!(
+                        "query parameter '{name}' may appear at most once"
+                    )));
                 }
             }
             "kind" => params
@@ -5056,6 +5059,7 @@ pub(crate) const CHANGE_FEED_PARAMS: &[&str] = &[
     "start",
     "page_token",
     "limit",
+    "max_commits",
     "kind",
     "type",
     "op",
@@ -5114,6 +5118,9 @@ pub(crate) async fn server_changes_feed(
 ) -> std::result::Result<Json<api::ChangeFeedOutput>, ApiError> {
     let params = parse_change_query(raw.as_deref(), CHANGE_FEED_PARAMS)?;
     validate_change_http_limit(params.limit)?;
+    if params.max_commits == Some(0) {
+        return Err(ApiError::bad_request("max_commits must be positive"));
+    }
     let branch = requested_branch(params.branch.as_deref())?;
     let actor = actor.as_ref().map(|Extension(actor)| actor);
     let policy = handle.policy.as_deref();
@@ -5157,7 +5164,7 @@ pub(crate) async fn server_changes_feed(
                 scope,
                 max_changes: params.limit,
                 max_bytes: None,
-                max_commits: None,
+                max_commits: params.max_commits,
             },
             &mut |authored| {
                 if authored == branch || checked.contains(authored) {

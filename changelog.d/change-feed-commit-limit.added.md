@@ -1,0 +1,1 @@
+- Use `changes poll --max-commits 1` to read at most one complete commit. HTTP and MCP accept `max_commits` per page, including empty and resumed blocks.

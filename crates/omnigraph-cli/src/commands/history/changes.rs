@@ -2,9 +2,7 @@
 use super::prepare::{ChangeFilter, Pagination};
 use super::{ChangesCommand, HistoryScope};
 use crate::client::{self, ChangeFilterArgs, GraphClient};
-use crate::output::{
-    ChangeFeedHumanStream, ChangeFeedJsonStream, write_change_baseline_human, write_json,
-};
+use crate::output::{ChangeFeedStream, write_change_baseline_human, write_json};
 use color_eyre::eyre::{Result, bail};
 use std::fs;
 use std::io::{self, Write};
@@ -72,6 +70,7 @@ pub(crate) async fn run_changes(
             branch,
             cursor,
             start,
+            max_commits,
             limit,
             kinds,
             types,
@@ -86,49 +85,27 @@ pub(crate) async fn run_changes(
             let filter = ChangeFilter::from_args(kinds, types, ops);
             let filter = filter.as_args();
             let pagination = Pagination::from_args(None, limit);
-            if json {
-                let mut output = ChangeFeedJsonStream::new(io::BufWriter::new(&mut *stdout));
-                let mut next_page_token: Option<String> = None;
-                loop {
-                    let page = client
-                        .poll_changes_page(
-                            branch.as_deref(),
-                            cursor.as_deref(),
-                            start.as_deref(),
-                            next_page_token.as_deref(),
-                            pagination.limit(),
-                            &filter,
-                            &settings,
-                        )
-                        .await?;
-                    next_page_token = page.next_page_token.clone();
-                    output.write_page(&page)?;
-                    if next_page_token.is_none() {
-                        let _ = output.finish(page.cursor.as_deref(), page.caught_up)?;
-                        break;
-                    }
-                }
-            } else {
-                let mut output = ChangeFeedHumanStream::new(&mut *stdout);
-                let mut next_page_token: Option<String> = None;
-                loop {
-                    let page = client
-                        .poll_changes_page(
-                            branch.as_deref(),
-                            cursor.as_deref(),
-                            start.as_deref(),
-                            next_page_token.as_deref(),
-                            pagination.limit(),
-                            &filter,
-                            &settings,
-                        )
-                        .await?;
-                    next_page_token = page.next_page_token.clone();
-                    output.write_page(&page)?;
-                    if next_page_token.is_none() {
-                        let _ = output.finish(page.cursor.as_deref(), page.caught_up)?;
-                        break;
-                    }
+            let writer = io::BufWriter::new(&mut *stdout);
+            let mut output = ChangeFeedStream::new(writer, json);
+            let mut next_page_token = None;
+            loop {
+                let page = client
+                    .poll_changes_page(
+                        branch.as_deref(),
+                        cursor.as_deref(),
+                        start.as_deref(),
+                        next_page_token.as_deref(),
+                        pagination.limit(),
+                        max_commits,
+                        &filter,
+                        &settings,
+                    )
+                    .await?;
+                output.write_page(&page, max_commits, next_page_token.as_deref())?;
+                next_page_token = page.next_page_token;
+                if next_page_token.is_none() {
+                    output.finish(page.cursor.as_deref(), page.caught_up)?;
+                    break;
                 }
             }
         }

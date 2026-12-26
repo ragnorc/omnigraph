@@ -6161,6 +6161,18 @@
             }
           },
           {
+            "name": "max_commits",
+            "in": "query",
+            "description": "Commit blocks per page, including resumed and empty blocks. Repeat on continuation.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 128,
+              "maximum": 512,
+              "minimum": 1
+            }
+          },
+          {
             "name": "kind",
             "in": "query",
             "description": "Repeatable filter: node | edge.",

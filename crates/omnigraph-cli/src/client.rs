@@ -1267,6 +1267,7 @@ impl GraphClient {
         start: Option<&str>,
         page_token: Option<&str>,
         limit: Option<usize>,
+        max_commits: Option<usize>,
         filter: &ChangeFilterArgs<'_>,
         settings: &[(SettingId, SettingValue)],
     ) -> Result<ChangeFeedOutput> {
@@ -1301,6 +1302,10 @@ impl GraphClient {
                 }
                 if let Some(limit) = limit_value.as_deref() {
                     query.push(("limit", limit));
+                }
+                let commit_limit = max_commits.map(|n| n.to_string());
+                if let Some(value) = commit_limit.as_deref() {
+                    query.push(("max_commits", value));
                 }
                 let filter_pairs = filter.query_pairs();
                 query.extend(
@@ -1341,7 +1346,7 @@ impl GraphClient {
                         scope: change_scope(filter.kinds, filter.types, filter.ops),
                         max_changes: limit,
                         max_bytes: None,
-                        max_commits: None,
+                        max_commits,
                     })
                     .await?;
                 Ok(change_feed_output(&page))
@@ -4649,6 +4654,7 @@ mod tests {
                     client
                         .poll_changes_page(
                             Some("main"),
+                            None,
                             None,
                             None,
                             None,

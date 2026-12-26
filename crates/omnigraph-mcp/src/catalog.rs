@@ -487,6 +487,10 @@ pub(super) fn commit_changes_schema() -> Value {
 pub(super) fn changes_poll_schema() -> Value {
     let mut properties = change_filter_properties();
     properties.insert(
+        "max_commits".into(),
+        json!({"type": "integer", "minimum": 1, "maximum": 512, "default": 128, "description": "Commit blocks per page, including empty and resumed blocks. Repeat on continuation."}),
+    );
+    properties.insert(
         "branch".into(),
         text_schema("Branch whose feed to read. Defaults to `main`."),
     );

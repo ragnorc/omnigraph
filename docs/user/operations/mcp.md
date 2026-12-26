@@ -208,7 +208,7 @@ reads and writes are denied by default. `OMNIGRAPH_ALLOW_READS_WITHOUT_POLICY=1`
 | `commits_get` | `graph`, `commit_id` | `GET /graphs/{graph_id}/commits/{commit_id}` | `read` |
 | `commits_changes` | `graph`, `commit_id`, optional `kind`, `type`, `op`, `page_token`, `limit` | `GET /graphs/{graph_id}/commits/{commit_id}/changes` | `read` |
 | `diff` | `graph`, `from`, `to`, optional `kind`, `type`, `op`, `page_token`, `limit` | `GET /graphs/{graph_id}/diff` | `read` on the branch each side resolves to |
-| `changes_poll` | `graph`, optional `branch`, `cursor`, `start`, `kind`, `type`, `op`, `page_token`, `limit` | `GET /graphs/{graph_id}/changes` | `read` |
+| `changes_poll` | `graph`, optional `branch`, `cursor`, `start`, `kind`, `type`, `op`, `page_token`, `limit`, `max_commits` | `GET /graphs/{graph_id}/changes` | `read` |
 | `blobs_stat` | `graph`, `entity`, `type`, `id`, `property`, optional `branch`, `snapshot` | `HEAD /graphs/{graph_id}/blob` | `read` |
 
 Without a cluster policy granting the server-scoped `graph_list` action, a non-identity token gets 403 from `graphs`.

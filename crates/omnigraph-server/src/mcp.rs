@@ -625,12 +625,14 @@ impl ServerHost {
             }
             ToolCall::ChangesPoll(args) => {
                 boxed(move || async move {
+                    let max_commits = args.max_commits.map(|n| n.to_string());
                     let (handle, actor) = self.graph(&args.graph, actor, &graph)?;
                     let query = change_query(
                         &[
                             ("branch", args.branch.as_deref()),
                             ("cursor", args.cursor.as_deref()),
                             ("start", args.start.as_deref()),
+                            ("max_commits", max_commits.as_deref()),
                         ],
                         &args.filters,
                     );

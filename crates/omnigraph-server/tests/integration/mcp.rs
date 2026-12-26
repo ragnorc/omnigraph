@@ -716,6 +716,20 @@ async fn mcp_tool_list_describes_every_tool() {
                 .map(|names| names.iter().map(|n| n.as_str().unwrap()).collect())
                 .unwrap_or_default();
             assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+            let commits = &tool["inputSchema"]["properties"]["max_commits"];
+            if tool["name"] == "changes_poll" {
+                assert_eq!(commits["minimum"], 1);
+                assert_eq!(
+                    commits["maximum"],
+                    omnigraph::changes::CHANGE_FEED_MAX_COMMITS_PER_POLL
+                );
+                assert_eq!(
+                    commits["default"],
+                    omnigraph::changes::CHANGE_FEED_DEFAULT_COMMITS_PER_POLL
+                );
+            } else {
+                assert!(commits.is_null());
+            }
             assert!(tool["title"].as_str().is_some_and(|t| !t.is_empty()));
             assert!(tool["description"].as_str().unwrap().len() > 20);
             assert_eq!(tool["annotations"]["openWorldHint"], false);
@@ -1251,6 +1265,11 @@ async fn mcp_read_parity_tools_equal_their_routes() {
             "/graphs/default/changes?start=beginning&type=Person".to_string(),
         ),
         (
+            "changes_poll",
+            json!({"graph":"default","start":"beginning","max_commits":1,"limit":1}),
+            "/graphs/default/changes?start=beginning&max_commits=1&limit=1".to_string(),
+        ),
+        (
             "commits_list",
             json!({"graph":"default","listing":"unpublished"}),
             "/graphs/default/commits?listing=unpublished".to_string(),
@@ -1370,6 +1389,18 @@ async fn mcp_read_parity_tools_equal_their_routes() {
             json!({"graph":"default","start":"now","cursor":"x"}),
             "/graphs/default/changes?start=now&cursor=x".to_string(),
             400,
+        ),
+        (
+            "changes_poll",
+            json!({"graph":"default","max_commits":0}),
+            "/graphs/default/changes?max_commits=0".to_string(),
+            400,
+        ),
+        (
+            "changes_poll",
+            json!({"graph":"default","max_commits":513}),
+            "/graphs/default/changes?max_commits=513".to_string(),
+            413,
         ),
         (
             "commits_list",
