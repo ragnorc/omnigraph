@@ -46,7 +46,18 @@ fn operators_request() -> QueryRequest {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn catalogue_scope_serves_reads_and_refuses_everything_else() {
-    let (_temp, app) = app_for_graph_with_auth_tokens_only(SCHEMA, &[("act-a", "token-a")]).await;
+    // Without a bound policy the catalogue refuses every token, as a graph
+    // without one does; the operator opt-in lets static tokens read it.
+    let (_temp, closed) =
+        app_for_graph_with_auth_tokens_only(SCHEMA, &[("act-a", "token-a")]).await;
+    let (status, body) = json_response(
+        &closed,
+        catalogue_query(Some("token-a"), &operators_request()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (_temp, app) =
+        app_for_graph_with_auth_tokens_only_reading(SCHEMA, &[("act-a", "token-a")], true).await;
 
     let (status, body) =
         json_response(&app, catalogue_query(Some("token-a"), &operators_request())).await;
@@ -74,12 +85,7 @@ async fn catalogue_scope_serves_reads_and_refuses_everything_else() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let schema: SchemaOutput = serde_json::from_value(body).unwrap();
     assert!(schema.schema_source.is_empty());
-    assert!(
-        schema
-            .catalogue_source
-            .as_deref()
-            .is_some_and(|text| text.contains("node @Operator"))
-    );
+    assert!(schema.catalogue_source.contains("node @Operator"));
 
     let mut with_branch = operators_request();
     with_branch.branch = Some("main".to_string());

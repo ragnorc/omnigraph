@@ -1,19 +1,20 @@
 pub mod coerce;
-mod erase;
 pub mod fold;
 pub mod load;
 pub(crate) mod lower;
-pub mod untyped;
 pub(crate) mod validate;
+pub mod write;
 
-pub use load::{Endpoint, LoadCheck, LoadIR, UniqueRole, ValidateCheck, lower_load};
+pub use load::{Endpoint, LoadCheck, LoadIR, UniqueRole, ValidateCheck, checks_for, lower_load};
 pub use lower::is_fresh_variable;
+pub use write::{DeltaClass, WriteKind, WriteTableIR, lower_write_table};
 
 use std::collections::HashMap;
 
 use crate::error::{CompilerError, Result};
 use crate::query::ast::{
-    AggFunc, BinaryOp, CompOp, Literal, MutationWriteMode, NOW_PARAM_NAME, Param, Precedence,
+    AggFunc, BinaryOp, CompOp, InsertMode, Literal, MutationWriteMode, NOW_PARAM_NAME, Param,
+    Precedence,
 };
 use crate::query::typecheck::MutationTarget;
 use crate::traversal::EdgeSelection;
@@ -96,6 +97,7 @@ pub struct MutationIR {
 #[derive(Debug, Clone)]
 pub enum MutationOpIR {
     Insert {
+        mode: InsertMode,
         target: MutationTarget,
         assignments: Vec<IRAssignment>,
     },
@@ -358,9 +360,6 @@ impl SubqueryPredicate {
 
     pub fn is_existence_test(&self) -> bool {
         self.existence().is_some()
-    }
-    pub fn is_not_exists(&self) -> bool {
-        self.existence() == Some(false)
     }
 }
 
@@ -663,7 +662,6 @@ impl IRExpr {
         Ok(())
     }
 
-    /// `left <op> right` as one comparison node.
     pub fn comparison(left: IRExpr, op: CompOp, right: IRExpr) -> Self {
         IRExpr::binary(left, BinaryOp::Compare(op), right)
     }
@@ -875,7 +873,7 @@ mod render_tests {
 
     fn int(value: i64) -> IRExpr {
         IRExpr::Literal(
-            Literal::Integer(value),
+            Literal::Integer(i128::from(value)),
             crate::types::ExprType::from_prop(&crate::types::PropType::scalar(
                 crate::types::ScalarType::I64,
                 false,

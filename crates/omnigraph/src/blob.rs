@@ -25,6 +25,7 @@ use sha2::{Digest, Sha256};
 
 use crate::changes::EntityKind;
 use crate::db::manifest::open_dataset_entry;
+use crate::db::omnigraph::schema_for_table_key;
 use crate::db::{Omnigraph, ReadTarget, ResolvedTarget};
 use crate::error::{OmniError, Result};
 use crate::seams::{decide_seam, fail};
@@ -169,11 +170,12 @@ impl fmt::Display for RangedExternalBlob {
 ///
 /// The Lance dataset and Blob handle remain private so callers cannot recover
 /// a writable dataset or substrate-specific API from this graph-level facade.
-/// Pinning prevents retargeting; it is not a durable lease, so branch-tree or
-/// version reclamation may make an uncached later range fail loudly.
+/// A reader keeps the captured version through cleanup in this process.
+/// A separate process must coordinate cleanup with readers externally.
 #[derive(Clone)]
 pub struct BlobReader {
     _dataset: Arc<Dataset>,
+    _pin: Option<Arc<crate::db::write_queue::ReadPin>>,
     file: Arc<BlobFile>,
     length: u64,
 }
@@ -393,7 +395,7 @@ impl std::fmt::Display for StorageRootConflict {
         match self {
             Self::Overlap { base } => write!(
                 formatter,
-                "external Blob base '{base}' overlaps an OmniGraph storage root; bases must name storage outside every graph and cluster root"
+                "external Blob base '{base}' overlaps an Omnigraph storage root; bases must name storage outside every graph and cluster root"
             ),
             Self::UncomparableRoot { base } => write!(
                 formatter,
@@ -561,6 +563,27 @@ fn policy_error(reason: impl Into<String>) -> OmniError {
     OmniError::external_blob_policy("<redacted>", reason)
 }
 
+/// Whether `uri` names a `file://` target that does not exist: the one
+/// refusal of [`ExternalBlobPolicy::authorize`] that is the object's absence
+/// and not the policy's, since a local target is canonicalized at
+/// authorization where an object store's answers with its `HEAD`. A symlink
+/// to nothing is a target that does not exist.
+pub(crate) fn file_target_is_missing(uri: &str) -> bool {
+    let Ok(candidate) = NormalizedExternalUri::parse(uri, UriRole::Input) else {
+        return false;
+    };
+    if candidate.scheme != "file" {
+        return false;
+    }
+    let Ok(path) = file_path_from_normalized_uri(&candidate.uri()) else {
+        return false;
+    };
+    matches!(
+        std::fs::metadata(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound
+    )
+}
+
 fn scope_order(scope: ExternalBlobExecutionScope) -> u8 {
     match scope {
         ExternalBlobExecutionScope::ServerSafe => 0,
@@ -715,7 +738,9 @@ impl NormalizedExternalUri {
         let root_scheme = match kind {
             omnigraph_storage::StorageKind::S3 => "s3",
             omnigraph_storage::StorageKind::Local => "file",
-            omnigraph_storage::StorageKind::Azure => return Ok(Vec::new()),
+            omnigraph_storage::StorageKind::Azure | omnigraph_storage::StorageKind::Gcs => {
+                return Ok(Vec::new());
+            }
         };
         if base_scheme != root_scheme {
             return Ok(Vec::new());
@@ -1430,7 +1455,12 @@ impl Omnigraph {
             // same named branch and numeric table version. Blob reads need a
             // coherent physical-incarnation witness; bypass the held handle for
             // named-native-branch tables and prove the graph ref again below.
-            match open_dataset_entry(entry, self.uri(), None).await {
+            let fresh = crate::lance_access::statement_session(
+                self.read_caches().session.store_registry(),
+                0,
+                0,
+            );
+            match open_dataset_entry(entry, self.uri(), Some(&fresh)).await {
                 Ok(dataset) => dataset,
                 Err(error @ OmniError::HistoricalVersionReclaimed { .. }) => {
                     // Incarnation-suffixed refs put a recreated branch on a new
@@ -1463,21 +1493,9 @@ impl Omnigraph {
                 .open_lance_dataset(&resolved_cell.table_key)
                 .await?
         });
-        let actual_table_version = dataset.version().version;
-        // RFC 0067: a pending pin resolves to its staged version.
-        let pending_staged = entry.version_metadata.staged_version() == Some(actual_table_version);
-        if actual_table_version != expected_table_version && !pending_staged {
-            return Err(OmniError::blob_integrity(format!(
-                "selected dataset for {} type '{}' opened at Lance version {}, expected published dataset version {}",
-                entity_label(cell.entity),
-                cell.type_name,
-                actual_table_version,
-                expected_table_version
-            )));
-        }
         if entry.native_dataset_branch.is_some() {
             // A named Lance branch can be deleted and recreated at the same
-            // path and numeric version. Neither V6 graph entries nor Lance's
+            // path and numeric version. Neither the table counter nor Lance's
             // local manifest e-tag persist a branch-incarnation witness strong
             // enough to distinguish that ABA. Re-proving the effective current
             // graph head *after* the table open therefore covers both explicit
@@ -1513,7 +1531,17 @@ impl Omnigraph {
                 )));
             }
         }
-        if !entry.version_metadata.witnesses(&dataset) {
+        // The version that has no transaction is compared with the schema of its own
+        // commit. For a snapshot `catalog` is the current one, which can have other columns.
+        let declared = if entry.version_metadata.transaction_uuid().is_none() {
+            let (then, _) = self
+                .accepted_catalog_for_snapshot(&resolved_target.snapshot)
+                .await?;
+            schema_for_table_key(&then, &entry.type_key)?
+        } else {
+            schema_for_table_key(&catalog, &resolved_cell.table_key)?
+        };
+        if !entry.witnesses(&dataset, &declared) {
             return Err(OmniError::blob_integrity(format!(
                 "selected dataset for {} type '{}' opened a different Lance manifest incarnation at published dataset version {}",
                 entity_label(cell.entity),
@@ -1577,11 +1605,7 @@ impl Omnigraph {
                 if live_cell.stable_table_id != resolved_cell.stable_table_id
                     || live_cell.table_incarnation_id != resolved_cell.table_incarnation_id
                     || live_cell.stable_property_id != resolved_cell.stable_property_id
-                    || live_entry.published_dataset_version != entry.published_dataset_version
-                    || live_entry.native_dataset_branch != entry.native_dataset_branch
-                    || !live_entry
-                        .version_metadata
-                        .same_read_witness(&entry.version_metadata)
+                    || !live_entry.same_physical_version(entry)
                 {
                     return Err(OmniError::manifest(format!(
                         "Blob property '{}.{}' has no persisted property-lifetime witness at the selected target",
@@ -1666,6 +1690,7 @@ impl Omnigraph {
                     etag,
                     reader: BlobReader {
                         _dataset: Arc::clone(&dataset),
+                        _pin: resolved_target.snapshot.read_pin(),
                         file: Arc::new(file),
                         length,
                     },
@@ -2047,7 +2072,7 @@ mod tests {
             OmniError::ExternalBlobPolicy { uri, reason } => {
                 assert_eq!(uri, "<redacted>");
                 assert!(
-                    reason.contains("overlaps an OmniGraph storage root"),
+                    reason.contains("overlaps an Omnigraph storage root"),
                     "unexpected reason: {reason}"
                 );
             }
@@ -2112,6 +2137,7 @@ mod tests {
         for scheme in EXTERNAL_BASE_SCHEMES {
             for root in [
                 "az://container/c",
+                "gs://bucket/graph",
                 "memory://graph",
                 "shared-memory://universe/g",
             ] {
@@ -2122,7 +2148,7 @@ mod tests {
                     "{root}"
                 );
             }
-            for root in ["gs://bucket/graph", "og://graph", "S3://bucket/graph"] {
+            for root in ["og://graph", "S3://bucket/graph"] {
                 assert!(
                     matches!(
                         NormalizedExternalUri::storage_root_forms(root, scheme),

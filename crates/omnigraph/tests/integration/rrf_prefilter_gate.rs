@@ -265,7 +265,7 @@ async fn init_gate_db(dir: &tempfile::TempDir) -> Session {
     db.load_jsonl(&gate_seed_data(), LoadMode::Overwrite)
         .await
         .unwrap();
-    db.ensure_indices().await.unwrap();
+    db.ensure_indices_as(None).await.unwrap();
     db
 }
 
@@ -457,7 +457,7 @@ async fn init_stats_db(dir: &tempfile::TempDir) -> Session {
     db.load_jsonl(&stats_seed_data(), LoadMode::Overwrite)
         .await
         .unwrap();
-    db.ensure_indices().await.unwrap();
+    db.ensure_indices_as(None).await.unwrap();
     db
 }
 
@@ -614,7 +614,7 @@ async fn natural_gate_prefilters_at_ratio_boundary() {
     db.load_jsonl(&rows.join("\n"), LoadMode::Overwrite)
         .await
         .unwrap();
-    db.ensure_indices().await.unwrap();
+    db.ensure_indices_as(None).await.unwrap();
     let db = db;
 
     let text_params = params(&[("$q1", "needle"), ("$q2", "sharp")]);
@@ -767,7 +767,7 @@ async fn empty_eligible_set_falls_back() {
     )
     .await
     .unwrap();
-    db.ensure_indices().await.unwrap();
+    db.ensure_indices_as(None).await.unwrap();
     let db = db;
 
     let text_params = params(&[("$q1", "needle"), ("$q2", "sharp")]);
@@ -807,7 +807,7 @@ async fn natural_gate_prefilters_selective_fixture() {
     db.load_jsonl(&rows.join("\n"), LoadMode::Overwrite)
         .await
         .unwrap();
-    db.ensure_indices().await.unwrap();
+    db.ensure_indices_as(None).await.unwrap();
     let db = db;
 
     let text_params = params(&[("$q1", "needle"), ("$q2", "sharp")]);
@@ -844,7 +844,7 @@ async fn natural_gate_prefilters_selective_fixture() {
 /// Acceptance: the #574 review's seven-chunk decoy-flood scenario (the
 /// aaltshuler P1 — four edge-less decoys out-score every eligible chunk in
 /// the alpha arm; fusing COMPLETE rankings makes x the winner, and any arm
-/// starvation silently flips it to n) must hold under BOTH v1 plans. The
+/// starvation silently flips it to n) must hold under both RRF plans. The
 /// prefiltered alpha arm ranks only {x, y, n} — the decoys never enter —
 /// and x must still win.
 #[tokio::test]
@@ -880,7 +880,7 @@ async fn decoy_flood_winner_holds_under_both_plans() {
     db.load_jsonl(&rows.join("\n"), LoadMode::Overwrite)
         .await
         .unwrap();
-    db.ensure_indices().await.unwrap();
+    db.ensure_indices_as(None).await.unwrap();
     let db = db;
 
     let text_params = params(&[("$q1", "alpha"), ("$q2", "beta")]);
@@ -926,7 +926,7 @@ async fn natural_gate_falls_back_on_broad_fixture() {
     db.load_jsonl(&rows.join("\n"), LoadMode::Overwrite)
         .await
         .unwrap();
-    db.ensure_indices().await.unwrap();
+    db.ensure_indices_as(None).await.unwrap();
     let db = db;
 
     let text_params = params(&[("$q1", "needle"), ("$q2", "sharp")]);

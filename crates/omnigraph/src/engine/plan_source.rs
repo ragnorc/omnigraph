@@ -2,7 +2,7 @@
 //! behind `PlanSource`, the parameters behind the scanner's pushability
 //! verdict, and the physical plan the engine's runner executes.
 
-mod indexes;
+pub(super) mod indexes;
 mod scan_access;
 
 use std::collections::{BTreeMap, HashMap};
@@ -16,17 +16,18 @@ use omnigraph_compiler::CheckedRead;
 use omnigraph_compiler::catalog::Catalog;
 use omnigraph_compiler::ir::{IRExpr, IROp, ParamMap, QueryIR};
 use omnigraph_compiler::query::ast::Literal;
-use omnigraph_compiler::settings::{RrfPlan, SessionSettings, Traversal};
+use omnigraph_compiler::settings::{DecisionPin, RrfPlan, SessionSettings, Traversal};
 use omnigraph_compiler::types::Direction;
 use omnigraph_planner::{
     AcceptInput, AcceptedBoundPlan, AcceptedPlan, AdjacencyProof, Bounds, DatasetPin,
     EXPAND_INDEXED_MAX_FRONTIER_ENV, EXPAND_INDEXED_MAX_HOPS_ENV, ExpandStatistics, Explain,
-    FragmentStat, FullTextCoverage, GatePolicy, IndexFact, KeyIds, NodeTypeSpec, Operation,
+    FragmentStat, FullTextCoverage, GatePolicy, IndexFact, KeyIds, NodeTypeSpec, Operation, PassId,
     PlanError, PlanSource, PrefilterMode, ReplayEnvelope, ReplayRefusal, SideId, TableRef,
     Unrouted, ValidationLimits,
 };
 
 use super::ResolvedParams;
+use super::planned_scans::PlannedScans;
 use super::scan::ir_expr_to_df_expr;
 use super::{fill_declared_params, validate_params};
 use crate::db::Snapshot;
@@ -130,7 +131,21 @@ pub(crate) struct QuerySource<'a> {
     /// The error the source met answering the planner's last lookup, handed
     /// back to the caller in place of the planner's wrapper.
     source_failure: std::sync::Mutex<Option<OmniError>>,
+    /// The Lance plans `scan_access` builds to inspect, handed on to the run.
+    planned: PlannedScans,
 }
+
+/// What one pinned table version says of itself before any query is asked:
+/// derived from the immutable version alone, so computed once per pin.
+struct PinnedTableFacts {
+    file_bytes: Option<u64>,
+    index_facts: Vec<IndexFact>,
+    fragments: usize,
+}
+
+/// The stored bytes of each column of one pinned table version, by column
+/// name (empty when Lance keeps no per-column statistics for its file format).
+struct PinnedColumnBytes(HashMap<String, u64>);
 
 struct TableStatistics {
     file_bytes: Option<u64>,
@@ -171,6 +186,7 @@ impl<'a> QuerySource<'a> {
             expand_caps: ExpandCaps::from_env(),
             table_stats,
             source_failure: std::sync::Mutex::new(None),
+            planned: PlannedScans::default(),
         };
         source
             .load_column_statistics(&Operation::Query(Box::new(source.ir.clone())))
@@ -181,10 +197,16 @@ impl<'a> QuerySource<'a> {
     /// The memory constants the planner declares against: the change-feed
     /// values, so one explain document reads the same on every operation, and
     /// the memory limit `gather` captured, which sizes the run's pool.
+    /// The scan plans planning builds on this source, for the run to take.
+    pub(crate) fn planned(&self) -> PlannedScans {
+        self.planned.clone()
+    }
+
     pub(crate) fn bounds(&self) -> Bounds {
         engine_bounds(
             self.memory_limit,
             crate::storage_layer::KEYED_WRITE_MAX_BYTES,
+            1,
         )
     }
 
@@ -194,9 +216,15 @@ impl<'a> QuerySource<'a> {
 }
 
 /// The engine's bounds for one plan: the change-feed constants, the pool
-/// `memory_limit` sizes, and the bound on one staged load input (the session's
-/// `write_max_bytes` for a load, the keyed constant for a query's document).
-pub(crate) fn engine_bounds(memory_limit: u64, load_write_max_bytes: u64) -> Bounds {
+/// `memory_limit` sizes, the bound on one staged load input (the session's
+/// `write_max_bytes` for a load, the keyed constant for a query's document),
+/// and the workers one load phase runs at once (the session's
+/// `stage_write_concurrency` for a load, 1 for a query's document).
+pub(crate) fn engine_bounds(
+    memory_limit: u64,
+    load_write_max_bytes: u64,
+    load_workers_max: usize,
+) -> Bounds {
     Bounds {
         hydration_chunk_hard_bytes: 2 * crate::storage_layer::KEYED_WRITE_MAX_BYTES,
         key_width_bytes: KEY_WIDTH_BYTES,
@@ -205,8 +233,9 @@ pub(crate) fn engine_bounds(memory_limit: u64, load_write_max_bytes: u64) -> Bou
         build_key_cap_rows: super::push::BUILD_KEY_CAP_ROWS as u64,
         query_memory_pool_bytes: memory_limit,
         late_materialization_only: false,
-        load_workers_max: 1,
+        load_workers_max: u32::try_from(load_workers_max).unwrap_or(u32::MAX).max(1),
         load_write_max_bytes,
+        source_partition_bytes: u64::try_from(super::csv_slice_bytes()).unwrap_or(u64::MAX),
     }
 }
 
@@ -236,28 +265,51 @@ impl<'a> QuerySource<'a> {
             if !self.table_stats.contains_key(&type_key) {
                 continue;
             }
-            let dataset = Arc::new(snapshot.open_lance_dataset(&type_key).await?);
-            if dataset.manifest().data_storage_format.lance_file_format() == ConcreteFileVersion::V1
-            {
-                continue;
-            }
-            let fields = match dataset.calculate_data_stats().await {
-                Ok(stats) => stats
-                    .fields
-                    .into_iter()
-                    .map(|field| (field.id, field.bytes_on_disk))
-                    .collect(),
+            let column_bytes = snapshot
+                .derived_from_table(&type_key, |dataset| async move {
+                    crate::instrumentation::record_table_fact_derivation();
+                    if dataset.manifest().data_storage_format.lance_file_format()
+                        == ConcreteFileVersion::V1
+                    {
+                        return Ok(PinnedColumnBytes(HashMap::new()));
+                    }
+                    let dataset = Arc::new(dataset);
+                    let stats = dataset
+                        .calculate_data_stats()
+                        .await
+                        .map_err(OmniError::storage)?;
+                    let fields: HashMap<u32, u64> = stats
+                        .fields
+                        .into_iter()
+                        .map(|field| (field.id, field.bytes_on_disk))
+                        .collect();
+                    Ok(PinnedColumnBytes(
+                        dataset
+                            .schema()
+                            .fields
+                            .iter()
+                            .filter_map(|field| {
+                                field_data_bytes(field, &fields)
+                                    .map(|size| (field.name.clone(), size))
+                            })
+                            .collect(),
+                    ))
+                })
+                .await;
+            let column_bytes = match column_bytes {
+                Ok(column_bytes) => column_bytes,
                 Err(error) => {
                     tracing::debug!(%error, %type_key, "column statistics unavailable; using manifest estimate");
                     continue;
                 }
             };
             if let Some(stats) = self.table_stats.get_mut(&type_key) {
-                for field in &dataset.schema().fields {
-                    if let Some(size) = field_data_bytes(field, &fields) {
-                        stats.column_bytes.insert(field.name.clone(), size);
-                    }
-                }
+                stats.column_bytes.extend(
+                    column_bytes
+                        .0
+                        .iter()
+                        .map(|(name, size)| (name.clone(), *size)),
+                );
             }
         }
         Ok(())
@@ -482,6 +534,10 @@ impl PlanSource for QuerySource<'_> {
         self.settings.traversal()
     }
 
+    fn pinned_choice(&self, pass: PassId, bindings: &[&str], choices: &[&str]) -> Option<usize> {
+        DecisionPin::choice_among(self.settings.pins(), pass.name(), bindings, choices)
+    }
+
     fn ann_nprobes(&self) -> Option<usize> {
         self.settings.ann_nprobes()
     }
@@ -544,7 +600,7 @@ fn resolve_params(ir: &QueryIR, params: &ParamMap) -> Result<ResolvedParams> {
 /// The canonical id of the node of `type_key` whose single String key is
 /// `value` (typed `ty`), as every write path derives it; `None` when the
 /// type is not keyed by one String property or the value is no String.
-fn canonical_key_id_of(
+pub(crate) fn canonical_key_id_of(
     catalog: &Catalog,
     type_key: &str,
     value: &Literal,
@@ -811,23 +867,32 @@ async fn query_table_statistics(
             continue;
         }
         fail(&QUERY_INDEX_FACTS_PRE_LOAD)?;
-        let dataset = snapshot.open_lance_dataset(&type_key).await?;
-        let size = dataset
-            .get_fragments()
-            .iter()
-            .flat_map(|fragment| fragment.metadata().files.iter())
-            .try_fold(0u64, |total, file| {
-                file.file_size_bytes
-                    .get()
-                    .map(|size| total.saturating_add(size.get()))
-            });
+        let base = snapshot
+            .derived_from_table(&type_key, |dataset| async move {
+                crate::instrumentation::record_table_fact_derivation();
+                let size = dataset
+                    .get_fragments()
+                    .iter()
+                    .flat_map(|fragment| fragment.metadata().files.iter())
+                    .try_fold(0u64, |total, file| {
+                        file.file_size_bytes
+                            .get()
+                            .map(|size| total.saturating_add(size.get()))
+                    });
+                Ok(PinnedTableFacts {
+                    file_bytes: size,
+                    index_facts: indexes::gather(&dataset).await?,
+                    fragments: dataset.get_fragments().len(),
+                })
+            })
+            .await?;
         bytes.insert(
             type_key,
             TableStatistics {
-                file_bytes: destination.then_some(size).flatten(),
+                file_bytes: destination.then_some(base.file_bytes).flatten(),
                 column_bytes: HashMap::new(),
-                index_facts: indexes::gather(&dataset).await?,
-                fragments: dataset.get_fragments().len(),
+                index_facts: base.index_facts.clone(),
+                fragments: base.fragments,
             },
         );
     }
@@ -918,7 +983,7 @@ query people() { match { $p: Person } return { count($p) as n } }
             )
             .await
             .unwrap();
-        session.ensure_indices().await.unwrap();
+        session.ensure_indices_as(None).await.unwrap();
         let settings = SessionSettings::default();
         let (view, catalog) = db
             .capture_read_view(ReadTarget::branch("main"))
@@ -1058,6 +1123,7 @@ query people() { match { $p: Person } return { count($p) as n } }
                 catalog: &catalog,
                 graph_index: Arc::new(GraphIndexHandle::none()),
                 load: None,
+                planned: Default::default(),
             };
             let lowering = Lowering::new(bound, &context);
             assert_eq!(lowering.plan.assumptions().memory_limit, CAPTURED);

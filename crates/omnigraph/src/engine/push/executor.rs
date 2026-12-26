@@ -176,11 +176,19 @@ fn require_push_node(node: &PhysicalNode) -> Result<()> {
         | PhysicalNode::HydrateColumns { .. }
         | PhysicalNode::Limit { .. }
         | PhysicalNode::CsvSource { .. }
+        | PhysicalNode::DeltaSource { .. }
         | PhysicalNode::Validate { .. }
         | PhysicalNode::FragmentWrite { .. }) => Err(ExecError::internal(format!(
             "`{}` is a read node; the engine's runner executes it, not the push pipeline",
             read.name()
         ))),
+        PhysicalNode::Scan {
+            source: ScanInput::Table,
+            spec,
+            ..
+        } if spec.columns != omnigraph_compiler::SYSTEM_COLUMNS_V3 => Err(ExecError::internal(
+            "change and merge scans require the current physical system columns",
+        )),
         PhysicalNode::Scan {
             source: ScanInput::Table,
             ..
@@ -394,10 +402,18 @@ pub async fn build(plan: &PhysicalPlan, ctx: &ExecContext) -> Result<Pipeline> {
     };
     let mut drained = HashMap::new();
     for spec in &specs {
-        let PipelineSink::Node(sink) = spec.sink else {
-            return Err(ExecError::internal(
-                "only the last pipeline feeds the consumer".to_string(),
-            ));
+        let sink = match spec.sink {
+            PipelineSink::Node(sink) => sink,
+            PipelineSink::Consumer => {
+                return Err(ExecError::internal(
+                    "only the last pipeline feeds the consumer".to_string(),
+                ));
+            }
+            PipelineSink::Breaker(id) => {
+                return Err(ExecError::internal(format!(
+                    "physical node {id} holds its whole input; the push executor drains only build sides"
+                )));
+            }
         };
         let spec_source = source(plan, ctx, &spec.source, &mut drained).await?;
         let schema = spec_source.schema();
@@ -414,7 +430,6 @@ pub async fn build(plan: &PhysicalPlan, ctx: &ExecContext) -> Result<Pipeline> {
     Ok(Pipeline::new(root_source, operators, ctx.targets.rows))
 }
 
-/// Build and drive `plan` into `sink`.
 pub async fn run(plan: &PhysicalPlan, ctx: &ExecContext, sink: &mut dyn Sink) -> Result<()> {
     build(plan, ctx).await?.drain(sink).await
 }
@@ -455,8 +470,6 @@ mod tests {
             schema: Arc::new(Schema::new(vec![Field::new("__id", DataType::Utf8, false)])),
             table: "node:Doc".to_string(),
             role,
-            columns: SYSTEM_COLUMNS_V3,
-            is_edge: false,
         };
         ExecContext {
             operation: "test",
@@ -726,6 +739,24 @@ mod tests {
             hooks.scans.lock().unwrap().is_empty(),
             "a refused parent must not open its build or probe scan"
         );
+
+        // Validate every side before opening the build side. An unchanged
+        // identity spelling must not hide mismatched endpoints.
+        plan.set_root(join);
+        let PhysicalNode::Scan { spec, .. } = plan.node_mut(parent).unwrap() else {
+            unreachable!()
+        };
+        spec.columns.dst = "dst";
+        let Err(error) = build(&plan, &ctx).await else {
+            panic!("a mixed physical column set must refuse");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("current physical system columns"),
+            "{error}"
+        );
+        assert!(hooks.scans.lock().unwrap().is_empty());
     }
 
     /// A read node keeps its refusal under the spec-driven build.

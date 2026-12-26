@@ -10,6 +10,7 @@
 // future Lance bumps stop needing this.
 #![recursion_limit = "256"]
 
+pub mod branch_base;
 pub mod branch_control;
 pub mod branch_names;
 pub mod dataset_index;
@@ -23,8 +24,15 @@ pub mod handle_cache;
 pub mod instrumentation;
 pub mod lance_access;
 pub mod lance_clone;
+pub mod lance_commit;
+pub mod logical_calls;
+pub mod manifest_request;
 pub mod metadata;
 pub mod read_memo;
 pub mod seams;
+#[cfg(test)]
+#[path = "../../omnigraph-formats/tests/specimen/mod.rs"]
+mod specimen;
+
 pub mod staging;
 pub mod storage;

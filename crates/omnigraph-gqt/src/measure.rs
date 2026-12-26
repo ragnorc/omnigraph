@@ -54,6 +54,11 @@ pub(crate) struct Request {
     pub class: String,
     pub dataset: String,
     pub path: String,
+    /// Which object of that name within one run, from 1, in the order the run
+    /// first logged a request on each object whose name redacts to `path`;
+    /// absent where `path` is the object's own name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub object: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub range: Option<String>,
     pub bytes: u64,
@@ -101,6 +106,9 @@ pub(crate) struct SessionCtx {
     /// Set by the block once it is aborted: every later request of the
     /// session is the drain, filed under [`AFTER_ABORT_PHASE`].
     pub draining: Arc<AtomicBool>,
+    /// The gate this session is waiting at and the virtual microsecond its
+    /// `acquire` crossed; the matching `hold` closes it into a [`Wait`].
+    pub pending_gate: Cell<Option<(&'static str, u64)>>,
 }
 
 impl SessionCtx {
@@ -110,8 +118,19 @@ impl SessionCtx {
             label,
             phase: Cell::new(START_PHASE),
             draining,
+            pending_gate: Cell::new(None),
         }
     }
+}
+
+/// One wait of a block session at an engine gate, `gate.<gate>.acquire` to
+/// `gate.<gate>.hold` on the virtual clock.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Wait {
+    pub gate: &'static str,
+    pub start_us: u64,
+    pub end_us: u64,
+    pub label: Label,
 }
 
 /// The measure phase of a request made while a block's sessions drain.
@@ -220,6 +239,8 @@ pub(crate) const START_PHASE: &str = "start";
 struct Measure {
     model: Model,
     ledger: Mutex<Vec<Request>>,
+    /// The gate waits of the block sessions, closed `acquire`/`hold` pairs.
+    waits: Mutex<Vec<Wait>>,
     label: Mutex<Label>,
     /// Every label the runner set, in order: the report has a row per label
     /// whether or not a request was made under it.
@@ -246,6 +267,7 @@ pub(crate) fn prepare(model: Model) -> Arc<dyn DecorateObjectStore> {
         Arc::new(Measure {
             model,
             ledger: Mutex::new(Vec::new()),
+            waits: Mutex::new(Vec::new()),
             label: Mutex::new(SETUP),
             labels: Mutex::new(vec![SETUP]),
             phase: Mutex::new(START_PHASE),
@@ -307,14 +329,64 @@ pub(crate) fn set_label(slot: &'static str, step: u64, line: Option<u64>, kind: 
 
 /// The engine crossed the decision seam `name`: every later request of the
 /// step is in that phase. Inside a concurrent block's session the phase is
-/// the session's own. A no-op when measuring is off.
+/// the session's own. A gate seam (`gate.<gate>.<event>`) is a wait event, not
+/// a phase: inside a session its `acquire` opens a wait, its `hold` closes it
+/// and its `refused` drops it; outside a session (one statement at a time on
+/// the handle, so a gate is uncontended) it is dropped. A no-op when
+/// measuring is off.
 pub(crate) fn cross(name: &'static str) {
+    if let Some((gate, event)) = gate_event(name) {
+        if let Some(measure) = MEASURE.get() {
+            gate_crossed(measure, gate, event);
+        }
+        return;
+    }
     if SESSION.try_with(|session| session.phase.set(name)).is_ok() {
         return;
     }
     if let Some(measure) = MEASURE.get() {
         *measure.phase.lock().unwrap() = name;
     }
+}
+
+/// `gate.<gate>.<event>` split into the gate and the event; `None` for every
+/// other seam.
+fn gate_event(name: &'static str) -> Option<(&'static str, &'static str)> {
+    let rest = name.strip_prefix("gate.")?;
+    let dot = rest.rfind('.')?;
+    Some((&rest[..dot], &rest[dot + 1..]))
+}
+
+/// `acquire` stamps the session's pending gate once (a lost CAS round keeps
+/// the first stamp); the same gate's `hold` closes the wait, its `refused`
+/// drops the stamp; another gate's event and a `release` change nothing.
+fn gate_crossed(measure: &Measure, gate: &'static str, event: &'static str) {
+    let _ = SESSION.try_with(|session| {
+        let pending = session.pending_gate.get();
+        match event {
+            "acquire" => {
+                if pending.is_none_or(|(held, _)| held != gate) {
+                    session.pending_gate.set(Some((gate, measure.now_us())));
+                }
+            }
+            "hold" | "refused" => {
+                if let Some((held, start_us)) = pending
+                    && held == gate
+                {
+                    session.pending_gate.set(None);
+                    if event == "hold" {
+                        measure.waits.lock().unwrap().push(Wait {
+                            gate,
+                            start_us,
+                            end_us: measure.now_us(),
+                            label: session.label,
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    });
 }
 
 /// One group of the ledger: the requests made under one label.
@@ -331,7 +403,9 @@ pub(crate) fn finish() -> Vec<Group> {
     let Some(measure) = MEASURE.get() else {
         return Vec::new();
     };
-    let requests = std::mem::take(&mut *measure.ledger.lock().unwrap());
+    let mut requests = std::mem::take(&mut *measure.ledger.lock().unwrap());
+    number_objects(&mut requests);
+    let waits = std::mem::take(&mut *measure.waits.lock().unwrap());
     let mut order = std::mem::take(&mut *measure.labels.lock().unwrap());
     let mut groups: BTreeMap<Label, Vec<Request>> = BTreeMap::new();
     for request in requests {
@@ -344,9 +418,45 @@ pub(crate) fn finish() -> Vec<Group> {
         .into_iter()
         .map(|label| Group {
             label,
-            io: StepIo::from(groups.remove(&label).unwrap_or_default()),
+            io: StepIo::from(groups.remove(&label).unwrap_or_default())
+                .with_waits(waits.iter().filter(|wait| wait.label == label)),
         })
         .collect()
+}
+
+/// Number the objects that share a redacted name, in the order the ledger
+/// first has a request on each. A name redaction left whole is the tail of
+/// the real one and has no object to tell apart.
+fn number_objects(requests: &mut [Request]) {
+    let mut seen: BTreeMap<String, BTreeMap<String, u64>> = BTreeMap::new();
+    for request in requests
+        .iter_mut()
+        .filter(|request| !request.raw_path.ends_with(request.path.as_str()))
+    {
+        let of_name = seen.entry(request.path.clone()).or_default();
+        let next = of_name.len() as u64 + 1;
+        request.object = Some(*of_name.entry(request.raw_path.clone()).or_insert(next));
+    }
+}
+
+/// The requests step `step` has made under its own label, counted per
+/// `<class>.<verb>` with `total` beside them; `None` when measuring is off.
+pub(crate) fn step_requests(step: u64) -> Option<BTreeMap<String, u64>> {
+    let measure = MEASURE.get()?;
+    let ledger = measure.ledger.lock().unwrap();
+    let mut counts = BTreeMap::new();
+    let mut total = 0;
+    for request in ledger
+        .iter()
+        .filter(|request| request.label.slot == "step" && request.label.step == step)
+    {
+        *counts
+            .entry(format!("{}.{}", request.class, request.verb))
+            .or_insert(0) += 1;
+        total += 1;
+    }
+    counts.insert(omnigraph_gqt_core::TOTAL_REQUESTS.to_string(), total);
+    Some(counts)
 }
 
 pub(crate) fn push_detail(value: serde_json::Value) {
@@ -464,6 +574,10 @@ pub(crate) struct StepIo {
     bytes_written: u64,
     by_class: BTreeMap<String, u64>,
     phases: Vec<PhaseIo>,
+    /// Ticks the group's session waited at each engine gate it crossed, the
+    /// `acquire`-to-`hold` spans summed per gate; a gate crossed without a
+    /// request moving the clock reads 0. Schedule-derived, like makespan.
+    waits: BTreeMap<&'static str, u64>,
     log: Vec<Request>,
 }
 
@@ -514,12 +628,24 @@ impl From<Vec<Request>> for StepIo {
             bytes_written,
             by_class,
             phases: phases(&log),
+            waits: BTreeMap::new(),
             log,
         }
     }
 }
 
 impl StepIo {
+    /// The group's gate waits, microseconds summed per gate then counted in
+    /// ticks, a started tick whole.
+    pub(crate) fn with_waits<'a>(mut self, waits: impl Iterator<Item = &'a Wait>) -> Self {
+        let mut us: BTreeMap<&'static str, u64> = BTreeMap::new();
+        for wait in waits {
+            *us.entry(wait.gate).or_default() += wait.end_us - wait.start_us;
+        }
+        self.waits = us.into_iter().map(|(gate, us)| (gate, ticks(us))).collect();
+        self
+    }
+
     /// The counts: a function of code and seed, compared across the two runs
     /// of one seed like every other evidence row. `span` is the critical path
     /// under the phase model (phases in sequence, tables independent within
@@ -539,15 +665,16 @@ impl StepIo {
         })
     }
 
-    /// Bytes, the model's time and price, and the request log. Lance stamps
-    /// manifests with wall-clock time, so sizes may differ between two runs;
-    /// these rows stay out of the replay comparison.
+    /// Bytes, the model's time and price, the gate waits and the request log.
+    /// Lance stamps manifests with wall-clock time, so sizes may differ
+    /// between two runs; these rows stay out of the replay comparison.
     pub(crate) fn detail(&self) -> serde_json::Value {
         serde_json::json!({
             "bytes_read": self.bytes_read,
             "bytes_written": self.bytes_written,
             "simulated_us": self.simulated_us,
             "usd_micro": self.usd_micro,
+            "waits": self.waits,
             "log": self.log,
         })
     }
@@ -783,6 +910,7 @@ impl Measure {
             class: object.class,
             dataset: object.dataset,
             path: object.path,
+            object: None,
             range,
             bytes,
             tick: started.start_us / (TICK.as_micros() as u64),
@@ -793,6 +921,14 @@ impl Measure {
             label: started.label,
         });
         ledger.len() - 1
+    }
+
+    /// Virtual microseconds since the first measured instant.
+    fn now_us(&self) -> u64 {
+        let epoch = *self.epoch.get_or_init(tokio::time::Instant::now);
+        tokio::time::Instant::now()
+            .saturating_duration_since(epoch)
+            .as_micros() as u64
     }
 
     /// A listing's first page is noted when the stream is asked for; the
@@ -833,10 +969,7 @@ impl Started {
     /// it is polled, `after_abort` once its block is aborted), then sleeps the
     /// request's cost on the paused clock: the bytes are known before the call.
     async fn enter(measure: &Arc<Measure>, bytes: u64) -> Self {
-        let epoch = *measure.epoch.get_or_init(tokio::time::Instant::now);
-        let start_us = tokio::time::Instant::now()
-            .saturating_duration_since(epoch)
-            .as_micros() as u64;
+        let start_us = measure.now_us();
         let (label, phase) = SESSION
             .try_with(|session| {
                 let phase = if session.draining.load(std::sync::atomic::Ordering::Relaxed) {
@@ -882,6 +1015,52 @@ struct MeasureStore {
 impl fmt::Display for MeasureStore {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "GqtMeasured({})", self.inner)
+    }
+}
+
+impl MeasureStore {
+    /// A listing of `prefix`, whole or of the keys after `offset`. One request
+    /// per page of [`LIST_PAGE`] keys the store yields: the first page is asked
+    /// for before the stream yields, every further page as it crosses into it.
+    fn paged(
+        &self,
+        prefix: Option<&OsPath>,
+        offset: Option<&OsPath>,
+    ) -> BoxStream<'static, object_store::Result<ObjectMeta>> {
+        let measure = Arc::clone(&self.measure);
+        let inner = Arc::clone(&self.inner);
+        let prefix = prefix.cloned();
+        let offset = offset.cloned();
+        futures::stream::once(async move {
+            let path = prefix
+                .as_ref()
+                .map(|p| p.as_ref())
+                .unwrap_or_default()
+                .to_string();
+            let started = Started::enter(&measure, 0).await;
+            let first_page = measure.note(&started, "list", &path, 0, None);
+            let pages = Arc::clone(&measure);
+            let keys = match &offset {
+                Some(offset) => inner.list_with_offset(prefix.as_ref(), offset),
+                None => inner.list(prefix.as_ref()),
+            };
+            keys.enumerate().then(move |(index, item)| {
+                let measure = Arc::clone(&pages);
+                let path = path.clone();
+                async move {
+                    if index == 0 && item.is_err() {
+                        measure.relabel(first_page, failed("list"));
+                    }
+                    if index > 0 && index % LIST_PAGE == 0 {
+                        let started = Started::enter(&measure, 0).await;
+                        measure.note(&started, "list", &path, 0, None);
+                    }
+                    item
+                }
+            })
+        })
+        .flatten()
+        .boxed()
     }
 }
 
@@ -1029,45 +1208,21 @@ impl ObjectStore for MeasureStore {
             .boxed()
     }
 
-    /// One request per page of [`LIST_PAGE`] keys: the first page is asked
-    /// for before the stream yields, every further page as the stream
-    /// crosses into it.
     fn list(
         &self,
         prefix: Option<&OsPath>,
     ) -> BoxStream<'static, object_store::Result<ObjectMeta>> {
-        let measure = Arc::clone(&self.measure);
-        let inner = Arc::clone(&self.inner);
-        let prefix = prefix.cloned();
-        futures::stream::once(async move {
-            let path = prefix
-                .as_ref()
-                .map(|p| p.as_ref())
-                .unwrap_or_default()
-                .to_string();
-            let started = Started::enter(&measure, 0).await;
-            let first_page = measure.note(&started, "list", &path, 0, None);
-            let pages = Arc::clone(&measure);
-            inner
-                .list(prefix.as_ref())
-                .enumerate()
-                .then(move |(index, item)| {
-                    let measure = Arc::clone(&pages);
-                    let path = path.clone();
-                    async move {
-                        if index == 0 && item.is_err() {
-                            measure.relabel(first_page, failed("list"));
-                        }
-                        if index > 0 && index % LIST_PAGE == 0 {
-                            let started = Started::enter(&measure, 0).await;
-                            measure.note(&started, "list", &path, 0, None);
-                        }
-                        item
-                    }
-                })
-        })
-        .flatten()
-        .boxed()
+        self.paged(prefix, None)
+    }
+
+    /// The keys after `offset` as S3 answers `start-after`, so a listing that
+    /// yields nothing costs its first page alone.
+    fn list_with_offset(
+        &self,
+        prefix: Option<&OsPath>,
+        offset: &OsPath,
+    ) -> BoxStream<'static, object_store::Result<ObjectMeta>> {
+        self.paged(prefix, Some(offset))
     }
 
     async fn list_with_delimiter(
@@ -1122,6 +1277,7 @@ mod tests {
             class: class.to_string(),
             dataset: dataset.to_string(),
             path: String::new(),
+            object: None,
             range: None,
             bytes: 0,
             tick,
@@ -1144,6 +1300,7 @@ mod tests {
             class: classify(path),
             dataset: dataset(path),
             path: redact(path),
+            object: None,
             range: range.map(str::to_string),
             bytes: 0,
             tick,
@@ -1291,6 +1448,82 @@ mod tests {
         assert!(io.phases.is_empty());
         assert_eq!(io.counts()["requests"], 0);
         assert!(io.counts()["span"].is_null());
+        assert!(io.detail()["waits"].as_object().unwrap().is_empty());
+    }
+
+    /// Gate seams are wait events, not phases: a session's `acquire`-to-`hold`
+    /// spans sum per gate into ticks in the detail, never into the counts; a
+    /// wait no request filled reads 0; a lost CAS round keeps the first stamp.
+    #[test]
+    fn gate_waits_are_ticks_per_gate_in_the_detail() {
+        assert_eq!(
+            super::gate_event("gate.schema_shared.acquire"),
+            Some(("schema_shared", "acquire"))
+        );
+        assert_eq!(super::gate_event("publish.pre_merge"), None);
+        let label = Label {
+            slot: "r1",
+            step: 2,
+            line: Some(35),
+            kind: "query",
+        };
+        let wait = |gate, start_us, end_us| super::Wait {
+            gate,
+            start_us,
+            end_us,
+            label,
+        };
+        let waits = [
+            wait("table", 1_000, 4_000),
+            wait("table", 10_000, 11_000),
+            wait("schema_shared", 0, 0),
+            wait("coordinator_cas", 20_000, 20_001),
+        ];
+        let io = super::StepIo::from(Vec::new()).with_waits(waits.iter());
+        assert_eq!(
+            io.detail()["waits"],
+            serde_json::json!({"coordinator_cas": 1, "schema_shared": 0, "table": 4})
+        );
+        assert!(io.counts().get("waits").is_none());
+        assert!(io.counts()["by_class"].as_object().unwrap().is_empty());
+    }
+
+    /// A refused install drops the pending stamp, so the session's next wait
+    /// at that gate starts at its own `acquire`; a `hold` of another gate
+    /// leaves a pending stamp alone; outside a session nothing is recorded.
+    #[test]
+    fn a_refused_install_drops_the_pending_stamp() {
+        let measure = measuring(Model::named("unit").unwrap());
+        let label = Label {
+            slot: "w1",
+            step: 1,
+            line: Some(7),
+            kind: "mutate",
+        };
+        super::gate_crossed(&measure, "table", "acquire");
+        super::gate_crossed(&measure, "table", "hold");
+        assert!(measure.waits.lock().unwrap().is_empty());
+        let ctx = super::SessionCtx::new(
+            0,
+            label,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+        super::SESSION.sync_scope(ctx, || {
+            super::gate_crossed(&measure, "coordinator_cas", "acquire");
+            super::gate_crossed(&measure, "coordinator_cas", "refused");
+            super::gate_crossed(&measure, "table", "acquire");
+            super::gate_crossed(&measure, "coordinator_cas", "hold");
+            super::gate_crossed(&measure, "table", "hold");
+            super::gate_crossed(&measure, "table", "release");
+        });
+        let gates: Vec<&'static str> = measure
+            .waits
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|w| w.gate)
+            .collect();
+        assert_eq!(gates, ["table"]);
     }
 
     #[test]
@@ -1376,6 +1609,7 @@ mod tests {
         std::sync::Arc::new(super::Measure {
             model,
             ledger: std::sync::Mutex::new(Vec::new()),
+            waits: std::sync::Mutex::new(Vec::new()),
             label: std::sync::Mutex::new(Label {
                 slot: "step",
                 step: 1,
@@ -1473,6 +1707,47 @@ mod tests {
         assert_eq!(lists, 4);
     }
 
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_listing_after_an_offset_costs_the_pages_it_returns() {
+        use futures::StreamExt as _;
+        use object_store::path::Path;
+        use object_store::{ObjectStore, ObjectStoreExt as _};
+        let base: std::sync::Arc<dyn ObjectStore> =
+            std::sync::Arc::new(object_store::memory::InMemory::new());
+        let keys = 2 * super::LIST_PAGE + 1;
+        for i in 0..keys {
+            base.put(&Path::from(format!("d/{i:04}")), vec![0u8; 1].into())
+                .await
+                .unwrap();
+        }
+        let measure = measuring(Model::named("unit").unwrap());
+        let store = crate::concurrent::gated(std::sync::Arc::new(super::MeasureStore {
+            inner: base,
+            measure: std::sync::Arc::clone(&measure),
+        }));
+        let lists = || {
+            let ledger = measure.ledger.lock().unwrap();
+            ledger.iter().filter(|r| r.verb == "list").count()
+        };
+        let dir = Path::from("d");
+        let key = |i: usize| Path::from(format!("d/{i:04}"));
+        let after_the_newest = store
+            .list_with_offset(Some(&dir), &key(keys - 1))
+            .count()
+            .await;
+        assert_eq!(
+            (after_the_newest, lists()),
+            (0, 1),
+            "no key follows the newest: the listing is its first page alone"
+        );
+        let after_the_first = store.list_with_offset(Some(&dir), &key(0)).count().await;
+        assert_eq!(
+            (after_the_first, lists()),
+            (2 * super::LIST_PAGE, 3),
+            "two full pages follow the first key: two requests more, and no third for an empty page"
+        );
+    }
+
     #[test]
     fn uuids_are_redacted_and_versions_kept() {
         assert_eq!(
@@ -1484,6 +1759,58 @@ mod tests {
             "t/_transactions/12-<uuid>.txn"
         );
         assert_eq!(redact("t/_versions/12.manifest"), "t/_versions/12.manifest");
+    }
+
+    /// Rust, not a case: no section of the case format reads the request log.
+    /// In each pair the object touched first has the later name, so a count
+    /// in the order of the names fails here.
+    #[test]
+    fn objects_of_one_redacted_name_are_numbered_in_the_order_first_touched() {
+        let first = "t/data/1a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9.lance";
+        let second = "t/data/0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9.lance";
+        let other_table = "u/data/2a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9.lance";
+        let lettered = "nodes/000000000000000b-000000000000006b/data/3a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9.lance";
+        let lettered_too = "nodes/000000000000000a-000000000000006a/data/4a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9.lance";
+        assert_eq!(
+            redact(lettered),
+            redact(lettered_too),
+            "a table directory with a hex letter in its first half is redacted too"
+        );
+        let mut log = vec![
+            read(first, None, 0),
+            read(second, Some("0-4"), 1),
+            read(first, Some("0-4"), 2),
+            read("t/_versions/12.manifest", None, 3),
+            read(other_table, None, 4),
+            read(second, None, 5),
+            read(lettered, None, 6),
+            read(lettered_too, None, 7),
+        ];
+        super::number_objects(&mut log);
+        let objects: Vec<Option<u64>> = log.iter().map(|request| request.object).collect();
+        assert_eq!(
+            objects,
+            [
+                Some(1),
+                Some(2),
+                Some(1),
+                None,
+                Some(1),
+                Some(2),
+                Some(1),
+                Some(2)
+            ],
+            "the objects of one redacted name count together, whichever table they are in, and a name with no uuid has no object to tell apart"
+        );
+        let shown = serde_json::to_value(&log[1]).unwrap();
+        assert_eq!(shown["path"], "t/data/<uuid>.lance");
+        assert_eq!(shown["object"], 2);
+        assert!(
+            serde_json::to_value(&log[3])
+                .unwrap()
+                .get("object")
+                .is_none()
+        );
     }
 
     /// A class is report output a case cannot assert.

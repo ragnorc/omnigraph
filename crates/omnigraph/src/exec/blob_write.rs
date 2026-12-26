@@ -1,4 +1,4 @@
-//! Blob cell writes (RFC 0033 Phase 3): replace one cell with managed bytes,
+//! Blob cell writes (ADR 0033): replace one cell with managed bytes,
 //! or clear it, on an existing node or edge addressed by exact id.
 //!
 //! A cell write is not a new writer kind. It stages the row's replacement
@@ -35,27 +35,6 @@ use crate::storage_layer::{PendingScanBudget, WriteBudget};
 enum BlobCellValue {
     Bytes(Bytes),
     Null,
-}
-
-/// The authority a write attempt captured that a re-prepared attempt must
-/// still see: the native branch incarnation and the accepted schema.
-#[derive(PartialEq, Eq)]
-struct AttemptIdentity {
-    branch_identifier: lance::dataset::refs::BranchIdentifier,
-    schema_ir_hash: String,
-    schema_identity_domain: String,
-    schema_identity_version: u32,
-}
-
-impl AttemptIdentity {
-    fn of(txn: &crate::db::WriteTxn) -> Self {
-        Self {
-            branch_identifier: txn.authority.branch_identifier.clone(),
-            schema_ir_hash: txn.authority.schema_ir_hash.clone(),
-            schema_identity_domain: txn.authority.schema_identity_domain.clone(),
-            schema_identity_version: txn.authority.schema_identity_version,
-        }
-    }
 }
 
 impl Session {
@@ -147,11 +126,9 @@ impl Session {
 }
 
 impl Omnigraph {
-    /// Re-prepare after a pre-effect read-set change, within the bound an
-    /// insert-only mutation uses. Unlike a predicate update, whose
-    /// read-modify-write plan would rebase, the stored value is the caller's,
-    /// so a fresh attempt is the same write. Each attempt re-reads the cell,
-    /// re-evaluates the precondition and re-carries the row's other cells.
+    /// Re-prepare after a pre-effect read-set change, as every writer does
+    /// (`db::reprepare`). Each attempt re-reads the cell, re-evaluates the
+    /// precondition and re-carries the row's other cells.
     #[allow(clippy::too_many_arguments)]
     async fn write_blob_cell(
         &self,
@@ -164,39 +141,30 @@ impl Omnigraph {
         history_release_bytes: HistoryReleaseBytes,
         write_budget: WriteBudget,
     ) -> Result<BlobWriteOutcome> {
-        const MAX_PRE_EFFECT_REPREPARES: usize = 32;
-
-        let mut first = None;
-        for attempt in 0..=MAX_PRE_EFFECT_REPREPARES {
-            match self
-                .write_blob_cell_attempt(
-                    requested,
-                    cell,
-                    value,
-                    precondition,
-                    actor_id,
-                    stage_write_concurrency,
-                    history_release_bytes,
-                    write_budget,
-                    &mut first,
-                )
-                .await
-            {
-                Err(error)
-                    if error.is_read_set_changed() && attempt < MAX_PRE_EFFECT_REPREPARES =>
-                {
-                    tracing::debug!(
-                        attempt = attempt + 1,
-                        branch = requested.unwrap_or("main"),
-                        "prepared Blob write authority changed before effects; repreparing"
-                    );
-                    crate::instrumentation::record_mutation_reprepare();
-                    self.refresh_coordinator_only().await?;
+        let mut reprepares =
+            crate::db::reprepare::PreEffectReprepares::begin(self, requested, "Blob write");
+        loop {
+            let first_attempt = reprepares.is_first();
+            let result = crate::db::write_queue::preparing(self.write_blob_cell_attempt(
+                requested,
+                cell,
+                value,
+                precondition,
+                actor_id,
+                stage_write_concurrency,
+                history_release_bytes,
+                write_budget,
+                first_attempt,
+                reprepares.attempt(),
+            ))
+            .await;
+            match result {
+                Err(error) if reprepares.may_prepare_again(&error) => {
+                    reprepares.prepare_again().await?;
                 }
                 result => return result,
             }
         }
-        unreachable!("bounded Blob write retry loop always returns")
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -210,9 +178,9 @@ impl Omnigraph {
         stage_write_concurrency: usize,
         history_release_bytes: HistoryReleaseBytes,
         write_budget: WriteBudget,
-        first: &mut Option<AttemptIdentity>,
+        first_attempt: bool,
+        attempt: &mut crate::db::reprepare::WriteAttempt,
     ) -> Result<BlobWriteOutcome> {
-        let first_attempt = first.is_none();
         let txn = self.open_write_txn(requested).await.map_err(|error| {
             if first_attempt {
                 error.before_effect()
@@ -220,18 +188,7 @@ impl Omnigraph {
                 error.without_pre_effect_evidence()
             }
         })?;
-        let identity = AttemptIdentity::of(&txn);
-        match first {
-            None => *first = Some(identity),
-            Some(first) if *first != identity => {
-                return Err(OmniError::manifest_conflict(format!(
-                    "branch '{}' changed incarnation or accepted schema while a Blob write \
-                     re-prepared; the write was not applied",
-                    requested.unwrap_or("main")
-                )));
-            }
-            Some(_) => {}
-        }
+        attempt.admit(&txn, true)?;
 
         let catalog = Arc::clone(&txn.catalog);
         let resolved = resolve_blob_cell(&catalog, cell)?;
@@ -272,18 +229,7 @@ impl Omnigraph {
         }
 
         let mut staging = MutationStaging::new(write_budget);
-        let (handle, _full_path, _table_branch) = open_table_for_mutation(
-            self,
-            &mut staging,
-            requested,
-            &resolved.table_key,
-            crate::db::MutationOpKind::Update,
-            Some(&txn),
-        )
-        .await?;
-        let base = handle.ok_or_else(|| {
-            OmniError::manifest_internal("a strict Blob write opened no table handle")
-        })?;
+        let base = open_table_for_mutation(self, &mut staging, &resolved.table_key, &txn).await?;
         let id_column = catalog.system_columns.id;
         let (base_row_id, base_cell) = locate_blob_cell(base.dataset(), id_column, cell)
             .await?
@@ -338,7 +284,7 @@ impl Omnigraph {
                 None,
                 Some(col(id_column).eq(lit(cell.id.clone()))),
                 Some(id_column),
-                &[cell.property.as_str()],
+                crate::storage_layer::PendingProjection::ReplaceBlobs(&[cell.property.as_str()]),
                 budget,
             )
             .await?;
@@ -384,6 +330,7 @@ impl Omnigraph {
                 actor_id,
                 stage_write_concurrency,
                 history_release_bytes,
+                attempt,
             )
             .await?;
         // The validator evidence comes from the exact detached version the pin

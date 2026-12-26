@@ -65,7 +65,7 @@ async fn incomplete_rank_fuse_row_tiebreak_refuses_replay_issue_659() {
     .collect::<Vec<_>>()
     .join("\n");
     db.load_jsonl(&edges, LoadMode::Append).await.unwrap();
-    db.ensure_indices().await.unwrap();
+    db.ensure_indices_as(None).await.unwrap();
     let query = r#"query selected_page() {
         match { $p: Person $p $e:(knows | likes) $q }
         return { $e.@type as edge_type, $e.@id as edge_id, $q.name as target }
@@ -305,7 +305,9 @@ async fn selected_cold_indexed_route_uses_persisted_members_without_building_csr
     )
     .await
     .unwrap();
-    db.optimize().await.unwrap();
+    db.optimize_as(None, omnigraph::db::OptimizeRequest::default())
+        .await
+        .unwrap();
     drop(db);
     let db = with_traversal(
         &session(Omnigraph::open(dir.path().to_str().unwrap()).await.unwrap()),
@@ -662,6 +664,47 @@ fn search_decisions(report: &impl serde::Serialize) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// The ids of the nodes whose every attempt both runs drained: an operator a
+/// consumer stopped early may have asked its rule fewer times.
+fn drained_by_both(first: &[Value], replay: &[Value]) -> Vec<Value> {
+    let drained = |row: &Value| {
+        row["attempts"]
+            .as_array()
+            .is_some_and(|attempts| attempts.iter().all(|attempt| attempt["drained"] == true))
+    };
+    first
+        .iter()
+        .zip(replay)
+        .filter(|(a, b)| drained(a) && drained(b))
+        .map(|(a, _)| a["id"].clone())
+        .collect()
+}
+
+/// The run-time choices of the nodes `ids` that a replay repeats: the bytes
+/// of a refused build follow what else the query held, and with `traversals`
+/// above one a traversal's readiness follows the one that builds the CSR.
+fn choices_of(report: &impl serde::Serialize, ids: &[Value], traversals: usize) -> Vec<Value> {
+    let of_a_traversal = |choice: &Value| {
+        choice["switch"]
+            .as_str()
+            .is_some_and(|place| place.starts_with("expand_"))
+    };
+    serde_json::to_value(report).unwrap()["switches"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|choice| ids.contains(&choice["id"]))
+        .filter(|choice| traversals <= 1 || !of_a_traversal(choice))
+        .cloned()
+        .map(|mut choice| {
+            if let Some(record) = choice.as_object_mut() {
+                record.remove("refused_bytes");
+            }
+            choice
+        })
+        .collect()
+}
+
 /// The rule a replay's trace is held to: `id`, `operator`, `status`, `rung`
 /// and `ran` repeat always; `actual_rows` repeats where both attempts were
 /// drained; `drained` itself is a scheduling fact and is not compared.
@@ -730,8 +773,24 @@ async fn replayed(db: &Session, source: &str, name: &str, params: &ParamMap) -> 
             .await
             .unwrap();
         assert_eq!(rows_of(&replay.result), result);
-        assert_same_trace(&rows, &report_rows(&replay.report));
+        assert_eq!(
+            replay.result.ranking(),
+            run.result.ranking(),
+            "the replayed plan reports the run's ranking"
+        );
+        let replayed = report_rows(&replay.report);
+        assert_same_trace(&rows, &replayed);
         assert_eq!(search_decisions(&replay.report), search);
+        let settled = drained_by_both(&rows, &replayed);
+        let traversals = rows
+            .iter()
+            .filter(|row| row["operator"] == "ExpandExec")
+            .count();
+        assert_eq!(
+            choices_of(&replay.report, &settled, traversals),
+            choices_of(&run.report, &settled, traversals),
+            "a replay repeats the run-time choices of the nodes both runs drained"
+        );
     }
     Replayed {
         result,
@@ -772,9 +831,9 @@ async fn a_hash_join_traversal_replays_with_its_switches() {
     );
 }
 
-/// Replay must correct assumed coverage even when the old plan chose indexed scans.
+/// A two-hop plan must carry the pinned facts used to choose its traversal.
 #[tokio::test]
-async fn legacy_two_hop_plan_corrects_assumed_coverage_before_execution() {
+async fn two_hop_plan_refuses_missing_or_assumed_coverage_before_execution() {
     let dir = tempfile::tempdir().unwrap();
     let db = docs(&dir).await;
     let query = r#"query two_hops() {
@@ -793,16 +852,9 @@ async fn legacy_two_hop_plan_corrects_assumed_coverage_before_execution() {
     let result = rows_of(&run.result);
     assert_eq!(result, vec![serde_json::json!({"b.slug":"d01"})]);
     let envelope = run.replay_envelope(query, "two_hops");
-    let mut plan = run.plan;
-    for id in plan.plan.post_order() {
-        if let Some(PhysicalNode::Expand { mode, policy, .. }) = plan.plan.node_mut(id) {
-            *mode = omnigraph_planner::ExpandMode::IndexedScan;
-            let omnigraph_planner::ExpandPolicy::Costed { inputs } = policy else {
-                panic!("automatic traversal must be costed")
-            };
-            inputs.coverage = omnigraph_planner::IndexCoverage::Indexed;
-        }
-    }
+    let replay = db.replay_bound_plan("main", &envelope).await.unwrap();
+    assert_eq!(rows_of(&replay.result), result);
+    let plan = run.plan;
     for legacy in [None, Some("legacy_assumed")] {
         let mut encoded = serde_json::to_value(&plan).unwrap();
         let mut changed = 0;
@@ -818,15 +870,15 @@ async fn legacy_two_hop_plan_corrects_assumed_coverage_before_execution() {
             }
         });
         assert_eq!(changed, 1);
-        let replay = db
+        let error = db
             .replay_bound_plan("main", &with_plan(&envelope, encoded))
             .await
-            .unwrap();
-        assert_eq!(rows_of(&replay.result), result);
+            .err()
+            .expect("retired coverage must not run");
+        let message = error.to_string();
         assert!(
-            sides(&report_rows(&replay.report))
-                .iter()
-                .any(|side| side == "csr")
+            message.contains(legacy.unwrap_or("coverage_provenance")),
+            "{message}"
         );
     }
 }
@@ -1351,6 +1403,127 @@ async fn a_fusion_replays() {
         probed[0], probed[1],
         "each arm records under its own scan: {search:#?}"
     );
+}
+
+/// A read reports the ranking its order names: the search function, whether
+/// the run's search was exhaustive, and every returned column holding the
+/// ranking's own score, including two columns that read one fused score and
+/// a `distinct` group key, while a column computed from a score is none. The
+/// fixture's vectors carry no index, so Lance scores every row and each
+/// `nearest` is exhaustive; the partitioned-index cases in `search.rs` own
+/// the inexact run. An inspected run, an ordinary run and a replay report
+/// one ranking alike.
+#[tokio::test]
+async fn a_read_reports_its_ranking() {
+    use omnigraph_compiler::result::{Ranking, SearchFunction};
+
+    const RANKED: &str = r#"
+query two_texts($a: String, $b: String) {
+    match { $d: Doc }
+    return {
+        $d.slug,
+        rrf(bm25($d.text, $a), bm25($d.text, $b)) as fused,
+        rrf(bm25($d.text, $a), bm25($d.text, $b)) as again
+    }
+    order { rrf(bm25($d.text, $a), bm25($d.text, $b)) }
+    limit 3
+}
+query closest($q: Vector(4)) {
+    match { $d: Doc }
+    return { $d.slug, nearest($d.embedding, $q) }
+    order { nearest($d.embedding, $q) }
+    limit 2
+}
+query distinct_scores($a: String) {
+    match { $d: Doc }
+    return distinct { $d.slug, bm25($d.text, $a) as relevance }
+    order { bm25($d.text, $a) }
+    limit 3
+}
+query computed_score($a: String) {
+    match { $d: Doc }
+    return { $d.slug, bm25($d.text, $a) as relevance, bm25($d.text, $a) > 0.0 as hit }
+    order { bm25($d.text, $a) }
+    limit 3
+}
+query unranked() {
+    match { $d: Doc }
+    return { $d.slug }
+    order { $d.slug }
+    limit 2
+}
+"#;
+    let ranking = |by, score_columns: &[&str]| {
+        Some(Ranking {
+            by,
+            exhaustive: true,
+            score_columns: score_columns.iter().map(ToString::to_string).collect(),
+        })
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = docs(&dir).await;
+    let vector = Literal::List(vec![Literal::Float(0.0); 4]);
+    let texts = ParamMap::from([
+        ("a".to_string(), Literal::String("needle".to_string())),
+        ("b".to_string(), Literal::String("3".to_string())),
+    ]);
+    let needle = ParamMap::from([("a".to_string(), Literal::String("needle".to_string()))]);
+    let closest = ParamMap::from([("q".to_string(), vector.clone())]);
+    let mixed = ParamMap::from([
+        ("t".to_string(), Literal::String("needle".to_string())),
+        ("q".to_string(), vector),
+    ]);
+    for (source, name, params, expected) in [
+        (
+            RANKED,
+            "two_texts",
+            &texts,
+            ranking(SearchFunction::Rrf, &["fused", "again"]),
+        ),
+        (
+            RANKED,
+            "closest",
+            &closest,
+            ranking(SearchFunction::Nearest, &["d._distance"]),
+        ),
+        (
+            DOC_QUERIES,
+            "fused",
+            &mixed,
+            ranking(SearchFunction::Rrf, &[]),
+        ),
+        (
+            RANKED,
+            "distinct_scores",
+            &needle,
+            ranking(SearchFunction::Bm25, &["relevance"]),
+        ),
+        // A column computed from a score is no score column; the score is.
+        (
+            RANKED,
+            "computed_score",
+            &needle,
+            ranking(SearchFunction::Bm25, &["relevance"]),
+        ),
+        (RANKED, "unranked", &ParamMap::new(), None),
+    ] {
+        let run = db
+            .query_inspected(ReadTarget::branch("main"), source, name, params)
+            .await
+            .unwrap();
+        assert_eq!(run.result.ranking(), expected.as_ref(), "{name}");
+        let ordinary = db
+            .query(ReadTarget::branch("main"), source, name, params)
+            .await
+            .unwrap();
+        assert_eq!(
+            ordinary.ranking(),
+            expected.as_ref(),
+            "{name}: the ordinary door"
+        );
+        replayed(&db, source, name, params).await;
+    }
 }
 
 /// A top-k whose output alone reads `text` replays with its `HydrateColumns`
@@ -2076,22 +2249,25 @@ async fn an_envelope_of_another_version_asks_for_the_query_again() {
     let saved: Value =
         serde_json::from_slice(&run.replay_envelope(PEOPLE_QUERIES, "liked")).unwrap();
     for field in ["replay_version", "rules_version", "semantics_version"] {
-        let mut altered = saved.clone();
-        altered[field] = serde_json::json!(saved[field].as_u64().unwrap() + 1);
-        let error = db
-            .replay_bound_plan(
-                ReadTarget::branch("main"),
-                &serde_json::to_vec(&altered).unwrap(),
-            )
-            .await
-            .err()
-            .unwrap_or_else(|| panic!("{field}: the replay must be refused"));
-        assert!(
-            matches!(&error, OmniError::Manifest(manifest)
-                if manifest.kind == omnigraph::error::ManifestErrorKind::Conflict)
-                && error.to_string().contains(field),
-            "{field}: {error}"
-        );
+        let version = saved[field].as_u64().unwrap();
+        for other in [version - 1, version + 1] {
+            let mut altered = saved.clone();
+            altered[field] = serde_json::json!(other);
+            let error = db
+                .replay_bound_plan(
+                    ReadTarget::branch("main"),
+                    &serde_json::to_vec(&altered).unwrap(),
+                )
+                .await
+                .err()
+                .unwrap_or_else(|| panic!("{field} {other}: the replay must be refused"));
+            assert!(
+                matches!(&error, OmniError::Manifest(manifest)
+                    if manifest.kind == omnigraph::error::ManifestErrorKind::Conflict)
+                    && error.to_string().contains(field),
+                "{field} {other}: {error}"
+            );
+        }
     }
 }
 
@@ -2123,7 +2299,7 @@ async fn a_replay_rechecks_recorded_full_text_coverage() {
     )
     .await
     .unwrap();
-    db.ensure_indices().await.unwrap();
+    db.ensure_indices_as(None).await.unwrap();
     db.load_jsonl(
         r#"{"type":"Doc","data":{"slug":"t1","text":"graph","year":2022}}
 {"type":"Doc","data":{"slug":"t2","text":"graph graph graph graph","year":1990}}"#,

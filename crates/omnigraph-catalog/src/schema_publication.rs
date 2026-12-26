@@ -1,12 +1,15 @@
 //! Read-only evidence from one immutable main manifest version.
 
+use std::sync::Arc;
+
 use lance::dataset::refs::BranchIdentifier;
+use lance::session::Session;
 use omnigraph_core::graph_commit_id::{commit_id_answers, is_valid_graph_commit_id};
 
 use crate::commit_graph::{GraphCommit, graph_commit_from_manifest_row};
 use crate::error::{OmniError, Result};
 use crate::instrumentation::{VersionResolution, open_dataset};
-use crate::state::{ManifestRows, read_manifest_rows_with_contract};
+use crate::state::ManifestRows;
 use crate::{GraphLineageRow, SchemaContractRow, manifest_uri};
 
 /// Publication evidence read from the commit's own immutable main manifest.
@@ -44,6 +47,25 @@ pub async fn read_schema_publication_candidate_at(
     original_id: Option<&str>,
     settlement_id: Option<&str>,
 ) -> Result<Option<SchemaPublicationCandidate>> {
+    read_schema_publication_candidate_with_session(
+        root_uri,
+        version,
+        original_id,
+        settlement_id,
+        &crate::lance_access::control_session(),
+    )
+    .await
+}
+
+/// Read retained evidence through the same control session as the graph
+/// handle. A bound destination can differ from the process configuration.
+pub async fn read_schema_publication_candidate_with_session(
+    root_uri: &str,
+    version: u64,
+    original_id: Option<&str>,
+    settlement_id: Option<&str>,
+    session: &Arc<Session>,
+) -> Result<Option<SchemaPublicationCandidate>> {
     if version == 0
         || original_id
             .into_iter()
@@ -55,15 +77,20 @@ pub async fn read_schema_publication_candidate_at(
             "schema publication lookup requires a positive version and distinct canonical commit IDs",
         ));
     }
-    let dataset = match open_dataset(
-        &manifest_uri(root_uri),
-        VersionResolution::At(version),
-        None,
-        crate::instrumentation::manifest_wrapper(),
-    )
-    .await
-    {
-        Ok(dataset) => dataset,
+    let uri = manifest_uri(root_uri);
+    let reader = crate::reader_seam::reader(root_uri, session);
+    let resolved = reader
+        .resolve_with(None, version, || {
+            open_dataset(
+                &uri,
+                VersionResolution::At(version),
+                Some(session),
+                crate::instrumentation::manifest_wrapper(),
+            )
+        })
+        .await;
+    let crate::reader_seam::Resolved { dataset, at } = match resolved {
+        Ok(resolved) => resolved,
         Err(OmniError::HistoricalVersionReclaimed { .. }) => return Ok(None),
         Err(error) => return Err(error),
     };
@@ -73,7 +100,7 @@ pub async fn read_schema_publication_candidate_at(
             "main schema publication lookup opened a named native branch",
         ));
     }
-    let (rows, contract) = read_manifest_rows_with_contract(&dataset).await?;
+    let (rows, contract) = reader.rows_with_contract(&dataset, at).await?;
     if rows.head.graph_branch.is_some() || rows.head.native_branch.is_some() {
         return Err(OmniError::manifest_internal(
             "schema publication evidence has no main contract/head binding",
@@ -141,9 +168,30 @@ pub async fn read_schema_publication_at(
     version: u64,
     expected_commit_id: &str,
 ) -> Result<Option<SchemaPublicationEvidence>> {
-    let Some(candidate) =
-        read_schema_publication_candidate_at(root_uri, version, Some(expected_commit_id), None)
-            .await?
+    read_schema_publication_with_session(
+        root_uri,
+        version,
+        expected_commit_id,
+        &crate::lance_access::control_session(),
+    )
+    .await
+}
+
+/// Resolve the original publication through the graph's captured storage.
+pub async fn read_schema_publication_with_session(
+    root_uri: &str,
+    version: u64,
+    expected_commit_id: &str,
+    session: &Arc<Session>,
+) -> Result<Option<SchemaPublicationEvidence>> {
+    let Some(candidate) = read_schema_publication_candidate_with_session(
+        root_uri,
+        version,
+        Some(expected_commit_id),
+        None,
+        session,
+    )
+    .await?
     else {
         return Ok(None);
     };

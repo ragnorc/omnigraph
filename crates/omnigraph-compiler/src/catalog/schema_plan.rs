@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
-use crate::schema::ast::{Annotation, Constraint};
+use crate::schema::ast::{Annotation, Cardinality, Constraint};
 use crate::types::PropType;
 
 use super::schema_ir::{
@@ -76,6 +76,27 @@ pub enum SchemaMigrationStep {
         /// The variants the desired schema adds (accepted-set order preserved
         /// for the untouched prefix; display/debug aid).
         added_values: Vec<String>,
+    },
+    /// Promote a nullable property to required (#721). Emitted only when the
+    /// desired type equals the accepted one except for nullability. Apply
+    /// refuses unless no committed row of the table holds a null in the
+    /// column; `property_name` is the DESIRED (post-rename) name.
+    RequireProperty {
+        type_kind: SchemaTypeKind,
+        type_name: String,
+        property_name: String,
+    },
+    /// Widen an edge type's `@card` range (#1403): the desired minimum is no
+    /// higher and the desired maximum no lower (or absent). `type_name` is the
+    /// DESIRED (post-rename) edge name. Metadata-only at apply time: every
+    /// stored edge count that met the accepted range meets the wider one, so
+    /// no table data is touched and every write validates against the new
+    /// range once the accepted catalog updates. A change that raises the
+    /// minimum or lowers the maximum still plans as `UnsupportedChange`.
+    RelaxCardinality {
+        type_name: String,
+        from: Cardinality,
+        to: Cardinality,
     },
     UpdateTypeMetadata {
         type_kind: SchemaTypeKind,
@@ -176,20 +197,10 @@ pub fn plan_schema_migration(
         .into());
     }
     validate_evolution_identity(accepted, desired)?;
-    let system_columns = accepted.system_columns();
-    if desired.system_columns() != system_columns {
-        return Err(crate::error::SchemaIdentityError::Resolution(format!(
-            "migration planning requires matching system column spellings (accepted {}, desired {}); \
-             the vintage never changes under evolution",
-            system_columns.id,
-            desired.system_columns().id
-        ))
-        .into());
-    }
     let mut steps = Vec::new();
     plan_interfaces(&accepted.interfaces, &desired.interfaces, &mut steps);
-    plan_nodes(&accepted.nodes, &desired.nodes, &mut steps, system_columns);
-    plan_edges(&accepted.edges, &desired.edges, &mut steps, system_columns);
+    plan_nodes(&accepted.nodes, &desired.nodes, &mut steps);
+    plan_edges(&accepted.nodes, &accepted.edges, &desired.edges, &mut steps);
 
     if steps.is_empty() && accepted != desired {
         steps.push(SchemaMigrationStep::UnsupportedChange {
@@ -399,12 +410,7 @@ fn plan_interfaces(
     }
 }
 
-fn plan_nodes(
-    accepted: &[NodeIR],
-    desired: &[NodeIR],
-    steps: &mut Vec<SchemaMigrationStep>,
-    system_columns: super::schema_ir::SystemColumns,
-) {
+fn plan_nodes(accepted: &[NodeIR], desired: &[NodeIR], steps: &mut Vec<SchemaMigrationStep>) {
     let accepted_by_id = accepted
         .iter()
         .map(|node| (node.type_id, node))
@@ -471,7 +477,6 @@ fn plan_nodes(
             &node.constraints,
             &dropped,
             steps,
-            system_columns,
         );
     }
 
@@ -490,23 +495,42 @@ fn plan_nodes(
 }
 
 fn plan_edges(
+    accepted_nodes: &[NodeIR],
     accepted: &[EdgeIR],
     desired: &[EdgeIR],
     steps: &mut Vec<SchemaMigrationStep>,
-    system_columns: super::schema_ir::SystemColumns,
 ) {
     let accepted_by_id = accepted
         .iter()
         .map(|edge| (edge.type_id, edge))
         .collect::<HashMap<_, _>>();
+    let accepted_node_ids = accepted_nodes
+        .iter()
+        .map(|node| node.type_id)
+        .collect::<HashSet<_>>();
     let mut consumed = HashSet::new();
 
     for edge in desired {
         let Some(existing) = accepted_by_id.get(&edge.type_id).copied() else {
-            steps.push(SchemaMigrationStep::AddType {
-                type_kind: SchemaTypeKind::Edge,
-                name: edge.name.clone(),
-            });
+            // A non-zero minimum counts every source node, and the nodes of
+            // an existing source type have none of the new edges. Like a
+            // required property, it needs a backfill, which apply cannot do.
+            if edge.cardinality.min > 0 && accepted_node_ids.contains(&edge.from_type.type_id) {
+                steps.push(SchemaMigrationStep::UnsupportedChange {
+                    entity: format!("edge:{}", edge.name),
+                    reason: format!(
+                        "adding edge '{}' with a @card minimum of {} from existing node type '{}' \
+                         requires a backfill and is not supported in schema migration v1",
+                        edge.name, edge.cardinality.min, edge.from_type.type_name
+                    ),
+                    code: Some(crate::lint::codes::OG_MF_107.code.to_string()),
+                });
+            } else {
+                steps.push(SchemaMigrationStep::AddType {
+                    type_kind: SchemaTypeKind::Edge,
+                    name: edge.name.clone(),
+                });
+            }
             continue;
         };
 
@@ -532,14 +556,23 @@ fn plan_edges(
             });
         }
         if existing.cardinality != edge.cardinality {
-            steps.push(SchemaMigrationStep::UnsupportedChange {
-                entity: format!("edge:{}", edge.name),
-                reason: format!(
-                    "changing cardinality on edge '{}' is not supported in schema migration v1",
-                    edge.name
-                ),
-                code: None,
-            });
+            if existing.cardinality.is_within(&edge.cardinality) {
+                steps.push(SchemaMigrationStep::RelaxCardinality {
+                    type_name: edge.name.clone(),
+                    from: existing.cardinality.clone(),
+                    to: edge.cardinality.clone(),
+                });
+            } else {
+                steps.push(SchemaMigrationStep::UnsupportedChange {
+                    entity: format!("edge:{}", edge.name),
+                    reason: format!(
+                        "tightening cardinality on edge '{}' from {} to {} needs a check of the \
+                         stored edge counts and is not supported in schema migration v1",
+                        edge.name, existing.cardinality, edge.cardinality
+                    ),
+                    code: None,
+                });
+            }
         }
 
         plan_type_metadata(
@@ -563,7 +596,6 @@ fn plan_edges(
             &edge.constraints,
             &dropped,
             steps,
-            system_columns,
         );
     }
 
@@ -638,6 +670,12 @@ fn plan_properties(
                 type_name: type_name.to_string(),
                 property_name: property.name.clone(),
                 added_values,
+            });
+        } else if nullability_tightening(&existing.prop_type, &property.prop_type) {
+            steps.push(SchemaMigrationStep::RequireProperty {
+                type_kind,
+                type_name: type_name.to_string(),
+                property_name: property.name.clone(),
             });
         } else if existing.prop_type != property.prop_type {
             steps.push(SchemaMigrationStep::UnsupportedChange {
@@ -807,6 +845,16 @@ fn plan_property_constraints(
                     steps.push(step);
                 }
             }
+            PropertyConstraintShape::Unique if matches!(type_kind, SchemaTypeKind::Node) => {
+                let step = SchemaMigrationStep::AddConstraint {
+                    type_kind,
+                    type_name: type_name.to_string(),
+                    constraint: Constraint::Unique(vec![property_name.to_string()]),
+                };
+                if !steps.contains(&step) {
+                    steps.push(step);
+                }
+            }
             PropertyConstraintShape::Key | PropertyConstraintShape::Unique => {
                 steps.push(SchemaMigrationStep::UnsupportedChange {
                     entity: entity.clone(),
@@ -834,7 +882,6 @@ fn plan_constraints(
     desired: &[ConstraintIR],
     dropped: &HashSet<StablePropertyId>,
     steps: &mut Vec<SchemaMigrationStep>,
-    system_columns: super::schema_ir::SystemColumns,
 ) {
     let desired_map = desired
         .iter()
@@ -874,7 +921,18 @@ fn plan_constraints(
                 let step = SchemaMigrationStep::AddConstraint {
                     type_kind,
                     type_name: type_name.to_string(),
-                    constraint: constraint_from_ir(&constraint, system_columns),
+                    constraint: constraint_from_ir(&constraint),
+                };
+                if !steps.contains(&step) {
+                    steps.push(step);
+                }
+            }
+            // #721: a node's @unique is checked against the stored rows at apply.
+            ConstraintIR::Unique { .. } if matches!(type_kind, SchemaTypeKind::Node) => {
+                let step = SchemaMigrationStep::AddConstraint {
+                    type_kind,
+                    type_name: type_name.to_string(),
+                    constraint: constraint_from_ir(&constraint),
                 };
                 if !steps.contains(&step) {
                     steps.push(step);
@@ -884,7 +942,7 @@ fn plan_constraints(
                 entity: format!("{}:{}", schema_type_kind_key(type_kind), type_name),
                 reason: format!(
                     "adding constraint '{}' to '{}' is not supported in schema migration v1",
-                    constraint_from_ir(&constraint, system_columns),
+                    constraint_from_ir(&constraint),
                     type_name
                 ),
                 code: None,
@@ -969,6 +1027,16 @@ fn plan_property_metadata(
             });
         }
     }
+}
+
+/// True when `desired` is `accepted` made required: same scalar, list shape
+/// and enum values, nullable before and not nullable after.
+fn nullability_tightening(accepted: &PropType, desired: &PropType) -> bool {
+    accepted.nullable
+        && !desired.nullable
+        && accepted.scalar == desired.scalar
+        && accepted.list == desired.list
+        && accepted.enum_values == desired.enum_values
 }
 
 /// `Some(added)` when `desired` is a PURE enum widening of `accepted`: both
@@ -1173,6 +1241,58 @@ node Ticket {
     }
 
     #[test]
+    fn plan_relaxes_edge_cardinality_in_place_and_refuses_tightening_issue_1403() {
+        let schema = |card: &str| {
+            format!(
+                "node Chunk {{\n    slug: String @key\n}}\n\
+                 node WebPage {{\n    slug: String @key\n}}\n\
+                 edge ChunkFromWebPage: Chunk -> WebPage @card({card})\n"
+            )
+        };
+        let card = |min: u32, max: Option<u32>| Cardinality { min, max };
+        for (from, to, relaxed) in [
+            ("1..1", "0..1", Some((card(1, Some(1)), card(0, Some(1))))),
+            ("0..1", "0..", Some((card(0, Some(1)), card(0, None)))),
+            ("1..2", "0..5", Some((card(1, Some(2)), card(0, Some(5))))),
+            ("0..1", "1..1", None),
+            ("0..", "0..1", None),
+            ("1..5", "0..3", None),
+        ] {
+            let accepted = ir(&schema(from));
+            let desired = evolve(&accepted, &schema(to));
+            let plan = plan_schema_migration(&accepted, &desired).unwrap();
+            match relaxed {
+                Some((from_card, to_card)) => {
+                    assert!(plan.supported, "{from} -> {to} must plan: {plan:?}");
+                    assert_eq!(
+                        plan.steps,
+                        vec![SchemaMigrationStep::RelaxCardinality {
+                            type_name: "ChunkFromWebPage".to_string(),
+                            from: from_card,
+                            to: to_card,
+                        }],
+                        "{from} -> {to}"
+                    );
+                }
+                None => {
+                    assert!(!plan.supported, "{from} -> {to} must not plan: {plan:?}");
+                    let expected = format!(
+                        "tightening cardinality on edge 'ChunkFromWebPage' from @card({from}) to @card({to})"
+                    );
+                    assert!(
+                        plan.steps.iter().any(|step| matches!(
+                            step,
+                            SchemaMigrationStep::UnsupportedChange { reason, .. }
+                                if reason.contains(&expected)
+                        )),
+                        "{from} -> {to}: {plan:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn plan_treats_pure_reorder_as_no_change() {
         // Enum values are sorted + deduped by the schema IR, so a reorder is
         // type-identical — no step at all, not even a widening.
@@ -1195,91 +1315,27 @@ node Ticket {
         );
     }
 
-    /// A legacy-vintage accepted IR, built the way `Omnigraph::init` builds
-    /// one: an empty accept stripped of `system-columns`, then resolved.
-    fn legacy_ir(source: &str) -> crate::catalog::schema_ir::SchemaIR {
-        let empty = compile_schema_shape(&parse_schema("").unwrap()).unwrap();
-        let accepted = crate::catalog::schema_ir::into_legacy_vintage(
-            initialize_schema_ir(
-                SchemaIdentityDomain::parse("01ARZ3NDEKTSV4RRFFQ69G5FAV").unwrap(),
-                &empty,
-            )
-            .unwrap()
-            .schema_ir,
-        );
-        evolve(&accepted, source)
-    }
-
-    const LEGACY_KEYED: &str = r#"
-node Person { name: String @key }
-edge Knows: Person -> Person {
-    @key(@src, @dst)
-}
-"#;
-
-    /// Legacy graphs keyed on main carry ir_version 4 and no names; evolution
-    /// re-stamps them 5 + `edge-keys`, and gaining or losing edge keys moves
-    /// 2 ↔ 5 within one vintage.
     #[test]
-    fn plan_evolves_legacy_graphs_across_the_feature_number() {
-        let mut accepted = legacy_ir(LEGACY_KEYED);
-        accepted.features.clear();
-        accepted.ir_version = crate::catalog::schema_ir::SCHEMA_IR_VERSION_EDGE_KEYS;
-        validate_schema_ir(&accepted).unwrap();
-        let desired = evolve(
-            &accepted,
+    fn plan_preserves_system_columns_when_adding_or_removing_a_keyed_edge() {
+        let source = "node Person { name: String @key }";
+        let unkeyed = ir(source);
+        let keyed = evolve(
+            &unkeyed,
             r#"
-node Person { name: String @key extra: String? }
+node Person { name: String @key }
 edge Knows: Person -> Person {
     @key(@src, @dst)
 }
 "#,
         );
-        assert_eq!(
-            desired.ir_version,
-            crate::catalog::schema_ir::SCHEMA_IR_VERSION_FEATURES
-        );
-        assert_eq!(desired.system_columns(), accepted.system_columns());
-        let plan = plan_schema_migration(&accepted, &desired).unwrap();
-        assert!(plan.supported, "{plan:?}");
-        assert!(plan.steps.iter().any(|step| matches!(
-            step,
-            AddProperty { property_name, .. } if property_name == "extra"
-        )));
-
-        let unkeyed = legacy_ir("node Person { name: String @key }\n");
-        assert_eq!(
-            unkeyed.ir_version,
-            crate::catalog::schema_ir::SCHEMA_IR_VERSION
-        );
-        let keyed = evolve(&unkeyed, LEGACY_KEYED);
-        assert_eq!(
-            keyed.ir_version,
-            crate::catalog::schema_ir::SCHEMA_IR_VERSION_FEATURES
-        );
         let gained = plan_schema_migration(&unkeyed, &keyed).unwrap();
         assert!(gained.supported, "{gained:?}");
-        let unkeyed_again = evolve(&keyed, "node Person { name: String @key }\n");
-        assert_eq!(
-            unkeyed_again.ir_version,
-            crate::catalog::schema_ir::SCHEMA_IR_VERSION
-        );
+        let unkeyed_again = evolve(&keyed, source);
         let lost = plan_schema_migration(&keyed, &unkeyed_again).unwrap();
         assert!(lost.supported, "{lost:?}");
-    }
-
-    #[test]
-    fn plan_refuses_a_vintage_change() {
-        let accepted = legacy_ir("node Person { name: String @key }\n");
-        let desired = ir("node Person { name: String @key }\n");
-        assert_ne!(desired.system_columns(), accepted.system_columns());
-        let error = plan_schema_migration(&accepted, &desired)
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("matching system column spellings"),
-            "{error}"
-        );
+        assert_eq!(keyed.ir_version, unkeyed.ir_version);
+        assert_eq!(unkeyed_again.ir_version, unkeyed.ir_version);
+        assert_eq!(unkeyed_again.features, unkeyed.features);
     }
 
     #[test]
@@ -1476,8 +1532,7 @@ node Account @rename_from("User") {
     #[test]
     fn plan_emits_drop_for_removed_nullable_property() {
         // Removing a property from the desired schema emits
-        // DropProperty (schema-lint v1 chassis commit #3,
-        // MR-694). The plan is `supported = true` — the apply path
+        // DropProperty. The plan is `supported = true` — the apply path
         // drops the column by a metadata-only commit. Verified at the
         // integration level by
         // `apply_schema_drops_a_nullable_property_and_preserves_prior_version`
@@ -1633,8 +1688,7 @@ node Person {
     #[test]
     fn plan_emits_drops_for_removed_node_and_edge_types() {
         // Removing a node type + the edge type that references it
-        // emits two DropType steps (chassis v1 commit #4,
-        // MR-694). The plan is `supported = true` — apply tombstones
+        // emits two DropType steps. The plan is `supported = true` — apply tombstones
         // both manifest entries. Time-travel reversibility is verified
         // at the integration level by
         // `apply_schema_drops_node_and_referencing_edge`
@@ -1716,6 +1770,60 @@ node Person {
                 if entity.contains("Person.age")
                     && code.as_deref() == Some(crate::lint::codes::OG_MF_103.code)
         )));
+    }
+
+    /// A new edge type with a non-zero `@card` minimum needs every node of its
+    /// source type to hold one, which existing nodes cannot: the plan refuses
+    /// it from an existing source type, and admits it without a minimum, from
+    /// a source type added in the same plan, or toward an existing type.
+    #[test]
+    fn plan_rejects_card_minimum_edge_from_existing_node_type() {
+        let accepted = ir(r#"
+node Person {
+    name: String @key
+}
+node Company {
+    name: String @key
+}
+"#);
+        let desired = evolve(
+            &accepted,
+            r#"
+node Person {
+    name: String @key
+}
+node Company {
+    name: String @key
+}
+edge WorksAt: Person -> Company @card(1..)
+"#,
+        );
+        let plan = plan_schema_migration(&accepted, &desired).unwrap();
+        assert!(!plan.supported);
+        assert_eq!(
+            plan.steps,
+            vec![UnsupportedChange {
+                entity: "edge:WorksAt".to_string(),
+                reason: "adding edge 'WorksAt' with a @card minimum of 1 from existing node type \
+                         'Person' requires a backfill and is not supported in schema migration v1"
+                    .to_string(),
+                code: Some(crate::lint::codes::OG_MF_107.code.to_string()),
+            }]
+        );
+
+        for admitted in [
+            "edge WorksAt: Person -> Company @card(0..1)",
+            "node Badge {\n    slug: String @key\n}\nedge HeldBy: Badge -> Person @card(1..1)",
+        ] {
+            let desired = evolve(
+                &accepted,
+                &format!(
+                    "node Person {{\n    name: String @key\n}}\nnode Company {{\n    name: String @key\n}}\n{admitted}\n"
+                ),
+            );
+            let plan = plan_schema_migration(&accepted, &desired).unwrap();
+            assert!(plan.supported, "{admitted}: {plan:?}");
+        }
     }
 
     #[test]

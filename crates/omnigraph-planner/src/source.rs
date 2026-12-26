@@ -5,13 +5,14 @@ use std::pin::Pin;
 use arrow_schema::SchemaRef;
 use omnigraph_compiler::SystemColumns;
 use omnigraph_compiler::ir::IRExpr;
-use omnigraph_compiler::settings::Traversal;
+use omnigraph_compiler::settings::{DecisionPin, Traversal};
 use omnigraph_compiler::types::Direction;
 use serde::{Deserialize, Serialize};
 
 use crate::error::PlanError;
 use crate::logical::{RuntimeInput, ScanAccess, ScanSpec};
 use crate::operation::TableRef;
+use crate::passes::PassId;
 use crate::physical::{DatasetPin, GatePolicy};
 
 /// The source's answer to `PlanSource::index_split`, awaited by the
@@ -139,6 +140,16 @@ impl IndexFact {
     }
 }
 
+/// Whether `column` has an index and every index keyed on it is a usable
+/// BTREE that covers every current fragment: a `column IN (...)` filter is
+/// then served by the index alone. The engine's run-time probe
+/// (`omnigraph_core::dataset_index::key_column_coverage`) applies this rule
+/// to the same metadata.
+pub fn btree_covers_column(facts: &[IndexFact], column: &str) -> bool {
+    let mut candidates = facts.iter().filter(|fact| fact.column == column).peekable();
+    candidates.peek().is_some() && candidates.all(|fact| fact.fully_covers_btree(column))
+}
+
 /// The proof the engine's candidate path captured for one interval: the
 /// child version is the parent's immediate successor under one
 /// row-set-preserving transaction, and these are the fragments it touched.
@@ -182,6 +193,13 @@ pub trait PlanSource {
     /// `type_key` names, beyond the `@key` columns `NodeTypeSpec::key` lists.
     fn is_unique_property(&self, _type_key: &str, _property: &str) -> bool {
         false
+    }
+
+    /// The distinct values `property` takes in the table `type_key` names,
+    /// when the source holds such a statistic; `None` prices an equality on
+    /// the property at `cost::EQUALITY_SELECTIVITY_DIVISOR`.
+    fn distinct_count(&self, _type_key: &str, _property: &str) -> Option<u64> {
+        None
     }
 
     /// The element count of the list the parameter `name` is bound to; `None`
@@ -246,6 +264,13 @@ pub trait PlanSource {
     /// every Expand's mode, `Auto` leaves it to the cost model.
     fn traversal(&self) -> Traversal {
         Traversal::Auto
+    }
+
+    /// The session's harness-only pin of one cost decision: which of
+    /// `choices` a case fixed for `pass` at `bindings`, taken in place of the
+    /// pass's rule. `None` leaves the decision to the rule.
+    fn pinned_choice(&self, _pass: PassId, _bindings: &[&str], _choices: &[&str]) -> Option<usize> {
+        None
     }
 
     /// The finite query-wide traversal allowance; present only for statements
@@ -358,6 +383,7 @@ pub struct MemorySource {
     expand_statistics: Vec<(String, Direction, ExpandStatistics)>,
     edge_datasets: HashMap<String, DatasetPin>,
     traversal: Option<Traversal>,
+    pins: Vec<DecisionPin>,
     traversal_work_limit: Option<u64>,
     ann_nprobes: Option<usize>,
     table_data_bytes: HashMap<String, u64>,
@@ -488,6 +514,16 @@ impl MemorySource {
         self
     }
 
+    /// Pin the decision of `pass` at `bindings` to `choice`.
+    pub fn with_pin(mut self, pass: PassId, bindings: &[&str], choice: &str) -> Self {
+        self.pins.push(DecisionPin {
+            pass: pass.name().to_string(),
+            bindings: bindings.iter().map(|binding| binding.to_string()).collect(),
+            choice: choice.to_string(),
+        });
+        self
+    }
+
     pub fn with_traversal_work_limit(mut self, limit: u64) -> Self {
         self.traversal_work_limit = Some(limit);
         self
@@ -580,6 +616,10 @@ impl PlanSource for MemorySource {
 
     fn traversal(&self) -> Traversal {
         self.traversal.unwrap_or(Traversal::Auto)
+    }
+
+    fn pinned_choice(&self, pass: PassId, bindings: &[&str], choices: &[&str]) -> Option<usize> {
+        DecisionPin::choice_among(&self.pins, pass.name(), bindings, choices)
     }
 
     fn traversal_work_limit(&self) -> Option<u64> {

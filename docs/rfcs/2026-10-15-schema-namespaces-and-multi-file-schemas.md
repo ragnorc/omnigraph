@@ -7,7 +7,7 @@ implementation: not-started
 authors:
   - ragnorc
 created: 2026-10-15
-updated: 2026-10-18
+updated: 2026-12-26
 discussion: https://github.com/ModernRelay/omnigraph/issues/838
 supersedes: []
 superseded_by: []
@@ -74,7 +74,7 @@ id.
 - **Names are flat.** The `.pg` grammar has
   `type_name = @{ ASCII_ALPHA_UPPER ~ (ASCII_ALPHANUMERIC | "_")* }`. The `.gq`
   rule is the same, plus the `@` prefix of the
-  [Engine catalogue](2026-10-16-engine-catalogue.md) types. Two templates that
+  [Engine catalogue](../adr/2026-10-16-engine-catalogue.md) types. Two templates that
   each declare `Event` or `OwnedBy` therefore cannot coexist. Edge names are
   also unique after case folding across the whole graph (`normalize_edge_name`
   in `catalog/mod.rs`).
@@ -204,11 +204,17 @@ namespace crm {
 node Note { body: String }               // the root namespace: today's schemas
 ```
 
-- **Paths.** A namespace path is one or more lowercase segments
-  `[a-z][a-z0-9_]*` joined by `::`, as in `namespace acme::crm { … }`. The path
-  is flat: `acme::crm` is one namespace, and `acme` gains nothing from it. A
-  segment may not be one of the `.gq` reserved words (`and`, `or`, `not`, `is`,
-  `null`, `in`).
+- **Paths.** One local namespace has exactly one segment matching
+  `[a-z][a-z0-9_]*`. A segment cannot be a reserved query word.
+- **Graph qualification.** The outermost slot of `graph::namespace::Type`
+  is reserved for a future graph selector, as proposed in
+  [GQ 3](https://github.com/ModernRelay/omnigraph/pull/1316). Today
+  `crm::Contact` always names the local namespace, even if a graph is
+  called `crm`. A future graph selector must leave this meaning intact,
+  including for root types. Refuse `namespace acme::crm`, `use acme::crm;`
+  and `acme::crm::Contact` before lookup. The same limit applies to
+  edges, quoted names, rename hints, imports and wire selectors. No graph
+  lookup, remote read or permission follows from a name.
 - **Blocks.**
   - Blocks do not nest.
   - Blocks with the same path merge, across files too.
@@ -246,10 +252,11 @@ use crm;
 
 query open_deals() {
   match {
-    $d: Deal
-    $d ownedBy $c
+    $d: Deal,
+    $c: Contact,
+    $p: core::Project,
+    $d ownedBy $c,
     $c worksOn $p
-    $p: core::Project
   }
   return { $d.title, $c.email, $p.slug }
 }
@@ -258,14 +265,9 @@ query open_deals() {
 - **`use` lines.** They come at the top of a query text and apply to every query
   in it. A stored query's payload is its whole file, so the lines are stored
   with it.
-- **`use` is not a reserved word.**
-  - It is recognized only in the leading-statement position where `set …;`
-    lines already sit (`query_file` in `query.pest`), before the first query
-    declaration.
-  - It does not join the reserved words that edge, property and alias names
-    exclude (`and`, `or`, `not`, `is`, `null`, `in`). An edge named `Use`, a
-    property `use` and an alias `as use` therefore keep working, and no
-    existing query text changes meaning.
+- **`use` is positional.** Recognize it before the first query
+  declaration. An edge named `Use`, a property `use` and a GQ 3 alias
+  `as $use` keep their ordinary meanings.
 - **Name resolution.**
   - A qualified name resolves exactly.
   - An unqualified name must match exactly one type among the root namespace and
@@ -273,20 +275,14 @@ query open_deals() {
     candidates; none is unknown.
   - There is no search order, no session-level default and no environment
     setting.
-- **Where every form applies.** Bindings (`$c: crm::Contact`), traversals
-  (`$d crm::ownedBy $c`, alternations, undirected and bound edges), `insert`,
-  `update`, `delete` and `load csv … into node:crm::Contact` all take qualified
-  names.
-- **Telling a binding from an edge.** The parser decides by the case of the
-  final segment, as it decides by the case of the whole name today.
-- **Edges named by reserved words.** Today such an edge is written as a string,
-  `$i "in" $b` (`query.pest`).
-  - The string may hold a qualified name: `$i "crm::in" $b`.
-  - The bare form `$i crm::in $b` is accepted too. After `::` the final segment
-    is never read as a reserved word, because the `::` already marks a name.
-  - Namespace segments themselves are never reserved words (see Paths).
+- **Where every form applies.** Each position that takes a type or edge
+  name accepts the same qualification, including bindings (`$c: crm::Contact`),
+  traversals (`$d crm::ownedBy $c`), mutation targets and load selectors.
+  A binding keeps its colon. In an edge position, read the qualifier
+  before resolving the edge name under the ordinary case-folding rules.
+  Quoting an edge such as `"crm::in"` does not bypass qualification.
 - **Engine catalogue types.** The built-in types of the
-  [Engine catalogue](2026-10-16-engine-catalogue.md) (`@Operator`, `@Setting`
+  [Engine catalogue](../adr/2026-10-16-engine-catalogue.md) (`@Operator`, `@Setting`
   and the rest) keep their `@` spelling and belong to no namespace. A qualified
   name never carries `@`, so `crm::@Operator` is a syntax error, and `use` never
   affects how an `@` name resolves.
@@ -320,8 +316,6 @@ query open_deals() {
   - The GQT `expect shape` type-name check (`crates/omnigraph-gqt-core/src/shape.rs`).
   - The GQT load-plan table keys, whose `type_name` check accepts only letters,
     digits and `_` (`crates/omnigraph-gqt-core/src/load_plan.rs`).
-  - Under [Integer node identity](https://github.com/ModernRelay/omnigraph/pull/884),
-    the `Type:number` handle parser, which must split at the last `:`.
 - **Policy.**
   - A namespace confers no permission, as `implements` confers none under
     Polymorphic types. Otherwise a `schema_apply` holder could widen an
@@ -483,33 +477,25 @@ resolves within one active module and never searches others.
 The rule here goes one step stricter. A name either resolves to exactly one
 declaration among the root and the `use`d namespaces, or it is an error.
 
-The compiler resolves every name to its canonical name. The IR carries that
-canonical name (`IROp::NodeScan { type_name }`,
-`IROp::Expand { src_type, dst_type }`), and the planner and engine find tables
-by it (`node:{type_name}`), not by `StableTypeId`. Four existing mechanisms keep
-that safe, and the fifth arrives with Polymorphic types:
-1. **One snapshot per query** (invariant 3), so the name lookup and the catalog
-   agree for the whole run.
-2. **Stored queries are type-checked again** at `cluster plan`
-   (`validate_query_source`), at apply and at server load, so a schema change
-   that breaks one is caught before it serves.
-3. **The resolver gives an exact `(kind, name)` match priority over a hint**
-   (`resolve` in `catalog/schema_ir.rs`). One apply therefore cannot release a
-   name and reuse it with the same kind: `node Beta @rename_from("Alpha")` plus
-   a new `node Alpha` is refused as "consumed by more than one desired
-   declaration".
-4. **The exactly-one rule above.**
-5. **Registry pinning** by kind and `StableTypeId`, which
-   [Polymorphic types](https://github.com/ModernRelay/omnigraph/pull/884)
-   adds for stored queries.
+Resolve each reference once against the query snapshot. Qualified names
+select declarations. A supported rename preserves identity. A drop followed
+by an add creates a different identity, even with the same spelling.
 
-A later schema change can produce a loud plan-time error, but not a silent
-rebinding of a stored query. Carrying ids in the query IR would change the
-planner and engine as well as the compiler; it is outside this RFC.
-[Issue #1079](https://github.com/ModernRelay/omnigraph/issues/1079) tracks it,
-as phase 0 of Polymorphic types. Namespaces do not depend on it, but it makes a
-move cheaper: derived state keyed by id, such as the graph-index topology
-cache, no longer rebuilds after a rename.
+Exactly one match is necessary but insufficient for stored text. Suppose a
+query imports `crm` and resolves `Contact` in the root. Removing that
+declaration and adding an unrelated `crm::Contact` would still leave one
+match. Recompiling alone would silently change the query. Before enabling
+imports for stored queries, persist and recheck the resolved kind and stable
+identity of every dependency, including traversals, nested reads and write
+targets. Refuse a changed identity, missing name or ambiguity before the new
+contract can serve. A rename that still resolves to the same identity must
+also preserve the result contract. Fresh ad hoc text resolves afresh.
+
+The catalog already rejects two desired declarations consuming one accepted
+identity in a single apply. That check cannot protect a query across separate
+applies. Reuse the dependency checks proposed in
+[Polymorphic types](https://github.com/ModernRelay/omnigraph/pull/884).
+File composition needs neither these checks nor a new query grammar.
 
 **Files and namespaces stay independent.** Protobuf made packages independent of
 files and the ecosystem pushed them back together with lint (Buf
@@ -526,78 +512,32 @@ longer be the files' bytes.
 
 ### Interaction with polymorphic types
 
-[Polymorphic types](https://github.com/ModernRelay/omnigraph/pull/884) (draft)
-makes interfaces and inline unions bindable, traversable and usable as edge
-endpoints. The two RFCs are independent; neither requires the other to ship.
-Where they meet, this is how they compose.
+[Polymorphic types](https://github.com/ModernRelay/omnigraph/pull/884)
+proposes abstract reads first. Neither proposal requires the other's
+storage changes.
 
-- **One rule for type references.** Every place that RFC accepts a type name
-  takes a qualified one, resolved by the rules above:
-  - edge endpoints and unions (`edge HeldBy: Holding -> crm::Contact | hr::Employee`);
-  - `implements` lists and interface inheritance
-    (`namespace crm { interface Party implements core::Entity { … } }`);
-  - abstract bindings and unions in queries (`$x: core::Entity`, `$x: crm::Contact | Note`);
-  - type tests (`$x is crm::Contact`);
-  - typed endpoints (`to: crm::Contact($id)`);
-  - edge alternations (`(crm::ownedBy | hr::ownedBy)`).
-
-  In a union, each member resolves on its own. The grammar has one
-  `qualified_type_name = (segment "::")* type_name` rule that both RFCs use, so
-  they never grow two spellings. The name avoids `type_ref`, which both grammars
-  already use for property and parameter types.
-- **Interfaces span namespaces.** An interface's member set is its concrete
-  implementors in any namespace. `$x: core::Named` reads `crm::Contact` and
-  `hr::Employee` alike. Namespaces never filter membership; a query narrows
-  with type tests or a union.
-- **Moves keep ids; names change.**
-  - Moving a type is a rename, so it keeps its `StableTypeId`, the type half of
-    every packed endpoint under the integer identity format that RFC builds on.
-    No edge row changes.
-  - `$x.@type`, `$e.@src_type` and `$e.@dst_type` return the new qualified
-    name, while `$x.@type_id` stays the same. Clients that cache or route by
-    type should key on `@type_id`, as that RFC advises.
-  - A move also respells integer-identity handles. The `@id` of every unkeyed
-    node and every edge of the moved type, and `@src` and `@dst` where they
-    render an unkeyed endpoint, change from `Note:10` to `crm::Note:10`, and
-    the old spelling is not an alias. A client that keeps handles re-reads
-    them after a move.
-  - Ordering ties break on the packed reference, not on the name, so a move
-    does not reorder results.
-- **Interface moves wait for interface renames.** Moving an existing
-  interface into a namespace needs interface `@rename_from`, which that RFC
-  adds. New interfaces may be declared in namespaces from the start.
-- **Registry pinning covers re-resolution.** That RFC records, for each stored
-  query, the kind and `StableTypeId` of every type and edge name it resolves
-  (bindings, traversal edges, type tests, typed endpoints, and mutation and
-  load targets), and refuses when one later resolves to a different kind or
-  id. Its migration table refuses reusing a released name in one apply only
-  as a different kind, so a same-kind re-add, such as moving `OwnedBy` into
-  `crm` and adding a new root `OwnedBy`, is caught by pinning alone. Together
-  with the exactly-one-match rule:
-  - A move keeps every stored query that still resolves the name, for example
-    through `use crm;`, because the id is unchanged.
-  - A query that named the old unqualified `Contact` without `use crm;` fails
-    to typecheck at plan time.
-  - A new root `Contact` added in the same apply makes `use crm;` queries
-    ambiguous, and registry pinning refuses queries whose `Contact` would now
-    bind a different id.
-
-  No path changes a stored query's meaning silently. Ad-hoc query text is
-  resolved again on every run, so the same-kind re-add above retargets it;
-  only stored queries are protected.
-- **Released names.** That RFC refuses reusing a name released by a rename or
-  drop as a different kind in the same apply. A move into a namespace releases
-  the root name, so the same rule applies to it.
-- **Catalog route.** The structured route that RFC adds lists canonical names
-  next to each `type_id`. A shell groups types by namespace by splitting on the
-  last `::`; the route needs no namespace object, because namespaces have none.
-- **Change-feed filters.** That RFC accepts an interface name as a feed or
-  export filter, expands it per commit, and refuses with
-  `ChangeScopeMembershipChanged` when membership changes. A namespace filter
-  (`type=crm::*`) would reuse that mechanism unchanged. It is left as an
-  unresolved question here.
-- **Policy.** Visibility stays per concrete type for both. Neither
-  `implements` nor a namespace grants or removes it (see Wire and tools).
+- Use `qualified_type_name = (segment "::")? type_name` wherever a type
+  is legal. Resolve each union member independently. This covers
+  `implements core::Named`, `$x: crm::Contact | hr::Employee`, the test
+  `$x is crm::Contact` and narrowing with `$x: crm::Contact`. Only the
+  narrowing changes the properties available on the binding.
+- Namespace membership grants no visibility and does not constrain
+  interface membership. A query over `core::Named` can read implementors
+  from several namespaces subject to policy.
+- Inspect the concrete type on a bound node. A supported move changes
+  `$x.@type` to its new canonical name. It preserves `$x.@type_id` and
+  reference order by numeric type ID and row ID. A sort on the displayed
+  name can change. A bare row ID cannot identify an abstract result.
+- A later polymorphic edge declaration may name qualified members.
+  Bind the concrete node for an endpoint write. For bulk input, qualify
+  the concrete type alongside the existing address. The initial read
+  stage grants neither operation. A rename by itself changes no endpoint
+  data. The separate endpoint proposal requires a backfilled stable type
+  ID on every retained row when an end widens.
+- Defer interface moves until interface renames are supported. Check
+  stored queries against the same dependency contract as concrete reads,
+  including declared bounds and results. Do not infer a new catalog
+  route, change-feed filter or storage format from namespace syntax.
 
 ### Lance
 
@@ -605,7 +545,7 @@ Type names never reach Lance:
 - Data paths are id-derived (`table_path_for_identity` in
   `crates/omnigraph-catalog/src/lib.rs`).
 - Lance field names are property names plus system columns.
-- Index names default to `{column}_idx` (OmniGraph passes `name: None`).
+- Index names default to `{column}_idx` (Omnigraph passes `name: None`).
 
 Namespaces are type-level, so no Lance schema, file or index changes, and
 property names keep refusing `.`.
@@ -619,7 +559,7 @@ Using it for type namespaces would derive storage locations from names, against
 invariant 6. It would also put a second catalog beside `__manifest`, which the
 deny-list rejects. Its plausible fit is graph discovery across a cluster, as a
 derived read-only view, which belongs to the cross-graph reference work, not to
-this RFC. OmniGraph keeps using `lance-namespace` only for its request models,
+this RFC. Omnigraph keeps using `lance-namespace` only for its request models,
 with a one-component id.
 
 ## Invariants
@@ -716,7 +656,7 @@ Tests extend the existing owners in [testing](../dev/testing.md):
   - `schema_ir` tests: the `namespaces` feature, byte-identical IR without it,
     and a move into a namespace producing `RenameType`.
   - Query parser and typecheck tests: `use`, ambiguity, unknown namespaces, and
-    the binding/edge choice by final segment.
+    qualified bindings, traversals and reserved graph slots.
 - **Cluster.**
   - Config tests that mirror the `QueriesDecl` tests: directory, list, symlink
     and `..` refusal, caps, an empty directory, a file named twice, sorted
@@ -732,9 +672,12 @@ Tests extend the existing owners in [testing](../dev/testing.md):
   - A probable move without `@rename_from` is refused with its code, while an
     ordinary populated drop plans as it does today.
   - `.gqt` cases under `crates/omnigraph-gqt/cases/` for the ambiguity,
-    unknown-namespace and reserved-segment errors.
+    unknown-namespace and reserved-segment errors. Pair a valid local name
+    with rejected graph-qualified declarations, imports, edge names and
+    selectors. Exercise a stored query whose single match changes identity
+    across two applies and a supported move preserving that identity.
   - A regression row proving that a property named `namespace` or `use`, an
-    edge `Use` and the alias `as use` keep parsing. All four work today.
+    edge `Use` and the alias `as $use` keep parsing under GQ 3.
 - **CLI.**
   - `--schema <dir>` for every command that takes a schema.
   - Errors with `file:line`.
@@ -783,13 +726,17 @@ Tests extend the existing owners in [testing](../dev/testing.md):
   both recurse together?
 - **Bulk moves.** Are per-type `@rename_from` hints enough, or is a block-level
   form wanted, such as Terraform's `moved` blocks?
-- **Case of namespace segments.** Lowercase keeps the binding/edge choice
+- **Case of namespace segments.** Lowercase keeps namespace recognition
   trivial. Is that too strict for organizations' naming?
 - **Namespace filters.** Should change-feed and export filters accept
-  `crm::*`, reusing the per-commit expansion and membership refusal that
-  Polymorphic types defines for interface filters?
+  `crm::*`? How should they handle membership changes between commits?
 
 ## Decision log
+
+2026-12-26: reserve the outermost qualifier for a graph. Local namespaces
+have one segment. Align the query examples and dependency checks with
+GQ 3 and the revised polymorphism draft. This supersedes the typed endpoint
+constructors and integer handles discussed in earlier entries.
 
 2026-10-15: drafted from a code investigation at `fe69c039` covering:
 - the compiler grammar, parser, catalog, SchemaIR identity and schema plan;

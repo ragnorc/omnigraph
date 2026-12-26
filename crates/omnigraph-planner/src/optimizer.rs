@@ -14,18 +14,23 @@ use omnigraph_compiler::traversal::{EDGE_TYPE_COLUMN, EdgeSelection};
 use omnigraph_compiler::types::Direction;
 
 use crate::cost::{
-    AccessPath, AntiJoinStrategy, CoverageProvenance, ExpandCostInputs, ExpandMode, ExpandPolicy,
-    HASH_JOIN_POOL_DIVISOR, HASH_JOIN_RATIO, HYDRATE_ROW_RATIO, IndexCoverage,
-    SOURCE_PARTITION_BYTES, ValidateAccess, ValidateCostInputs, chain_rows, choose_access_path,
-    choose_anti_join_strategy, choose_expand_mode, choose_validate_access, direction_probe_factor,
-    estimate_rows, executed_hops, hydrate_chunk_bytes, scan_row_estimate,
+    AccessCostInputs, AccessPath, AntiJoinStrategy, CSR_BUILD_FACTOR, CoverageProvenance,
+    EndpointProbe, EstimateRecord, Estimator, ExpandCostInputs, ExpandMode, ExpandPolicy,
+    HASH_JOIN_POOL_DIVISOR, HASH_JOIN_RATIO, HYDRATE_ROW_RATIO, IndexCoverage, Materialization,
+    ValidateAccess, ValidateCostInputs, ValidateIndexCoverage, ValidateRemoval, access_path_margin,
+    chain_rows, choose_access_path, choose_anti_join_strategy, choose_expand_mode,
+    choose_validate_access, coverage_validate_access, direction_probe_factor, estimate_rows,
+    executed_hops, expand_mode_margin, hydrate_chunk_bytes, materialization_margin, scan_estimate,
+    scan_row_estimate,
 };
+use crate::decision::CostDecision;
 use crate::error::{PlanError, SET_TRAVERSAL_WORK_LIMIT};
 use crate::key_set::{KeySetTree, key_set_tree};
 use crate::logical::{
-    ColumnRef, ConsultedImage, CsvSourceSpec, EDGE_TYPE_MEMBER, FragmentWriteSpec, GqFilter,
-    IDENTITY_MEMBER, KeyJoinKind, LOGICAL_ID, LogicalId, LogicalNode, LogicalPlan, Predicate,
-    RuntimeFilterKind, RuntimeFilterSpec, ScanSpec, SearchArm, ValidateSpec, tiebreak_text,
+    ColumnRef, ConsultedImage, CsvSourceSpec, DeltaSourceSpec, EDGE_TYPE_MEMBER, FragmentWriteSpec,
+    GqFilter, IDENTITY_MEMBER, KeyJoinKind, LOGICAL_ID, LogicalId, LogicalNode, LogicalPlan,
+    Predicate, RuntimeFilterKind, RuntimeFilterSpec, ScanSpec, SearchArm, ValidateSpec,
+    tiebreak_text,
 };
 use crate::lower::ContainsJoinFields;
 use crate::operation::{Operation, Side};
@@ -35,7 +40,7 @@ use crate::physical::{
     Assumptions, Eligibility, EmptyEligible, Estimate, Hop, HydratedBinding, HydratedColumn,
     NearestPolicy, NodeId, OrderKey, OverfetchRung, PhysicalNode, PhysicalPlan, Prefilter,
     Properties, RankArm, RankKind, RankScope, RankedAccess, ScanInput, StatisticSource,
-    TextContains,
+    TextContains, outer_scan_of,
 };
 use crate::source::{FullTextCoverage, NodeTypeSpec, PlanSource, SideId};
 use crate::validate::subset::{Role, Rule, Tracer};
@@ -67,6 +72,9 @@ pub struct Bounds {
     pub load_workers_max: u32,
     /// The bound every staged write input of a load is checked against.
     pub load_write_max_bytes: u64,
+    /// The source bytes one parse partition of a load owns,
+    /// `cost::SOURCE_PARTITION_BYTES` unless a test pins a smaller slice.
+    pub source_partition_bytes: u64,
 }
 
 pub const PASS_RESOLVE: &str = PassId::Resolve.name();
@@ -88,6 +96,8 @@ pub struct Optimized {
     pub physical: PhysicalPlan,
     pub fired: Vec<&'static str>,
     pub statistics: Vec<StatisticSource>,
+    /// One record per decision a cost rule made.
+    pub decisions: Vec<CostDecision>,
 }
 
 /// Stage 1, pass 1. Build the logical plan an operation means and compute
@@ -168,8 +178,72 @@ pub fn resolve(op: &Operation, source: &dyn PlanSource) -> Result<LogicalPlan, P
             tables,
             source_bytes,
         } => resolve_load(&mut plan, ir, tables, *source_bytes, source)?,
+        Operation::Write { ir, tables, .. } => resolve_write(&mut plan, ir, tables, source)?,
     }
     Ok(plan)
+}
+
+/// The IR's checks as logical specs: the consulted image at the version
+/// `tables` pins, no access yet.
+fn validate_specs(
+    checks: &[omnigraph_compiler::ir::LoadCheck],
+    tables: &[Side],
+) -> Vec<ValidateSpec> {
+    checks
+        .iter()
+        .map(|check| ValidateSpec {
+            check: check.check.clone(),
+            consults: check.consults.as_ref().map(|table| ConsultedImage {
+                table: table.clone(),
+                version: side_version(tables, table),
+            }),
+            access: None,
+            probe: None,
+        })
+        .collect()
+}
+
+fn side_version(tables: &[Side], type_key: &str) -> Option<u64> {
+    tables
+        .iter()
+        .find(|side| side.table.type_key == type_key)
+        .map(|side| side.version)
+}
+
+/// Stage 1, pass 1 for a write's table: the staged delta as the leaf and one
+/// `Validate` carrying the IR's checks in its order at the root; the
+/// executor writes, so no node follows.
+fn resolve_write(
+    plan: &mut LogicalPlan,
+    ir: &omnigraph_compiler::ir::WriteTableIR,
+    tables: &[Side],
+    source: &dyn PlanSource,
+) -> Result<(), PlanError> {
+    let target = ir.target.table_key();
+    let schema = source.schema(SideId::Child)?;
+    let delta = plan.add(
+        LogicalNode::DeltaSource {
+            spec: Box::new(DeltaSourceSpec {
+                table: target.clone(),
+                version: side_version(tables, &target),
+                rows: ir.rows,
+                delta: ir.delta,
+                deletes: ir.deletes,
+            }),
+        },
+        schema.clone(),
+    );
+    let validated = plan.add(
+        LogicalNode::Validate {
+            input: delta,
+            table: target,
+            checks: validate_specs(&ir.checks, tables),
+            replaced: ir.delta.replaces(),
+        },
+        schema,
+    );
+    plan.set_root(validated);
+    Ok(())
 }
 
 /// Stage 1, pass 1 for a load: the source leaf, one `Validate` carrying the
@@ -183,12 +257,6 @@ fn resolve_load(
     source: &dyn PlanSource,
 ) -> Result<(), PlanError> {
     let target = ir.target.table_key();
-    let version_of = |type_key: &str| {
-        tables
-            .iter()
-            .find(|side| side.table.type_key == type_key)
-            .map(|side| side.version)
-    };
     let schema = source.schema(SideId::Child)?;
     let source_node = plan.add(
         LogicalNode::CsvSource {
@@ -200,28 +268,17 @@ fn resolve_load(
                 header: ir.header,
                 columns: ir.columns.clone(),
                 table: target.clone(),
-                version: version_of(&target),
+                version: side_version(tables, &target),
             }),
         },
         schema.clone(),
     );
-    let checks = ir
-        .checks
-        .iter()
-        .map(|check| ValidateSpec {
-            check: check.check.clone(),
-            consults: check.consults.as_ref().map(|table| ConsultedImage {
-                table: table.clone(),
-                version: version_of(table),
-            }),
-            access: None,
-        })
-        .collect();
     let validated = plan.add(
         LogicalNode::Validate {
             input: source_node,
             table: target.clone(),
-            checks,
+            checks: validate_specs(&ir.checks, tables),
+            replaced: ir.mode == LoadStmtMode::Overwrite,
         },
         schema,
     );
@@ -230,7 +287,7 @@ fn resolve_load(
             input: validated,
             spec: Box::new(FragmentWriteSpec {
                 table: target.clone(),
-                version: version_of(&target),
+                version: side_version(tables, &target),
                 mode: ir.mode,
             }),
         },
@@ -257,7 +314,8 @@ pub fn write_count_schema() -> SchemaRef {
 /// `match_text` in any filter (correlated blocks included), and `bm25` in the
 /// leading order key or either arm of an `rrf()` there. Planning checks each
 /// one's coverage (`require_full_text_indexes`) and acceptance requires the
-/// plan to record it.
+/// plan to record it. Block-local bindings stay within their lexical scope;
+/// nested blocks inherit their parent's bindings, never a sibling's locals.
 pub fn full_text_targets(ir: &QueryIR) -> Vec<(String, String)> {
     fn bindings(ops: &[IROp], out: &mut HashMap<String, String>) {
         for op in ops {
@@ -274,12 +332,11 @@ pub fn full_text_targets(ir: &QueryIR) -> Vec<(String, String)> {
                 } => {
                     out.insert(dst_var.clone(), dst_type.clone());
                 }
-                IROp::AntiJoin { inner, .. } => bindings(inner, out),
-                IROp::Filter(_) => {}
+                IROp::AntiJoin { .. } | IROp::Filter(_) => {}
             }
         }
     }
-    fn calls(expr: &IRExpr, out: &mut Vec<(String, String)>) {
+    fn calls(expr: &IRExpr, types: &HashMap<String, String>, out: &mut Vec<(String, String)>) {
         match expr {
             IRExpr::Search { field, .. }
             | IRExpr::Fuzzy { field, .. }
@@ -289,22 +346,27 @@ pub fn full_text_targets(ir: &QueryIR) -> Vec<(String, String)> {
                     variable, property, ..
                 } = field.as_ref()
                 {
-                    out.push((variable.clone(), property.clone()));
+                    if let Some(type_name) = types.get(variable) {
+                        let target = (type_name.clone(), property.clone());
+                        if !out.contains(&target) {
+                            out.push(target);
+                        }
+                    }
                 }
             }
             IRExpr::Rrf {
                 primary, secondary, ..
             } => {
-                calls(primary, out);
-                calls(secondary, out);
+                calls(primary, types, out);
+                calls(secondary, types, out);
             }
             IRExpr::Binary { left, right, .. } => {
-                calls(left, out);
-                calls(right, out);
+                calls(left, types, out);
+                calls(right, types, out);
             }
             IRExpr::Not(inner, _)
             | IRExpr::Cast { expr: inner, .. }
-            | IRExpr::IsNull { expr: inner, .. } => calls(inner, out),
+            | IRExpr::IsNull { expr: inner, .. } => calls(inner, types, out),
             IRExpr::PropAccess { .. }
             | IRExpr::Nearest { .. }
             | IRExpr::Variable(..)
@@ -314,34 +376,33 @@ pub fn full_text_targets(ir: &QueryIR) -> Vec<(String, String)> {
             | IRExpr::AliasRef(..) => {}
         }
     }
-    fn filter_calls(ops: &[IROp], out: &mut Vec<(String, String)>) {
+    fn filter_calls(
+        ops: &[IROp],
+        types: &HashMap<String, String>,
+        out: &mut Vec<(String, String)>,
+    ) {
         for op in ops {
             match op {
                 IROp::NodeScan { filters, .. }
                 | IROp::Expand {
                     dst_filters: filters,
                     ..
-                } => filters.iter().for_each(|filter| calls(filter, out)),
-                IROp::Filter(filter) => calls(filter, out),
-                IROp::AntiJoin { inner, .. } => filter_calls(inner, out),
+                } => filters.iter().for_each(|filter| calls(filter, types, out)),
+                IROp::Filter(filter) => calls(filter, types, out),
+                IROp::AntiJoin { inner, .. } => {
+                    let mut inner_types = types.clone();
+                    bindings(inner, &mut inner_types);
+                    filter_calls(inner, &inner_types, out);
+                }
             }
         }
     }
     let mut types = HashMap::new();
     bindings(&ir.pipeline, &mut types);
-    let mut variables = Vec::new();
-    filter_calls(&ir.pipeline, &mut variables);
+    let mut targets = Vec::new();
+    filter_calls(&ir.pipeline, &types, &mut targets);
     if let Some(leading) = ir.order_by.first() {
-        calls(&leading.expr, &mut variables);
-    }
-    let mut targets: Vec<(String, String)> = Vec::new();
-    for (variable, property) in variables {
-        if let Some(type_name) = types.get(&variable) {
-            let target = (type_name.clone(), property);
-            if !targets.contains(&target) {
-                targets.push(target);
-            }
-        }
+        calls(&leading.expr, &types, &mut targets);
     }
     targets
 }
@@ -842,7 +903,7 @@ pub(crate) fn rank_score(binding: &str, kind: RankKind) -> IRExpr {
 }
 
 /// The fused score a `RankFuse` appends under its primary arm's binding,
-/// the key the query's `Sort` leads with (RFC 0047 §Total order).
+/// the key the query's `Sort` leads with (ADR 0047 §Total order).
 fn fused_score(binding: &str) -> IRExpr {
     IRExpr::PropAccess {
         variable: binding.to_string(),
@@ -977,7 +1038,7 @@ fn with_group_keys(
 }
 
 /// A key the type checker bound to a `return` item (T42, RFC
-/// 2026-09-24-shared-expression-model, "Order key binding") as the `AliasRef`
+/// 2026-09-24-shared-expression-model) as the `AliasRef`
 /// of that item's column; ungrouped property keys keep their source column.
 pub(crate) fn bind_order_key(key: &IRExpr, return_exprs: &[IRProjection], grouped: bool) -> IRExpr {
     if matches!(key, IRExpr::AliasRef(_, _))
@@ -1518,6 +1579,9 @@ pub(crate) fn physical_plan_with(
         source,
         bounds,
         key_sets: &key_sets,
+        estimator: Estimator::new(plan, source),
+        estimates: HashMap::new(),
+        outer_rows: None,
         physical: PhysicalPlan::new(),
         late_materialization: false,
         join_algorithm: false,
@@ -1526,6 +1590,7 @@ pub(crate) fn physical_plan_with(
         anti_join_strategy: false,
         csr_cached: false,
         decisions: Vec::new(),
+        records: Vec::new(),
         ranking: None,
         limit: None,
         tracer: std::mem::take(tracer),
@@ -1541,11 +1606,21 @@ pub(crate) fn physical_plan_with(
         access_path,
         anti_join_strategy,
         mut decisions,
+        mut records,
+        estimates,
         ..
     } = lowering;
     physical.set_root(root);
-    let late_query =
-        query && materialize_returns_late(&mut physical, plan, source, &mut decisions, tracer)?;
+    let late_query = query
+        && materialize_returns_late(
+            &mut physical,
+            plan,
+            source,
+            &mut decisions,
+            &mut records,
+            tracer,
+        )?;
+    settle_block_fallbacks(&mut physical);
     let contains_join = physical
         .live()
         .any(|(_, node)| matches!(node, PhysicalNode::ContainsJoin { .. }));
@@ -1570,7 +1645,12 @@ pub(crate) fn physical_plan_with(
         }
     }
     let mut statistics = decisions;
-    statistics.extend(derive_properties(&mut physical, source, bounds)?);
+    statistics.extend(derive_properties(
+        &mut physical,
+        source,
+        bounds,
+        &estimates,
+    )?);
     let after = physical
         .properties(physical.root())
         .map(|properties| properties.schema.clone())
@@ -1582,6 +1662,7 @@ pub(crate) fn physical_plan_with(
         physical,
         fired,
         statistics,
+        decisions: records,
     })
 }
 
@@ -2374,10 +2455,12 @@ fn node_reads(node: &LogicalNode) -> Vec<ColumnRef> {
             target: _,
         }
         | LogicalNode::CsvSource { spec: _ }
+        | LogicalNode::DeltaSource { spec: _ }
         | LogicalNode::Validate {
             input: _,
             table: _,
             checks: _,
+            replaced: _,
         }
         | LogicalNode::FragmentWrite { input: _, spec: _ } => {}
     }
@@ -2399,6 +2482,43 @@ fn predicate_reads(predicate: &Predicate, out: &mut Vec<ColumnRef>) {
     }
 }
 
+/// A block declares its `id_lookup` fallback when it is lowered, before a search
+/// order or late materialization changes the scan beneath it; a fallback whose
+/// scan `outer_scan_of` no longer admits comes off, and the block reads the scan.
+fn settle_block_fallbacks(physical: &mut PhysicalPlan) {
+    let stale: Vec<NodeId> = physical
+        .live()
+        .filter_map(|(id, node)| match node {
+            PhysicalNode::AntiJoin {
+                input,
+                outer_var,
+                fallback: Some(_),
+                ..
+            } if outer_scan_of(physical, *input, outer_var).is_none() => Some(id),
+            _ => None,
+        })
+        .collect();
+    for id in stale {
+        if let Some(PhysicalNode::AntiJoin { fallback, .. }) = physical.node_mut(id) {
+            *fallback = None;
+        }
+    }
+}
+
+/// The choice the session pins for the decision of `pass` at `bindings`, among
+/// `choices`. Asking takes it: the plan's assumptions list the pin from then on.
+fn pinned<C: Copy, const N: usize>(
+    source: &dyn PlanSource,
+    pass: PassId,
+    bindings: &[&str],
+    choices: [C; N],
+    word: fn(C) -> &'static str,
+) -> Option<C> {
+    let words = choices.map(word);
+    let taken = source.pinned_choice(pass, bindings, &words)?;
+    choices.get(taken).copied()
+}
+
 /// Pass 6: a return column only the output reads leaves its binding's scan
 /// (row address instead) for a `HydrateColumns` above the root `Limit` when
 /// the scan estimates over `HYDRATE_ROW_RATIO` rows per kept row; a fusion's two arms together.
@@ -2407,6 +2527,7 @@ fn materialize_returns_late(
     logical: &LogicalPlan,
     source: &dyn PlanSource,
     decisions: &mut Vec<StatisticSource>,
+    records: &mut Vec<CostDecision>,
     tracer: &mut Tracer,
 ) -> Result<bool, PlanError> {
     let root = physical.root();
@@ -2501,9 +2622,6 @@ fn materialize_returns_late(
         }
     }
 
-    let threshold = u64::try_from(limit)
-        .unwrap_or(u64::MAX)
-        .saturating_mul(HYDRATE_ROW_RATIO);
     let mut bindings = Vec::new();
     let mut rewrites: Vec<(NodeId, Vec<String>)> = Vec::new();
     for (binding, columns) in candidates {
@@ -2573,16 +2691,39 @@ fn materialize_returns_late(
         if columns.is_empty() {
             continue;
         }
-        let rows = scan_row_estimate(spec, source);
-        decisions.push(StatisticSource {
-            statistic: format!("hydrate_rows({binding})"),
-            value: format!(
-                "{} rows, limit {limit}, ratio {HYDRATE_ROW_RATIO}",
-                rows.map_or_else(|| "unknown".to_string(), |rows| rows.to_string())
-            ),
-            origin: "manifest row count, at most one row under a key equality".to_string(),
-        });
-        if rows.is_some_and(|rows| rows <= threshold) {
+        let chosen = match pinned(
+            source,
+            PassId::LateMaterialization,
+            &[binding.as_str()],
+            [Materialization::Early, Materialization::Late],
+            Materialization::word,
+        ) {
+            Some(chosen) => chosen,
+            None => {
+                let rows = scan_row_estimate(spec, source);
+                decisions.push(StatisticSource {
+                    statistic: format!("hydrate_rows({binding})"),
+                    value: format!(
+                        "{} rows, limit {limit}, ratio {HYDRATE_ROW_RATIO}",
+                        rows.map_or_else(|| "unknown".to_string(), |rows| rows.to_string())
+                    ),
+                    origin: "manifest row count, at most one row per bound value of a key or unique property, one in the distinct count or 100 per bound value of any other".to_string(),
+                });
+                let margin = materialization_margin(rows, limit);
+                let chosen = margin.chosen();
+                records.push(CostDecision::LateMaterialization {
+                    rows_of: scan,
+                    binding: binding.clone(),
+                    chosen,
+                    rows,
+                    limit,
+                    hydrate_row_ratio: HYDRATE_ROW_RATIO,
+                    margin,
+                });
+                chosen
+            }
+        };
+        if chosen == Materialization::Early {
             continue;
         }
         let mut read: Vec<String> = projection
@@ -2720,6 +2861,18 @@ struct Lowering<'a> {
     /// plan's arena. A tree's own ids overlap these, so a tree must hold no
     /// `AntiJoin` to look up while it is lowered (checked at the swap).
     key_sets: &'a HashMap<LogicalId, KeySetTree>,
+    /// The one row estimator of the arena `lower` reads: every decision's
+    /// number and every record explain prints come from it. Swapped with
+    /// `logical` while a key-set tree is lowered.
+    estimator: Estimator<'a>,
+    /// The record of the logical node each physical node was lowered from,
+    /// taken from the estimator that costed it: the plan's own, or a key-set
+    /// tree's while that tree is lowered.
+    estimates: HashMap<NodeId, EstimateRecord>,
+    /// The estimated rows of the input of the correlated block whose inner
+    /// tree is being lowered, which that tree's records are made under
+    /// (`Estimator::record_under`); `None` outside one.
+    outer_rows: Option<u64>,
     physical: PhysicalPlan,
     late_materialization: bool,
     join_algorithm: bool,
@@ -2734,6 +2887,8 @@ struct Lowering<'a> {
     /// it for free. Lowering order is execution order (inputs first).
     csr_cached: bool,
     decisions: Vec<StatisticSource>,
+    /// One record per decision a cost rule made.
+    records: Vec<CostDecision>,
     /// The ranking lowered below the node being lowered, if any.
     ranking: Option<Ranking>,
     /// The `limit` above the node being lowered: the fetch of the score sort.
@@ -2851,7 +3006,6 @@ impl Lowering<'_> {
         }
     }
 
-    /// The one scan of `binding` under `root`.
     fn ranked_scan(&self, root: NodeId, binding: &str) -> Result<NodeId, PlanError> {
         let scans: Vec<NodeId> = self
             .physical
@@ -2871,6 +3025,28 @@ impl Lowering<'_> {
             )));
         };
         Ok(scan)
+    }
+
+    /// The filtered table scan a traversal destination `dst` is read from, a
+    /// `HashJoin` build side with a pushed filter; `None` when the far side
+    /// is unfiltered (narrows nothing) or an id lookup (cannot run first).
+    fn far_scan(&self, dst: &str) -> Option<NodeId> {
+        self.physical.live().find_map(|(_, node)| match node {
+            PhysicalNode::HashJoin { build, binding, .. } if binding == dst => {
+                match self.physical.node(*build) {
+                    Some(PhysicalNode::Scan {
+                        source: ScanInput::Table,
+                        spec,
+                        ranked: None,
+                        ..
+                    }) if spec.binding.as_deref() == Some(dst) && spec.filter.is_some() => {
+                        Some(*build)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
     }
 
     /// The pre-pass the top-level nodes `top` admit for `binding` (scanned by
@@ -2931,8 +3107,10 @@ impl Lowering<'_> {
                 }
                 Some(PhysicalNode::Expand {
                     src,
+                    dst,
                     edges,
                     min_hops,
+                    max_hops,
                     ..
                 }) if src == binding && *min_hops > 0 => {
                     let Some(member) = edges.named() else {
@@ -2940,9 +3118,11 @@ impl Lowering<'_> {
                             "an unbudgeted prefilter contains an edge selection".to_string(),
                         ));
                     };
+                    let single_hop = *min_hops == 1 && max_hops.unwrap_or(1) == 1;
                     hops.push(Hop {
                         edge_type: member.edge_type.clone(),
                         direction: member.direction,
+                        far: single_hop.then(|| self.far_scan(dst)).flatten(),
                     });
                 }
                 _ => {}
@@ -3061,7 +3241,7 @@ impl Lowering<'_> {
             })
     }
 
-    /// The `Sort` a query's return runs under (RFC 0047 §One total order): the
+    /// The `Sort` a query's return runs under (ADR 0047 §One total order): the
     /// ranking's score keys then the user's; over an aggregate, or a `distinct`
     /// return with or without a ranking, the user's keys then every group key.
     fn sort_keys(&self, input: NodeId, order_by: &[IROrdering]) -> Option<Vec<IROrdering>> {
@@ -3099,7 +3279,18 @@ impl Lowering<'_> {
         Some(keys)
     }
 
+    /// Lower `id` and keep the current estimator's record for it, made under
+    /// `outer_rows`, on the physical node it became: a key-set tree's nodes take
+    /// the tree estimator's records, never the plan's, whose ids they overlap.
     fn lower(&mut self, id: LogicalId) -> Result<NodeId, PlanError> {
+        let lowered = self.lower_node(id)?;
+        if let Some(record) = self.estimator.record_under(id, self.outer_rows) {
+            self.estimates.insert(lowered, record.clone());
+        }
+        Ok(lowered)
+    }
+
+    fn lower_node(&mut self, id: LogicalId) -> Result<NodeId, PlanError> {
         let logical = self.logical;
         let node = logical
             .node(id)
@@ -3123,8 +3314,24 @@ impl Lowering<'_> {
                     self.tracer.record(&[Role::Scan], Rule::Lower, &[]);
                     return Ok(self.physical.add(scan(ScanInput::Table)));
                 };
-                let access = self.access_path(*input, spec)?;
+                let (access, decided) = self.access_path(*input, spec)?;
                 let probe = self.lower(*input)?;
+                if let Some(inputs) = decided {
+                    self.records.push(CostDecision::AccessPath {
+                        rows_of: probe,
+                        binding: spec.binding.clone(),
+                        table: spec.table.type_key.clone(),
+                        chosen: access,
+                        inputs,
+                        hash_join_ratio: HASH_JOIN_RATIO,
+                        margin: access_path_margin(
+                            inputs.input_rows,
+                            inputs.table_rows,
+                            inputs.build_bytes,
+                            inputs.build_bytes_budget,
+                        ),
+                    });
+                }
                 match access {
                     AccessPath::IdLookup => Ok(self
                         .physical
@@ -3136,6 +3343,9 @@ impl Lowering<'_> {
                             )
                         })?;
                         let build = self.physical.add(scan(ScanInput::Table));
+                        if let Some((rows, rule)) = scan_estimate(spec, self.source) {
+                            self.estimates.insert(build, EstimateRecord { rows, rule });
+                        }
                         Ok(self.physical.add(PhysicalNode::HashJoin {
                             probe,
                             build,
@@ -3236,8 +3446,27 @@ impl Lowering<'_> {
                 ..
             } => {
                 let lowered = self.lower(*input)?;
-                let (mode, frontier_estimate, policy) =
-                    self.expand_mode(*input, edges, src_type, *min_hops, *max_hops)?;
+                let (mode, frontier_estimate, policy) = self.expand_mode(
+                    *input,
+                    [src.as_str(), dst.as_str()],
+                    edges,
+                    src_type,
+                    *min_hops,
+                    *max_hops,
+                )?;
+                if let (ExpandPolicy::Costed { inputs }, Some(member)) = (&policy, edges.named()) {
+                    self.records.push(CostDecision::ExpandMode {
+                        rows_of: lowered,
+                        src: src.clone(),
+                        dst: dst.clone(),
+                        edge_type: member.edge_type.clone(),
+                        direction: member.direction.into(),
+                        chosen: mode,
+                        inputs: inputs.clone(),
+                        csr_build_factor: CSR_BUILD_FACTOR,
+                        margin: expand_mode_margin(inputs),
+                    });
+                }
                 let versions = edges
                     .members()
                     .iter()
@@ -3290,16 +3519,26 @@ impl Lowering<'_> {
                             )));
                         }
                         let logical = std::mem::replace(&mut self.logical, &tree.plan);
+                        let estimator = std::mem::replace(
+                            &mut self.estimator,
+                            Estimator::new(&tree.plan, self.source),
+                        );
                         let lowered = self.lower(tree.root);
                         self.logical = logical;
+                        self.estimator = estimator;
                         lowered?
                     }
                     _ => {
-                        let lowered = self.lower(*inner)?;
+                        let block_rows = self.estimator.rows_under(*input, self.outer_rows);
+                        let outer_rows = std::mem::replace(&mut self.outer_rows, block_rows);
+                        let lowered = self.lower(*inner);
+                        self.outer_rows = outer_rows;
+                        let lowered = lowered?;
                         self.csr_cached = true;
                         lowered
                     }
                 };
+                let fallback = self.exists_lookup_fallback(lowered, outer_var, predicate, strategy);
                 Ok(self.physical.add(PhysicalNode::AntiJoin {
                     input: lowered,
                     inner: inner_lowered,
@@ -3307,6 +3546,7 @@ impl Lowering<'_> {
                     predicate: predicate.clone(),
                     aggregate: crate::plan_block_aggregate(&predicate.left)?,
                     strategy,
+                    fallback,
                 }))
             }
             LogicalNode::OuterReference { outer_var } => {
@@ -3383,6 +3623,26 @@ impl Lowering<'_> {
                     policy: None,
                 };
                 let (score, scan) = self.rank(lowered, binding, access)?;
+                let top = top_level(&self.physical, lowered);
+                let expanded_from = top.iter().any(|id| {
+                    matches!(self.physical.node(*id), Some(PhysicalNode::Expand { src, .. }) if src == binding)
+                });
+                if expanded_from {
+                    let prefilter = self.prefilter(
+                        &top,
+                        binding,
+                        scan,
+                        vec![scan],
+                        EmptyEligible::ProvenEmpty,
+                    )?;
+                    if let Some(PhysicalNode::Scan {
+                        ranked: Some(ranked),
+                        ..
+                    }) = self.physical.node_mut(scan)
+                    {
+                        ranked.prefilter = Some(prefilter);
+                    }
+                }
                 if let Some(PhysicalNode::Scan {
                     ranked: Some(ranked),
                     ..
@@ -3633,7 +3893,8 @@ impl Lowering<'_> {
             }
             LogicalNode::CsvSource { spec } => {
                 let max_workers = self.bounds.load_workers_max.max(1);
-                let partitions_by_size = spec.source_bytes.div_ceil(SOURCE_PARTITION_BYTES).max(1);
+                let partition_bytes = self.bounds.source_partition_bytes.max(1);
+                let partitions_by_size = spec.source_bytes.div_ceil(partition_bytes).max(1);
                 let max_partitions =
                     u32::try_from(partitions_by_size.min(u64::from(max_workers))).unwrap_or(1);
                 Ok(self.physical.add(PhysicalNode::CsvSource {
@@ -3642,24 +3903,76 @@ impl Lowering<'_> {
                     max_workers,
                 }))
             }
+            LogicalNode::DeltaSource { spec } => Ok(self
+                .physical
+                .add(PhysicalNode::DeltaSource { spec: spec.clone() })),
             LogicalNode::Validate {
                 input,
                 table,
                 checks,
+                replaced,
             } => {
-                let estimated_rows = estimate_rows(self.logical, *input, self.source);
+                let estimated_rows = self.estimator.rows(*input);
                 let lowered = self.lower(*input)?;
-                let checks = checks
+                let overwrite = *replaced;
+                let target_rows = table
+                    .strip_prefix("node:")
+                    .and_then(|name| self.source.node_type(name).ok())
+                    .and_then(|node| node.row_count);
+                let empty_target = overwrite && target_rows == Some(0);
+                let mut checks: Vec<ValidateSpec> = checks
                     .iter()
+                    .filter(|spec| {
+                        !(empty_target
+                            && matches!(
+                                spec.check,
+                                omnigraph_compiler::ir::ValidateCheck::RetainedEdges { .. }
+                            ))
+                    })
                     .map(|spec| ValidateSpec {
-                        access: Some(self.validate_access(spec, estimated_rows)),
+                        access: Some(self.validate_access(spec, estimated_rows, overwrite)),
                         ..spec.clone()
                     })
                     .collect();
+                let probe = self.endpoint_probe(table, &checks);
+                for spec in &mut checks {
+                    if matches!(
+                        spec.check,
+                        omnigraph_compiler::ir::ValidateCheck::EdgeRi { .. }
+                    ) {
+                        spec.probe = probe;
+                    }
+                }
+                let retained_edge_checks = checks
+                    .iter()
+                    .filter(|spec| {
+                        matches!(
+                            spec.check,
+                            omnigraph_compiler::ir::ValidateCheck::RetainedEdges { .. }
+                        )
+                    })
+                    .count();
+                let removal = if overwrite && retained_edge_checks > 0 {
+                    ValidateRemoval::Scan
+                } else {
+                    ValidateRemoval::None
+                };
+                self.decisions.push(StatisticSource {
+                    statistic: "validate_removal".to_string(),
+                    value: removal.as_str().to_string(),
+                    origin: serde_json::json!({
+                        "table": table,
+                        "overwrite": overwrite,
+                        "target_rows": target_rows,
+                        "retained_edge_checks": retained_edge_checks,
+                    })
+                    .to_string(),
+                });
                 Ok(self.physical.add(PhysicalNode::Validate {
                     input: lowered,
                     table: table.clone(),
                     checks,
+                    removal,
                     max_workers: self.bounds.load_workers_max.max(1),
                 }))
             }
@@ -3675,20 +3988,74 @@ impl Lowering<'_> {
         }
     }
 
+    /// Where the `edge_ri` checks probe: `Swept` when every one reads its
+    /// set whole over a one-integer `@key` node type, `Judged` otherwise,
+    /// `None` when the load plans no endpoint check.
+    fn endpoint_probe(&mut self, table: &str, checks: &[ValidateSpec]) -> Option<EndpointProbe> {
+        let endpoints: Vec<(&str, Option<ValidateAccess>)> = checks
+            .iter()
+            .filter_map(|spec| match &spec.check {
+                omnigraph_compiler::ir::ValidateCheck::EdgeRi { node_type, .. } => {
+                    Some((node_type.as_str(), spec.access))
+                }
+                _ => None,
+            })
+            .collect();
+        if endpoints.is_empty() {
+            return None;
+        }
+        let integer_key = |node_type: &str| {
+            self.source.node_type(node_type).ok().is_some_and(|node| {
+                let [key] = node.key.as_slice() else {
+                    return false;
+                };
+                node.schema.field_with_name(key).is_ok_and(|field| {
+                    matches!(
+                        field.data_type(),
+                        DataType::Int32 | DataType::Int64 | DataType::UInt32
+                    )
+                })
+            })
+        };
+        let swept = endpoints.iter().all(|(node_type, access)| {
+            *access == Some(ValidateAccess::Scan) && integer_key(node_type)
+        });
+        let probe = if swept {
+            EndpointProbe::Swept
+        } else {
+            EndpointProbe::Judged
+        };
+        self.decisions.push(StatisticSource {
+            statistic: "endpoint_probe".to_string(),
+            value: probe.as_str().to_string(),
+            origin: serde_json::json!({
+                "table": table,
+                "endpoints": endpoints
+                    .iter()
+                    .map(|(node_type, access)| serde_json::json!({
+                        "node_type": node_type,
+                        "access": access.map(ValidateAccess::as_str),
+                        "integer_key": integer_key(node_type),
+                    }))
+                    .collect::<Vec<_>>(),
+            })
+            .to_string(),
+        });
+        Some(probe)
+    }
+
     /// Pass 9 costs the committed lookup from the accepted node count and
-    /// index metadata. Append and merge retain their executor's Probe path.
+    /// index metadata when an overwrite replaces the table. Other load modes
+    /// keep it, so their lookups probe only under full index coverage.
     fn validate_access(
         &mut self,
         spec: &ValidateSpec,
         estimated_rows: Option<u64>,
+        overwrite: bool,
     ) -> ValidateAccess {
         let Some(image) = &spec.consults else {
             return ValidateAccess::Delta;
         };
-        let overwrite = self
-            .logical
-            .live()
-            .any(|(_, node)| matches!(node, LogicalNode::FragmentWrite { spec, .. } if spec.mode == LoadStmtMode::Overwrite));
         let node = image
             .table
             .strip_prefix("node:")
@@ -3706,23 +4073,36 @@ impl Lowering<'_> {
         };
         let facts = self.source.index_facts(&image.table);
         let indexed = !columns.is_empty()
-            && columns.iter().all(|column| {
-                let mut candidates = facts
-                    .iter()
-                    .filter(|fact| fact.column == *column)
-                    .peekable();
-                candidates.peek().is_some()
-                    && candidates.all(|fact| fact.fully_covers_btree(column))
-            });
+            && columns
+                .iter()
+                .all(|column| crate::source::btree_covers_column(&facts, column));
+        let index_coverage = if indexed {
+            ValidateIndexCoverage::Full
+        } else if facts.iter().any(|fact| {
+            columns.contains(&fact.column.as_str())
+                && matches!(fact.kind, crate::source::IndexKind::Btree { usable: true })
+                && fact.may_narrow()
+        }) {
+            ValidateIndexCoverage::Partial
+        } else {
+            ValidateIndexCoverage::Absent
+        };
         let inputs = ValidateCostInputs {
             input_rows: estimated_rows,
             consulted_rows: node.as_ref().and_then(|node| node.row_count),
-            indexed,
+            index_coverage,
         };
-        let access = if overwrite {
-            choose_validate_access(&spec.check, inputs)
-        } else {
-            ValidateAccess::Probe
+        let access = match &spec.check {
+            // An overwrite replaces the table, so each source of its prior
+            // image keeps only its delta edges: under a minimum the check
+            // scans those sources for one the delta leaves without an edge.
+            omnigraph_compiler::ir::ValidateCheck::Cardinality { min, .. }
+                if overwrite && *min > 0 =>
+            {
+                ValidateAccess::Scan
+            }
+            _ if overwrite => choose_validate_access(&spec.check, inputs),
+            _ => coverage_validate_access(&spec.check, index_coverage),
         };
         let costs = inputs.costs(&spec.check);
         self.access_path = true;
@@ -3736,6 +4116,7 @@ impl Lowering<'_> {
                 "estimated_rows": estimated_rows,
                 "consulted_rows": inputs.consulted_rows,
                 "index_full_coverage": indexed,
+                "index_coverage": index_coverage,
                 "index_facts": facts,
                 "indexed_row_factor": HASH_JOIN_RATIO,
                 "probe_calls": costs.map(|(_, _, calls)| calls),
@@ -3755,12 +4136,13 @@ impl Lowering<'_> {
         )
     }
 
-    /// Pass 8, the traversal mode: the session's pin, else the cost model over
-    /// the input's row-count estimate and the edge statistics (`Csr` and no
-    /// estimate without them); the `ExpandPolicy` says what the run may do.
+    /// Pass 8, the traversal mode: the pin of `ends` or of the session, else
+    /// the cost model over the input's row-count estimate and the edge statistics
+    /// (`Csr` and no estimate without them); the `ExpandPolicy` says what the run may do.
     fn expand_mode(
         &mut self,
         input: LogicalId,
+        ends: [&str; 2],
         edges: &EdgeSelection,
         src_type: &str,
         min_hops: u32,
@@ -3769,7 +4151,7 @@ impl Lowering<'_> {
         if self.logical.traversal_work_limit().is_some() {
             return Ok((
                 ExpandMode::IndexedScan,
-                estimate_rows(self.logical, input, self.source),
+                self.estimator.rows(input),
                 ExpandPolicy::Budgeted,
             ));
         }
@@ -3782,18 +4164,22 @@ impl Lowering<'_> {
         })?;
         let edge_type = &member.edge_type;
         let direction = member.direction;
-        let forced = match self.source.traversal() {
+        let forced = pinned(
+            self.source,
+            PassId::ExpandMode,
+            &ends,
+            [ExpandMode::Csr, ExpandMode::IndexedScan],
+            ExpandMode::word,
+        )
+        .or_else(|| match self.source.traversal() {
             Traversal::Indexed => Some(ExpandMode::IndexedScan),
             Traversal::Csr => Some(ExpandMode::Csr),
             Traversal::Auto => None,
-        };
-        let input_rows = estimate_rows(self.logical, input, self.source);
+        });
+        let input_rows = self.estimator.rows(input);
         let columns = self.source.node_type(src_type)?.columns;
         let facts = self.source.index_facts(&format!("edge:{edge_type}"));
-        let covered = |column| {
-            let mut candidates = facts.iter().filter(|fact| fact.column == column).peekable();
-            candidates.peek().is_some() && candidates.all(|fact| fact.fully_covers_btree(column))
-        };
+        let covered = |column| crate::source::btree_covers_column(&facts, column);
         let full_coverage = match direction {
             Direction::Out => covered(columns.src),
             Direction::In => covered(columns.dst),
@@ -3833,11 +4219,26 @@ impl Lowering<'_> {
         Ok((mode, frontier_estimate, policy))
     }
 
-    /// Pass 9, the access path of a dependent scan: the cost model over the
-    /// input's row-count estimate, the destination table's row count and its
-    /// build-side bytes against the pool; `IdLookup` when a count is unknown.
-    fn access_path(&mut self, input: LogicalId, spec: &ScanSpec) -> Result<AccessPath, PlanError> {
-        let frontier = estimate_rows(self.logical, input, self.source);
+    /// Pass 9, a dependent scan's access path with what the cost model decided
+    /// from: the input's row estimate, the table's rows and its build-side bytes
+    /// against the pool. A pinned path, and `IdLookup` on an unknown count, carry `None`.
+    fn access_path(
+        &mut self,
+        input: LogicalId,
+        spec: &ScanSpec,
+    ) -> Result<(AccessPath, Option<AccessCostInputs>), PlanError> {
+        if let Some(binding) = spec.binding.as_deref()
+            && let Some(access) = pinned(
+                self.source,
+                PassId::AccessPath,
+                &[binding],
+                [AccessPath::IdLookup, AccessPath::HashJoin],
+                AccessPath::word,
+            )
+        {
+            return Ok((access, None));
+        }
+        let input_rows = self.estimator.rows(input);
         let node_type = node_type_of(spec, self.source)?;
         let rows = node_type.row_count;
         let build_bytes = rows.and_then(|rows| {
@@ -3850,8 +4251,8 @@ impl Lowering<'_> {
             )
         });
         let budget = self.source.query_memory_pool_bytes() / HASH_JOIN_POOL_DIVISOR;
-        let Some(access) = choose_access_path(frontier, rows, build_bytes, budget) else {
-            return Ok(AccessPath::IdLookup);
+        let Some(access) = choose_access_path(input_rows, rows, build_bytes, budget) else {
+            return Ok((AccessPath::IdLookup, None));
         };
         self.access_path = true;
         self.decisions.push(StatisticSource {
@@ -3862,7 +4263,15 @@ impl Lowering<'_> {
             },
             origin: "projected widths and storage statistics".to_string(),
         });
-        Ok(access)
+        let inputs = input_rows
+            .zip(rows)
+            .map(|(input_rows, table_rows)| AccessCostInputs {
+                input_rows,
+                table_rows,
+                build_bytes,
+                build_bytes_budget: budget,
+            });
+        Ok((access, inputs))
     }
 
     /// Pass 10, the strategy of a correlated block with a key-set tree: the
@@ -3876,9 +4285,18 @@ impl Lowering<'_> {
         outer_var: &str,
         tree: &KeySetTree,
     ) -> AntiJoinStrategy {
-        let outer_rows = estimate_rows(self.logical, input, self.source);
+        if let Some(strategy) = pinned(
+            self.source,
+            PassId::AntiJoinStrategy,
+            &[outer_var],
+            [AntiJoinStrategy::Correlated, AntiJoinStrategy::KeySet],
+            AntiJoinStrategy::word,
+        ) {
+            return strategy;
+        }
+        let outer_rows = self.estimator.rows(input);
         let (Some(correlated), Some(key_set)) = (
-            chain_rows(self.logical, inner, self.source, outer_rows),
+            self.estimator.chain_rows(inner, outer_rows),
             chain_rows(&tree.plan, tree.root, self.source, None),
         ) else {
             return AntiJoinStrategy::Correlated;
@@ -3889,7 +4307,38 @@ impl Lowering<'_> {
             value: format!("correlated {correlated} estimated, key_set {key_set} estimated"),
             origin: "row-count estimates of the block's two inner trees".to_string(),
         });
-        choose_anti_join_strategy(correlated, key_set)
+        let chosen = choose_anti_join_strategy(correlated, key_set);
+        self.records.push(CostDecision::AntiJoinStrategy {
+            outer_var: outer_var.to_string(),
+            chosen,
+            correlated_rows: correlated,
+            key_set_rows: key_set,
+        });
+        chosen
+    }
+
+    /// The `id_lookup` fallback of an `exists` block under `KeySet` whose input
+    /// is the table scan `outer_scan_of` admits, over a table whose id column a
+    /// BTREE covers (without one the id read is a scan); any other declares none.
+    fn exists_lookup_fallback(
+        &self,
+        input: NodeId,
+        outer_var: &str,
+        predicate: &omnigraph_compiler::ir::SubqueryPredicate,
+        strategy: AntiJoinStrategy,
+    ) -> Option<AccessPath> {
+        if strategy != AntiJoinStrategy::KeySet || predicate.existence() != Some(true) {
+            return None;
+        }
+        let spec = outer_scan_of(&self.physical, input, outer_var)?;
+        let id = self
+            .source
+            .node_type(spec.table.node_type_name()?)
+            .ok()?
+            .columns
+            .id;
+        let facts = self.source.index_facts(&spec.table.type_key);
+        crate::source::btree_covers_column(&facts, id).then_some(AccessPath::IdLookup)
     }
 
     fn set_ordered(&mut self, id: NodeId, value: bool) {
@@ -4027,7 +4476,7 @@ pub fn column_statistics_needed(
         else {
             continue;
         };
-        let frontier = estimate_rows(&logical, *input, source);
+        let input_rows = estimate_rows(&logical, *input, source);
         let node_type = node_type_of(spec, source)?;
         let Some(rows) = node_type.row_count else {
             continue;
@@ -4040,7 +4489,7 @@ pub fn column_statistics_needed(
             |_| Some(0),
         );
         if budget == 0
-            || choose_access_path(frontier, Some(rows), minimum, budget)
+            || choose_access_path(input_rows, Some(rows), minimum, budget)
                 != Some(AccessPath::HashJoin)
         {
             continue;
@@ -4052,7 +4501,8 @@ pub fn column_statistics_needed(
             spec.projection.as_deref(),
             |column| source.column_data_bytes(&spec.table.type_key, column),
         );
-        if choose_access_path(frontier, Some(rows), current, budget) != Some(AccessPath::HashJoin) {
+        if choose_access_path(input_rows, Some(rows), current, budget) != Some(AccessPath::HashJoin)
+        {
             tables.insert(spec.table.type_key.clone());
         }
     }
@@ -4117,69 +4567,13 @@ fn variable_offset_width(data_type: &DataType) -> u64 {
 pub(crate) const RRF_NEAREST_ARM_K: usize = 100;
 
 /// The order a node's output leaves in, from the operator's definition and
-/// its inputs' orders (`input`): a ranking scan leaves in score order
-/// (`nearest` ascending `_distance`, `bm25` descending `_score`), an
-/// id-ordered scan or a key merge in its key's order, a sort in exactly its
-/// comparator (its keys, then its identity keys), and an order-preserving
-/// operator (a dependent scan, a hash join's probe, a filter, a projection, a
-/// limit, a page, a hydration, a row compare) in its input's order; every
-/// other operator declares none. A fusion declares none: it appends the
-/// fused score as a column, and the `Sort` above it orders by that score.
+/// its inputs' orders (`input`): each kind's `order:` token in the
+/// `physical_nodes!` declaration ([`PhysicalNode::order`]).
 pub fn node_order(
     node: &PhysicalNode,
     input: impl Fn(NodeId) -> Option<Vec<OrderKey>>,
 ) -> Option<Vec<OrderKey>> {
-    match node {
-        PhysicalNode::Scan {
-            source: ScanInput::Dependent { input: probe, .. },
-            ..
-        } => input(*probe),
-        PhysicalNode::Scan {
-            source: ScanInput::Table,
-            spec,
-            ranked: Some(ranked),
-            ..
-        } => Some(vec![OrderKey::of(
-            &ranked.ordering(spec.binding.as_deref()?),
-        )]),
-        PhysicalNode::Scan {
-            source: ScanInput::Table,
-            ordered,
-            ..
-        } => ordered.then(|| vec![OrderKey::Column(LOGICAL_ID.to_string())]),
-        PhysicalNode::SortMergeJoin { on, .. } => Some(vec![OrderKey::Column(on.clone())]),
-        PhysicalNode::ClassifyThreeWay { .. } => {
-            Some(vec![OrderKey::Column(LOGICAL_ID.to_string())])
-        }
-        PhysicalNode::HashJoin { probe, .. } => input(*probe),
-        PhysicalNode::HydrateByAddress { input: from, .. }
-        | PhysicalNode::HydrateColumns { input: from, .. }
-        | PhysicalNode::RowCompare { input: from }
-        | PhysicalNode::Page { input: from, .. }
-        | PhysicalNode::Limit { input: from, .. }
-        | PhysicalNode::Filter { input: from, .. }
-        | PhysicalNode::Projection { input: from, .. } => input(*from),
-        PhysicalNode::Sort {
-            order_by, tiebreak, ..
-        } => Some(
-            order_by
-                .iter()
-                .map(OrderKey::of)
-                .chain(tiebreak.iter().cloned().map(OrderKey::Identity))
-                .collect(),
-        ),
-        PhysicalNode::Validate { input: from, .. } => input(*from),
-        PhysicalNode::MetadataCount { .. }
-        | PhysicalNode::CrossJoin { .. }
-        | PhysicalNode::ContainsJoin { .. }
-        | PhysicalNode::OuterReference { .. }
-        | PhysicalNode::Expand { .. }
-        | PhysicalNode::AntiJoin { .. }
-        | PhysicalNode::RankFuse { .. }
-        | PhysicalNode::Aggregate { .. }
-        | PhysicalNode::CsvSource { .. }
-        | PhysicalNode::FragmentWrite { .. } => None,
-    }
+    node.order(input)
 }
 
 /// [`node_order`] of `id`, recomputed from the operators of its subtree and
@@ -4188,12 +4582,14 @@ pub fn derived_order(plan: &PhysicalPlan, id: NodeId) -> Option<Vec<OrderKey>> {
     node_order(plan.node(id)?, |input| derived_order(plan, input))
 }
 
-/// Stage 3. Bottom-up: output schema, ordering, row estimate, estimated work
-/// bytes, retained-memory limit and the statistic each derives from.
+/// Stage 3. Bottom-up: output schema, ordering, row estimate, estimated work bytes,
+/// retained-memory limit and the statistic each derives from; a node in `estimates` prints
+/// that record as its `estimate` and `rows`, a column hydration its input's as a `PassThrough`.
 fn derive_properties(
     plan: &mut PhysicalPlan,
     source: &dyn PlanSource,
     bounds: &Bounds,
+    estimates: &HashMap<NodeId, EstimateRecord>,
 ) -> Result<Vec<StatisticSource>, PlanError> {
     let mut read = Vec::new();
     for id in plan.post_order() {
@@ -4210,6 +4606,7 @@ fn derive_properties(
                 schema: metadata_count_schema(return_exprs)?,
                 ordering: ordering.clone(),
                 rows: Estimate::Known(1),
+                estimate: None,
                 work_bytes: Estimate::Unknown,
                 retained_limit: None,
                 sources: Vec::new(),
@@ -4224,6 +4621,7 @@ fn derive_properties(
                     schema: input.schema.clone(),
                     ordering: ordering.clone(),
                     rows: Estimate::Unknown,
+                    estimate: None,
                     work_bytes: Estimate::Unknown,
                     retained_limit: None,
                     sources: Vec::new(),
@@ -4251,6 +4649,7 @@ fn derive_properties(
                     schema: key_schema(spec),
                     ordering: ordering.clone(),
                     rows,
+                    estimate: None,
                     work_bytes,
                     retained_limit: None,
                     sources,
@@ -4288,6 +4687,7 @@ fn derive_properties(
                     schema,
                     ordering: ordering.clone(),
                     rows,
+                    estimate: None,
                     work_bytes: Estimate::Unknown,
                     retained_limit: None,
                     sources,
@@ -4337,6 +4737,7 @@ fn derive_properties(
                     ),
                     ordering: ordering.clone(),
                     rows,
+                    estimate: None,
                     work_bytes: sum_estimates(left_props.work_bytes, right_props.work_bytes),
                     retained_limit,
                     sources,
@@ -4349,6 +4750,7 @@ fn derive_properties(
                     schema,
                     ordering: ordering.clone(),
                     rows: input_props.rows,
+                    estimate: None,
                     work_bytes: Estimate::Unknown,
                     retained_limit: Some(bounds.hydration_chunk_hard_bytes),
                     sources: vec![StatisticSource {
@@ -4365,6 +4767,7 @@ fn derive_properties(
                     schema: input.schema.clone(),
                     ordering: input.ordering.clone(),
                     rows: input.rows,
+                    estimate: input.estimate.as_ref().map(EstimateRecord::kept),
                     work_bytes: Estimate::Unknown,
                     retained_limit: Some(retained),
                     sources: vec![StatisticSource {
@@ -4380,6 +4783,7 @@ fn derive_properties(
                     schema: diff_schema(&input.schema),
                     ordering: ordering.clone(),
                     rows: input.rows,
+                    estimate: None,
                     work_bytes: input.work_bytes,
                     retained_limit: None,
                     sources: Vec::new(),
@@ -4391,6 +4795,7 @@ fn derive_properties(
                     schema: classify_schema(&source.schema(SideId::Base)?),
                     ordering: ordering.clone(),
                     rows: input.rows,
+                    estimate: None,
                     work_bytes: input.work_bytes,
                     retained_limit: None,
                     sources: Vec::new(),
@@ -4407,6 +4812,7 @@ fn derive_properties(
                     schema: input.schema.clone(),
                     ordering: ordering.clone(),
                     rows: bounded,
+                    estimate: None,
                     work_bytes: input.work_bytes,
                     retained_limit: None,
                     sources: Vec::new(),
@@ -4434,6 +4840,7 @@ fn derive_properties(
                     ),
                     ordering: ordering.clone(),
                     rows,
+                    estimate: None,
                     work_bytes: Estimate::Unknown,
                     retained_limit: None,
                     sources: Vec::new(),
@@ -4451,6 +4858,7 @@ fn derive_properties(
                     ),
                     ordering: ordering.clone(),
                     rows: Estimate::Unknown,
+                    estimate: None,
                     work_bytes: Estimate::Unknown,
                     retained_limit: None,
                     sources: Vec::new(),
@@ -4460,6 +4868,7 @@ fn derive_properties(
                 schema: Arc::new(Schema::empty()),
                 ordering: ordering.clone(),
                 rows: Estimate::Unknown,
+                estimate: None,
                 work_bytes: Estimate::Unknown,
                 retained_limit: None,
                 sources: Vec::new(),
@@ -4470,6 +4879,7 @@ fn derive_properties(
                     schema: input.schema.clone(),
                     ordering: ordering.clone(),
                     rows: input.rows,
+                    estimate: None,
                     work_bytes: Estimate::Unknown,
                     retained_limit: None,
                     sources: Vec::new(),
@@ -4483,6 +4893,7 @@ fn derive_properties(
                     schema: input.schema.clone(),
                     ordering: ordering.clone(),
                     rows: Estimate::Unknown,
+                    estimate: None,
                     work_bytes: Estimate::Unknown,
                     retained_limit: None,
                     sources: Vec::new(),
@@ -4496,6 +4907,7 @@ fn derive_properties(
                 schema: return_schema(return_exprs, node_objects)?,
                 ordering: None,
                 rows: Estimate::Unknown,
+                estimate: None,
                 work_bytes: Estimate::Unknown,
                 retained_limit: None,
                 sources: Vec::new(),
@@ -4510,6 +4922,7 @@ fn derive_properties(
                     schema: return_schema(return_exprs, node_objects)?,
                     ordering: ordering.clone(),
                     rows: input.rows,
+                    estimate: None,
                     work_bytes: Estimate::Unknown,
                     retained_limit: None,
                     sources: Vec::new(),
@@ -4521,6 +4934,7 @@ fn derive_properties(
                     schema: input.schema.clone(),
                     ordering: None,
                     rows: input.rows,
+                    estimate: None,
                     work_bytes: Estimate::Unknown,
                     retained_limit: None,
                     sources: Vec::new(),
@@ -4530,6 +4944,7 @@ fn derive_properties(
                 schema: source.schema(SideId::Child)?,
                 ordering: None,
                 rows: Estimate::Known(spec.estimated_rows),
+                estimate: None,
                 work_bytes: Estimate::Known(spec.source_bytes),
                 retained_limit: None,
                 sources: vec![StatisticSource {
@@ -4541,12 +4956,31 @@ fn derive_properties(
                     ),
                 }],
             },
+            PhysicalNode::DeltaSource { spec } => Properties {
+                schema: source.schema(SideId::Child)?,
+                ordering: None,
+                rows: Estimate::Known(spec.rows),
+                estimate: None,
+                work_bytes: Estimate::Unknown,
+                retained_limit: None,
+                sources: vec![StatisticSource {
+                    statistic: "estimated_rows".to_string(),
+                    value: spec.rows.to_string(),
+                    origin: format!(
+                        "the staged {} delta of {}, exact{}",
+                        spec.delta.as_str(),
+                        spec.table,
+                        if spec.deletes { ", with deletes" } else { "" }
+                    ),
+                }],
+            },
             PhysicalNode::Validate { input, .. } => {
                 let input = props(plan, *input)?;
                 Properties {
                     schema: input.schema.clone(),
                     ordering: None,
                     rows: input.rows,
+                    estimate: None,
                     work_bytes: Estimate::Unknown,
                     retained_limit: None,
                     sources: Vec::new(),
@@ -4556,11 +4990,17 @@ fn derive_properties(
                 schema: write_count_schema(),
                 ordering: None,
                 rows: Estimate::Known(1),
+                estimate: None,
                 work_bytes: Estimate::Unknown,
                 retained_limit: None,
                 sources: Vec::new(),
             },
         };
+        let mut properties = properties;
+        if let Some(record) = estimates.get(&id) {
+            properties.rows = Estimate::Known(record.rows);
+            properties.estimate = Some(record.clone());
+        }
         read.extend(properties.sources.iter().cloned());
         plan.set_properties(id, properties);
     }
@@ -4582,7 +5022,7 @@ fn query_scan_rows(spec: &ScanSpec, source: &dyn PlanSource) -> (Estimate, Vec<S
             Estimate::Known(rows) => rows.to_string(),
             Estimate::Unknown => "unknown".to_string(),
         },
-        origin: "manifest row count, at most one row under a key equality".to_string(),
+        origin: "manifest row count, at most one row per bound value of a key or unique property, one in the distinct count or 100 per bound value of any other".to_string(),
     }];
     (rows, sources)
 }
