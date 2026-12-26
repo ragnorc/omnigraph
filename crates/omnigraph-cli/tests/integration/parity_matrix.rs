@@ -1899,10 +1899,41 @@ fn parity_changes_poll_beginning() {
     let (l, r) = p.run(&[
         "mutate",
         "-e",
-        r#"query add() { insert Person { name: "Later", age: 31 } }"#,
+        r#"query add() { insert Person { name: "Later", age: 31 } insert Person { name: "More", age: 42 } }"#,
         "--json",
     ]);
     assert!(l.status.success() && r.status.success(), "{l:?} {r:?}");
+    // Leave one change in the second block to be read on a continuation.
+    // Resetting the invocation's allowance on that page would also emit C.
+    let initial_blocks = initial[0]["blocks"].as_array().unwrap();
+    assert_eq!(initial_blocks.len(), 1);
+    let split = (initial_blocks[0]["changes"].as_array().unwrap().len() + 1).to_string();
+    let (l, r) = p.run(&[
+        "mutate",
+        "-e",
+        r#"query again() { insert Person { name: "Last", age: 32 } }"#,
+        "--json",
+    ]);
+    assert!(l.status.success() && r.status.success(), "{l:?} {r:?}");
+    let (l, r) = p.run(&[
+        "changes",
+        "poll",
+        "--start",
+        "beginning",
+        "--max-commits",
+        "2",
+        "--limit",
+        &split,
+        "--json",
+    ]);
+    for out in [l, r] {
+        assert!(out.status.success(), "{out:?}");
+        let page = parse_stdout_json(&out);
+        assert_eq!(page["blocks"].as_array().unwrap().len(), 2);
+        assert_eq!(page["blocks"][1]["changes"].as_array().unwrap().len(), 2);
+        assert_eq!(page["caught_up"], false);
+        assert!(page["cursor"].is_string());
+    }
     let (l, r) = p.run(&[
         "changes",
         "poll",

@@ -215,13 +215,16 @@ This works even when a single commit spans several pages of changes.
 omnigraph changes poll --cursor "$cursor" --max-commits 1 --target ./graph.omni --json
 ```
 
-The limit counts commit blocks **per page** (1 to 512, default 128).
-An empty block counts, and a split block counts again on each page it spans.
-A value greater than one can therefore yield more commits across a whole
-invocation than fit on one page. Use `--limit` to control changes per page
-independently. Over HTTP or MCP, pass `max_commits` on each request,
-including when following a page token. Changing a limit preserves the
-cursor and filter scope.
+An explicit `--max-commits` (1 to 512) applies to the whole CLI invocation.
+An empty block counts once, as does a commit spanning several pages.
+Use `--limit` to control changes per page independently.
+
+HTTP and MCP apply `max_commits` to each page (default 128, also used when
+the CLI flag is omitted). A page that resumes a split block counts it again.
+For a total budget, subtract the number of **complete** blocks on each
+nonterminal page and send the remainder with the page token. The CLI does
+this for you when you set the flag. Changing either limit preserves cursor
+and filter scope.
 
 The durable `cursor` appears only on the terminal page, after every returned
 commit block is complete. A page ending partway through a commit has only a

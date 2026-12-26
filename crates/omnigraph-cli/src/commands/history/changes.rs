@@ -88,6 +88,7 @@ pub(crate) async fn run_changes(
             let writer = io::BufWriter::new(&mut *stdout);
             let mut output = ChangeFeedStream::new(writer, json);
             let mut next_page_token = None;
+            let mut remaining = max_commits;
             loop {
                 let page = client
                     .poll_changes_page(
@@ -96,16 +97,21 @@ pub(crate) async fn run_changes(
                         start.as_deref(),
                         next_page_token.as_deref(),
                         pagination.limit(),
-                        max_commits,
+                        remaining,
                         &filter,
                         &settings,
                     )
                     .await?;
-                output.write_page(&page, max_commits, next_page_token.as_deref())?;
+                output.write_page(&page, remaining, next_page_token.as_deref())?;
                 next_page_token = page.next_page_token;
                 if next_page_token.is_none() {
                     output.finish(page.cursor.as_deref(), page.caught_up)?;
                     break;
+                }
+                // The last block is still open. Its continuation counts
+                // against the next page, so charge only completed blocks.
+                if let Some(left) = &mut remaining {
+                    *left -= page.blocks.len() - 1;
                 }
             }
         }

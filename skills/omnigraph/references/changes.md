@@ -123,10 +123,11 @@ an intermediate page has only `next_page_token`. `caught_up` says whether the
 terminal page reached the captured head.
 
 Use `--max-commits 1` for at most one whole commit per CLI poll, even with
-`--limit 1` on a multi-row commit. The limit counts blocks per page (1 to 512,
-default 128), including empty and resumed blocks. Larger values can yield
-more commits across several pages. Repeat `max_commits` with every HTTP or
-MCP `page_token`. You can change limits without changing scope.
+`--limit 1` on a multi-row commit. An explicit cap (1 to 512) counts complete
+commits across the invocation, including empty blocks. HTTP and MCP apply
+`max_commits` per page (default 128, also used without the CLI flag). A
+resumed block counts again. Send the remaining budget with each `page_token`,
+subtracting only completed blocks. You can change limits without changing scope.
 
 Delivery is at least once. Apply each block idempotently by `graph_commit_id`,
 then atomically persist the terminal cursor with the applied blocks. Cursors are
