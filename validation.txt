@@ -1,9 +1,17 @@
-Namespace RFC  afdf549f33c55e3c913a3fc45e91e718ef6d15e4
+Namespace RFC  20cf9b7ff990a40d2df6899ea94a1bfab018ee8f
 Base  971f44c9109f4c20fce4192dadc285e2d640e0f2
 
- ...-15-schema-namespaces-and-multi-file-schemas.md | 779 +++++++++++++++++++++
+ ...-15-schema-namespaces-and-multi-file-schemas.md | 791 +++++++++++++++++++++
  docs/rfcs/README.md                                |   1 +
- 2 files changed, 780 insertions(+)
+ 2 files changed, 792 insertions(+)
 AGENTS.md ↔ docs indexes OK (92 links, 85 docs); engine reads no setting variable.
 Documentation OK (777 Markdown files checked).
 typos (draft and index) passed
+
+GQ 3 decebf3cab8657193f59cc0c838d2fde5ba2b2b0 offline lint on root names only
+node Contact @rename_from(OldContact) { email: String @key }
+  "status": "ok",
+node Contact @rename_from("OldContact") { email: String @key }
+0: parse error: `"OldContact"` is written `OldContact`: a named argument is `name: value`, and an enumerated value or a name is a bare word; a schema already accepted with the old spelling still opens and is respelled at its next apply
+node Contact { email: String @key } edge In: Contact -> Contact
+0: parse error: parse error: edge `In` is named with a reserved word: a triple writes it `in`, which a query reads as the operator `in`; rename it, keeping its identity and data, as `edge <NewName>: Contact -> Contact @rename_from(In)`, for example `edge InContact: …`
