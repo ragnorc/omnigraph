@@ -374,7 +374,7 @@ impl GraphCoordinator {
     pub(crate) async fn reconcile_retirements(
         &self,
         access: &super::manifest::CollectionAccess,
-        retired: std::result::Result<&std::collections::BTreeSet<String>, &OmniError>,
+        retired: Option<&std::collections::BTreeSet<String>>,
     ) -> Result<std::collections::BTreeSet<String>> {
         self.manifest.reconcile_retirements(access, retired).await
     }

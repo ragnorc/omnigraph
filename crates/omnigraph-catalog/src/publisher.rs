@@ -37,7 +37,7 @@ use omnigraph_core::graph_commit_id::{
 
 use crate::branch_rows::{BranchRow, TombstoneRow, retired_entry};
 use crate::error::{CompletionEvidence, OmniError, Result};
-use crate::manifest_request::{FailedRequest, classify_failed_request};
+use crate::manifest_request::{FailedRequest, ManifestRequestProbe, classify_failed_request};
 
 #[cfg(any(test, feature = "test-util"))]
 use super::DatasetUpdate;
@@ -1713,9 +1713,10 @@ impl ChainCommit {
         rows: &ManifestRows,
         cold: Option<&crate::state::LineageRegistry>,
         metadata: &[(String, String)],
+        probe: ManifestRequestProbe,
     ) -> std::result::Result<Dataset, PublishAttemptFailure> {
         self.merge_through(commit::overwrite_with_metadata(
-            dataset, rows, cold, metadata,
+            dataset, rows, cold, metadata, probe,
         ))
         .await
     }
@@ -1728,9 +1729,12 @@ impl ChainCommit {
         rows: &ManifestRows,
         entries: HashMap<String, String>,
         properties: Option<Arc<HashMap<String, String>>>,
+        probe: ManifestRequestProbe,
     ) -> std::result::Result<Dataset, PublishAttemptFailure> {
-        self.merge_through(commit::overwrite_config(dataset, rows, entries, properties))
-            .await
+        self.merge_through(commit::overwrite_config(
+            dataset, rows, entries, properties, probe,
+        ))
+        .await
     }
 
     /// Run `commit`, the one `__manifest` version CAS of an attempt, between
@@ -1762,6 +1766,7 @@ impl ChainCommit {
         &self,
         publication: &Publication<'_>,
         metadata: &[(String, String)],
+        probe: ManifestRequestProbe,
     ) -> Result<Option<Dataset>> {
         let &Publication {
             dataset,
@@ -1771,7 +1776,10 @@ impl ChainCommit {
             has_lineage,
             ..
         } = publication;
-        let failure = match self.merge_rows(dataset.clone(), next, cold, metadata).await {
+        let failure = match self
+            .merge_rows(dataset.clone(), next, cold, metadata, probe)
+            .await
+        {
             Ok(landed) => return Ok(Some(landed)),
             Err(failure) => failure,
         };
@@ -1846,10 +1854,17 @@ impl ChainCommit {
         dataset: Dataset,
         rows: &ManifestRows,
         entries: &[(String, String)],
+        probe: ManifestRequestProbe,
     ) -> Result<Dataset> {
         let upserts = entries.iter().cloned().collect();
         match self
-            .merge_config(dataset.clone(), rows, upserts, intent.properties.clone())
+            .merge_config(
+                dataset.clone(),
+                rows,
+                upserts,
+                intent.properties.clone(),
+                probe,
+            )
             .await
         {
             Ok(landed) => Ok(landed),

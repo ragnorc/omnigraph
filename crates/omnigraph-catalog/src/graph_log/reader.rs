@@ -52,6 +52,23 @@ impl LogReader {
     pub(crate) async fn resolve(&self, branch: OnBranch<'_>, number: u64) -> Result<Resolved> {
         let store = self.store().await?;
         let Some(entry) = store.entry_at(number).await? else {
+            if store.known_newest().is_some_and(|last| number > last) {
+                let current = crate::layout::open_manifest_dataset_with_session(
+                    &self.root_uri,
+                    branch.name(),
+                    &self.session,
+                )
+                .await?;
+                if pending_checkpoint(store, &current)
+                    .await?
+                    .is_some_and(|rows| rows.head.graph_manifest_version == number)
+                {
+                    return Ok(Resolved {
+                        dataset: current,
+                        at: number,
+                    });
+                }
+            }
             let dataset = crate::layout::open_manifest_dataset_at_with_session(
                 &self.root_uri,
                 branch.name(),
@@ -102,6 +119,11 @@ impl LogReader {
         with_contract: bool,
     ) -> Result<ManifestRows> {
         let store = self.store().await?;
+        if let Some(rows) = pending_checkpoint(store, dataset).await?
+            && rows.head.graph_manifest_version == at
+        {
+            return Ok(rows);
+        }
         let Some(entry) = store.entry_at(at).await? else {
             return match store.origin() {
                 Some(origin) if at < origin => chain_rows(dataset, at, with_contract).await,
@@ -134,6 +156,36 @@ async fn chain_rows(dataset: &Dataset, version: u64, with_contract: bool) -> Res
     }
 }
 
+/// A checkpoint can be physically visible before its log pointer is.
+/// Bind it only at the position its rows name, and refuse a different
+/// winner there. A read neither publishes a repair nor changes the
+/// preceding entry's historical meaning.
+async fn pending_checkpoint(store: &LogStore, dataset: &Dataset) -> Result<Option<ManifestRows>> {
+    let Some(through) = drained_through(dataset) else {
+        return Ok(None);
+    };
+    let native = dataset.manifest().branch.as_deref();
+    if store.known_tail(native) != Some(through) {
+        return Ok(None);
+    }
+    let mut rows = chain_rows(dataset, dataset.version().version, true).await?;
+    if rows.head.graph_manifest_version <= through {
+        return Ok(None);
+    }
+    store.recorded_anchor(dataset, &rows).await?;
+    rows.branch_rows = Arc::new(crate::BranchRows::decode(dataset.manifest())?);
+    Ok(Some(rows))
+}
+
+async fn observed_position(store: &LogStore, dataset: &Dataset) -> Result<Option<u64>> {
+    let native = dataset.manifest().branch.as_deref();
+    let position = store.probe_tail(native).await?;
+    if let Some(rows) = pending_checkpoint(store, dataset).await? {
+        return Ok(Some(rows.head.graph_manifest_version));
+    }
+    Ok(position)
+}
+
 /// The newest incarnation of the branch `dataset` is checked out on, under
 /// the log: its tail position as the number, with the branch's identifier
 /// read as the chain's probe reads it; the chain's probe where the log holds
@@ -144,8 +196,7 @@ pub(crate) async fn newest_incarnation(
     active_branch: Option<&str>,
     main: Option<&Dataset>,
 ) -> Result<crate::ManifestIncarnation> {
-    let native = dataset.manifest().branch.clone();
-    let Some(position) = store.probe_tail(native.as_deref()).await? else {
+    let Some(position) = observed_position(store, dataset).await? else {
         return crate::probe_dataset_latest_incarnation(dataset, active_branch, main).await;
     };
     let branch_identifier = match (active_branch, main) {
@@ -255,11 +306,7 @@ impl ManifestRowsReader for LogReader {
         if detached(dataset) {
             return ChainReader.opened_at(dataset).await;
         }
-        let native = dataset.manifest().branch.clone();
-        Ok(self
-            .store()
-            .await?
-            .probe_tail(native.as_deref())
+        Ok(observed_position(self.store().await?, dataset)
             .await?
             .unwrap_or(dataset.version().version))
     }

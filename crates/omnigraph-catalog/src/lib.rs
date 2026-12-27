@@ -34,6 +34,8 @@ use std::sync::Arc;
 
 use crate::commit_graph::{CommitGraph, HistoryCache};
 use crate::error::{OmniError, Result, missing_graph_type_at_snapshot};
+#[cfg(any(test, feature = "dst"))]
+use crate::graph_log::{log::LogDirectory, publisher::GraphLogCommit};
 use crate::handle_cache::TableHandleCache;
 use crate::instrumentation::VersionResolution;
 use crate::seams::{decide_seam, fail};
@@ -1149,12 +1151,41 @@ pub struct CollectorBranch {
     number: u64,
     #[cfg(any(test, feature = "dst"))]
     positions: Option<Arc<[RetentionPoint]>>,
+    #[cfg(any(test, feature = "dst"))]
+    directory: Option<Arc<LogDirectory>>,
     identifier: lance::dataset::refs::BranchIdentifier,
     /// The reader the open selected, which every read of this branch goes through.
     reader: Arc<dyn crate::reader_seam::ManifestRowsReader>,
 }
 
 impl CollectorBranch {
+    /// Resolve a member of this inventory. The log names every native
+    /// lifetime at one cut, so opening another branch needs only its
+    /// anchor and history. Each chain still resolves its own latest head.
+    pub async fn registered_branch(
+        &self,
+        access: &CollectionAccess,
+        logical: &str,
+    ) -> Result<Self> {
+        if self.branch.is_some() {
+            return Err(OmniError::manifest_internal(
+                "only main owns the branch registry",
+            ));
+        }
+        #[cfg(any(test, feature = "dst"))]
+        if let Some(directory) = &self.directory {
+            access.require_local(&self.root_uri)?;
+            return directory.registered_branch(self, logical).await;
+        }
+        ManifestCoordinator::collector_branch_under_control_gates(
+            access,
+            &self.root_uri,
+            Some(logical),
+            &self.dataset.session(),
+        )
+        .await
+    }
+
     pub fn head_version(&self) -> u64 {
         self.number
     }
@@ -1771,7 +1802,7 @@ impl ManifestCoordinator {
         let publisher: Arc<dyn ManifestBatchPublisher> = match &selection.log {
             None => Arc::new(first),
             Some(store) => {
-                let commit = graph_log::publisher::GraphLogCommit::new(
+                let commit = GraphLogCommit::new(
                     root_uri,
                     Arc::clone(&control_session),
                     active_branch.is_none(),
@@ -2334,14 +2365,13 @@ impl ManifestCoordinator {
     pub async fn reconcile_retirements(
         &self,
         _access: &CollectionAccess,
-        _retired: std::result::Result<&std::collections::BTreeSet<String>, &OmniError>,
+        _retired: Option<&std::collections::BTreeSet<String>>,
     ) -> Result<std::collections::BTreeSet<String>> {
         #[cfg(any(test, feature = "dst"))]
         if let Some(log) = &self.selection.log {
             _access.require_local(&self.root_uri)?;
-            let retired = _retired.map_err(|error| {
-                OmniError::manifest_conflict(format!("incomplete retirement inventory: {error}"))
-            })?;
+            let retired = _retired
+                .ok_or_else(|| OmniError::manifest_conflict("incomplete retirement inventory"))?;
             let store = log.get_or_open().await?;
             store.expect_main_update();
             self.main_publisher().refuse_if_fenced().await?;
@@ -2384,18 +2414,19 @@ impl ManifestCoordinator {
         let reader = selection.reader.clone();
         let number = reader.opened_at(&dataset).await?;
         #[cfg(any(test, feature = "dst"))]
-        let positions = match selection.log {
+        let (positions, directory) = match selection.log {
             Some(log) => {
                 _access.require_local(root_uri)?;
-                Some(
-                    log.get_or_open()
-                        .await?
-                        .retention_positions(&dataset, number)
-                        .await?
-                        .into(),
-                )
+                let store = log.get_or_open().await?;
+                let positions = store.retention_positions(&dataset, number).await?;
+                let directory = if dataset.manifest().branch.is_none() {
+                    Some(Arc::new(store.directory(&dataset, number).await?))
+                } else {
+                    None
+                };
+                (Some(positions.into()), directory)
             }
-            None => None,
+            None => (None, None),
         };
         Ok(CollectorBranch {
             root_uri: root_uri.trim_end_matches('/').to_string(),
@@ -2406,6 +2437,8 @@ impl ManifestCoordinator {
             number,
             #[cfg(any(test, feature = "dst"))]
             positions,
+            #[cfg(any(test, feature = "dst"))]
+            directory,
             identifier,
             reader,
         })

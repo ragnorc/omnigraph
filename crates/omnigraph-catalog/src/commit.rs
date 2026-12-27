@@ -89,7 +89,15 @@ pub(crate) async fn overwrite(
     rows: &ManifestRows,
     cold: Option<&LineageRegistry>,
 ) -> Result<(Dataset, RecordBatch)> {
-    overwrite_placed(dataset, rows, cold, Placement::Linear, &[]).await
+    overwrite_placed(
+        dataset,
+        rows,
+        cold,
+        Placement::Linear,
+        &[],
+        ManifestRequestProbe::new(),
+    )
+    .await
 }
 
 /// [`overwrite`] with `metadata` entries set on the new version's schema, the
@@ -99,8 +107,9 @@ pub(crate) async fn overwrite_with_metadata(
     rows: &ManifestRows,
     cold: Option<&LineageRegistry>,
     metadata: &[(String, String)],
+    probe: ManifestRequestProbe,
 ) -> Result<(Dataset, RecordBatch)> {
-    overwrite_placed(dataset, rows, cold, Placement::Linear, metadata).await
+    overwrite_placed(dataset, rows, cold, Placement::Linear, metadata, probe).await
 }
 
 /// Write `rows` as the hot row set of a detached version of `dataset`'s
@@ -112,7 +121,15 @@ pub(crate) async fn overwrite_detached(
     rows: &ManifestRows,
     properties: HashMap<String, String>,
 ) -> Result<(Dataset, RecordBatch)> {
-    overwrite_placed(dataset, rows, None, Placement::Detached { properties }, &[]).await
+    overwrite_placed(
+        dataset,
+        rows,
+        None,
+        Placement::Detached { properties },
+        &[],
+        ManifestRequestProbe::new(),
+    )
+    .await
 }
 
 /// Write `entries` into the config map of `dataset`'s version + 1 over `rows`,
@@ -124,6 +141,7 @@ pub(crate) async fn overwrite_config(
     rows: &ManifestRows,
     entries: HashMap<String, String>,
     properties: Option<Arc<HashMap<String, String>>>,
+    probe: ManifestRequestProbe,
 ) -> Result<(Dataset, RecordBatch)> {
     overwrite_placed(
         dataset,
@@ -134,6 +152,7 @@ pub(crate) async fn overwrite_config(
             properties,
         },
         &[],
+        probe,
     )
     .await
 }
@@ -144,8 +163,8 @@ async fn overwrite_placed(
     cold: Option<&LineageRegistry>,
     placement: Placement,
     metadata: &[(String, String)],
+    probe: ManifestRequestProbe,
 ) -> Result<(Dataset, RecordBatch)> {
-    let probe = ManifestRequestProbe::new();
     overwrite_probed(dataset, rows, cold, placement, metadata, probe.clone())
         .await
         .map_err(|error| {

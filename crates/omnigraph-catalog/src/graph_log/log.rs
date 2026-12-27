@@ -9,12 +9,11 @@
 //! order, so the newest entry names every branch's head. A branch's entry
 //! carries its whole row set every [`SNAPSHOT_EVERY`] entries and the rows its
 //! publication changed between, folded by a reader. The log writes this store
-//! under `__log/` below the graph root, the prefix its callers pass. What one
-//! writer knows of one log (its
-//! counter, the newest entry it saw, the tails it holds, its decoded entries)
-//! is kept per control session, root and prefix, so every publisher and
-//! reader of one session on one graph shares it and a lost create sends the
-//! writer back to the store.
+//! under `__log/` below the graph root. The gate and the obligations for
+//! interrupted anchor writes are shared by every session of the process
+//! using the same root URI and prefix. Each control session keeps its own
+//! observed directory, next position, folded tails and decoded entries.
+//! A lost create sends the writer back to the store.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
@@ -435,9 +434,6 @@ struct LogState {
     tails: BTreeMap<String, LogTail>,
     /// Entries read raw, by position, the newest [`ENTRY_CACHE`] of them.
     entries: BTreeMap<u64, Entry>,
-    /// The branch keys whose anchor may hold a `__manifest` version this
-    /// writer wrote with no entry over it yet.
-    owed: BTreeSet<String>,
     /// The owning session; a dropped session's address is reused, so a
     /// state whose session is gone is started over.
     session: Option<Weak<lance::session::Session>>,
@@ -475,10 +471,30 @@ fn states() -> &'static Mutex<BTreeMap<String, LogState>> {
     STATES.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-/// One gate per log in the process, whichever session opened the store.
-fn gates() -> &'static Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>> {
-    static GATES: OnceLock<Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
-    GATES.get_or_init(|| Mutex::new(BTreeMap::new()))
+/// A number is exclusive across all sessions in the process. A caller
+/// giving up must leave its repair with the same scope as the gate.
+#[derive(Default, Debug)]
+struct LogGate {
+    commit: Arc<tokio::sync::Mutex<()>>,
+    /// Native lifetimes that need recovery. If a conditional create can
+    /// still land, the stored base must have a successor before adoption
+    /// can discharge the obligation.
+    owed: Mutex<BTreeMap<String, Option<u64>>>,
+}
+
+impl LogGate {
+    fn open(prefix: &Path, root: &str) -> Arc<Self> {
+        static GATES: OnceLock<Mutex<BTreeMap<String, Arc<LogGate>>>> = OnceLock::new();
+        let mut gates = GATES
+            .get_or_init(Default::default)
+            .lock()
+            .expect("log gates lock poisoned");
+        Arc::clone(gates.entry(format!("{prefix}:{root}")).or_default())
+    }
+
+    fn pending(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Option<u64>>> {
+        self.owed.lock().expect("log recovery lock poisoned")
+    }
 }
 
 fn state_key(root_uri: &str, session: &Arc<lance::session::Session>, prefix: &[&str]) -> String {
@@ -535,10 +551,56 @@ impl SharedLogStore {
 #[derive(Debug)]
 pub(crate) struct LogStore {
     key: String,
+    gate: Arc<LogGate>,
     root_uri: String,
     session: Weak<lance::session::Session>,
     store: Arc<dyn ObjectStore>,
     prefix: Path,
+}
+
+/// The registration and head of each lifetime at the same main cut.
+pub(crate) struct LogDirectory {
+    rows: crate::BranchRows,
+    heads: Arc<BTreeMap<String, u64>>,
+    store: Arc<LogStore>,
+}
+
+impl LogDirectory {
+    pub(crate) async fn registered_branch(
+        &self,
+        main: &crate::CollectorBranch,
+        logical: &str,
+    ) -> Result<crate::CollectorBranch> {
+        let row = self
+            .rows
+            .by_logical(logical)
+            .ok_or_else(|| OmniError::BranchNotFound {
+                branch: logical.to_owned(),
+            })?;
+        // A registered fork may have no tree yet. Return its typed
+        // error before requiring a position so the caller pins its parent.
+        let checkout = crate::layout::checkout_manifest_branch(
+            &main.dataset,
+            &row.native,
+            crate::instrumentation::VersionResolution::Latest,
+        )
+        .await;
+        let dataset = crate::layout::registered_tree(row, checkout)?;
+        let number = *self.heads.get(&row.native).ok_or_else(|| {
+            OmniError::manifest_conflict("a live branch is missing from the log directory")
+        })?;
+        let positions = self.store.retention_positions(&dataset, number).await?;
+        Ok(crate::CollectorBranch {
+            root_uri: main.root_uri.clone(),
+            branch: Some(logical.to_owned()),
+            dataset,
+            number,
+            positions: Some(positions.into()),
+            directory: None,
+            identifier: row.identifier.clone(),
+            reader: main.reader.clone(),
+        })
+    }
 }
 
 impl LogStore {
@@ -567,6 +629,7 @@ impl LogStore {
         prefix_path.extend(prefix.iter().copied());
         Ok(Self {
             key: state_key(root_uri, session, prefix),
+            gate: LogGate::open(&prefix_path, root_uri),
             root_uri: root_uri.to_string(),
             session: Arc::downgrade(session),
             store: Arc::clone(&store.inner),
@@ -609,15 +672,7 @@ impl LogStore {
     /// The gate a record of this log commits under: held from the check of
     /// its number to its entry, so no other record of the process takes it.
     pub(crate) async fn gate(&self) -> tokio::sync::OwnedMutexGuard<()> {
-        let gate = {
-            let mut gates = gates().lock().expect("log gates lock poisoned");
-            Arc::clone(
-                gates
-                    .entry(format!("{}:{}", self.prefix, self.root_uri))
-                    .or_default(),
-            )
-        };
-        gate.lock_owned().await
+        Arc::clone(&self.gate.commit).lock_owned().await
     }
 
     /// Create the entry at its position. Even a first conflict may be a
@@ -791,7 +846,47 @@ impl LogStore {
     /// A config write can land even if the caller never sees its result.
     /// Make a later publisher consult the actual anchor before using main.
     pub(crate) fn expect_main_update(&self) {
-        self.owe(None);
+        self.owe(None, None);
+    }
+
+    pub(crate) async fn directory(
+        self: &Arc<Self>,
+        dataset: &lance::Dataset,
+        number: u64,
+    ) -> Result<LogDirectory> {
+        let heads = self.directory_entry().await?.branches;
+        if heads.get(&branch_key(None)) != Some(&number) {
+            return Err(OmniError::manifest_conflict(
+                "main moved during log inventory",
+            ));
+        }
+        Ok(LogDirectory {
+            rows: crate::BranchRows::decode(dataset.manifest())?,
+            heads,
+            store: Arc::clone(self),
+        })
+    }
+
+    /// One immutable directory per inventory pass. A second pass reads
+    /// the store again, even if the session holds this exact object.
+    async fn directory_entry(&self) -> Result<Entry> {
+        let missing =
+            || OmniError::manifest_conflict("incomplete retention inventory for the log directory");
+        let latest = self.newest_position().await?.ok_or_else(missing)?;
+        let entry = self.read_uncached(latest).await?.ok_or_else(missing)?;
+        if entry.origin == 0
+            || entry
+                .branches
+                .get(&branch_key(entry.native_branch.as_deref()))
+                != Some(&latest)
+            || entry
+                .branches
+                .values()
+                .any(|p| !(entry.origin..=latest).contains(p))
+        {
+            return Err(missing());
+        }
+        Ok(entry)
     }
 
     /// Main can forget a retired name only when its exact lifetime has
@@ -806,16 +901,14 @@ impl LogStore {
             return Ok(holds);
         }
         let missing = || OmniError::manifest_conflict("incomplete retirement inventory");
-        let latest = self.newest_position().await?.ok_or_else(missing)?;
-        let newest = self.read_uncached(latest).await?.ok_or_else(missing)?;
+        let newest = self.directory_entry().await?;
         for native in retired {
             let Some(&at) = newest.branches.get(native) else {
                 holds.insert(native.clone());
                 continue;
             };
             let entry = self.read_uncached(at).await?.ok_or_else(missing)?;
-            if at > latest
-                || entry.origin != newest.origin
+            if entry.origin != newest.origin
                 || entry.native_branch.as_deref() != Some(native)
                 || entry.branches.get(native) != Some(&at)
             {
@@ -974,12 +1067,10 @@ impl LogStore {
     /// map still shows the branch at its position.
     pub(crate) fn held_tail(&self, native_branch: Option<&str>) -> Option<LogTail> {
         let key = branch_key(native_branch);
-        self.with_state(|state| {
-            if state.owed.contains(&key) {
-                return None;
-            }
-            state.tails.get(&key).cloned()
-        })
+        if self.gate.pending().contains_key(&key) {
+            return None;
+        }
+        self.with_state(|state| state.tails.get(&key).cloned())
     }
 
     /// Hold `tail` for the branch, or drop what was held.
@@ -1001,35 +1092,75 @@ impl LogStore {
     /// Note that the branch's anchor may hold a `__manifest` version of this
     /// writer's with no entry over it: a record that writes its version before
     /// its entry failed at or past that write.
-    pub(crate) fn owe(&self, native_branch: Option<&str>) {
+    pub(crate) fn owe(&self, native_branch: Option<&str>, after: Option<u64>) {
         let key = branch_key(native_branch);
-        self.with_state(|state| {
-            state.tails.remove(&key);
-            state.owed.insert(key);
-        });
+        let mut owed = self.gate.pending();
+        let pending = owed.entry(key.clone()).or_default();
+        *pending = (*pending).max(after);
+        self.with_state(|state| state.tails.remove(&key));
+    }
+
+    /// Absence is not evidence against an outstanding create. Only one
+    /// physical version can win the conditional write over that base.
+    pub(crate) fn check_anchor(&self, native: Option<&str>, version: u64) -> Result<()> {
+        let key = branch_key(native);
+        let base = self.gate.pending().get(&key).copied().flatten();
+        if let Some(base) = base
+            && version <= base
+        {
+            return Err(OmniError::manifest_conflict(format!(
+                "a manifest write on {key} after version {base} is still pending"
+            )));
+        }
+        Ok(())
     }
 
     /// Whether this writer may owe the branch an entry, with no request.
     pub(crate) fn owes(&self, native_branch: Option<&str>) -> bool {
         let key = branch_key(native_branch);
-        self.with_state(|state| state.owed.contains(&key))
+        self.gate.pending().contains_key(&key)
     }
 
     /// The branches this writer may owe an entry, `None` for main.
     pub(crate) fn owed(&self) -> Vec<Option<String>> {
-        self.with_state(|state| {
-            state
-                .owed
-                .iter()
-                .map(|key| (key != "main").then(|| key.clone()))
-                .collect()
-        })
+        self.gate
+            .pending()
+            .keys()
+            .map(|key| (key != "main").then(|| key.clone()))
+            .collect()
     }
 
-    /// The branch was loaded from the store, so its entries are complete.
+    /// Recovery under the gate established that this anchor is covered.
     pub(crate) fn clear_owed(&self, native_branch: Option<&str>) {
         let key = branch_key(native_branch);
-        self.with_state(|state| state.owed.remove(&key));
+        self.gate.pending().remove(&key);
+    }
+
+    /// The position `named` when the entry there records `rows`'s head commit
+    /// for this branch; a refusal by name when another entry holds it.
+    pub(crate) async fn recorded_anchor(
+        &self,
+        landed: &lance::Dataset,
+        rows: &ManifestRows,
+    ) -> Result<Option<u64>> {
+        let named = rows.head.graph_manifest_version;
+        let native = landed.manifest().branch.as_deref();
+        match self.entry_at(named).await? {
+            None => Ok(None),
+            Some(back)
+                if back.head_commit_id == rows.head.graph_commit_id
+                    && back.native_branch.as_deref() == native =>
+            {
+                Ok(Some(named))
+            }
+            _ => Err(OmniError::manifest_internal(format!(
+                "log position {named}, which `__manifest` version {} of {} names for commit '{}', \
+                 holds another entry: the version cannot be recorded in the log",
+                landed.version().version,
+                native.unwrap_or("main"),
+                rows.head.graph_commit_id
+            ))),
+        }
     }
 
     /// The entry at `position` when it is the newest this writer holds.

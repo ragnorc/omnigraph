@@ -374,16 +374,22 @@ pub(crate) async fn open_manifest_branch_with_identifier(
         .ok_or_else(|| OmniError::BranchNotFound {
             branch: branch.to_string(),
         })?;
-    let branch_dataset = checkout_manifest_branch(&dataset, &row.native, VersionResolution::Latest)
-        .await
-        .map_err(|error| branch_tree_error(error, branch))?;
-    crate::migrations::guard_stamp(&branch_dataset)?;
+    let checkout = checkout_manifest_branch(&dataset, &row.native, VersionResolution::Latest).await;
     Ok(OpenedBranch {
-        dataset: branch_dataset,
+        dataset: registered_tree(&row, checkout)?,
         branch_identifier: row.identifier,
         native_branch: Some(row.native),
         main: Some(dataset),
     })
+}
+
+pub(crate) fn registered_tree(
+    row: &crate::BranchRow,
+    checkout: lance::Result<Dataset>,
+) -> Result<Dataset> {
+    let dataset = checkout.map_err(|error| branch_tree_error(error, row.logical()))?;
+    crate::migrations::guard_stamp(&dataset)?;
+    Ok(dataset)
 }
 
 pub(crate) fn table_object_id(identity: TableIdentity) -> String {

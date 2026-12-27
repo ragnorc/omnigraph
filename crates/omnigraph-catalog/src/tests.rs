@@ -11543,6 +11543,9 @@ pub(super) enum ManifestFault {
     /// The first numbered manifest create is applied, then answered by a
     /// lost acknowledgement.
     LostAcknowledgement,
+    /// Suspend the first numbered manifest create with or without having
+    /// applied it. A suspended request can still land after cancellation.
+    PauseManifest { applied: bool },
     /// A direct manifest create is refused. Optionally break the native
     /// verification reads so the commit itself returns a structured unknown.
     RefusedCreate { verification_unavailable: bool },
@@ -11582,6 +11585,7 @@ type DeferredCreate = (
 pub(super) struct ManifestRequestFault {
     fault: ManifestFault,
     pub(super) fired: Arc<std::sync::atomic::AtomicBool>,
+    pub(super) paused: Arc<tokio::sync::Notify>,
     manifest_puts: Arc<std::sync::atomic::AtomicUsize>,
     deferred: Arc<std::sync::Mutex<Option<DeferredCreate>>>,
     /// Set once the injected create or read failure has healed.
@@ -11593,6 +11597,7 @@ impl ManifestRequestFault {
         Self {
             fault,
             fired: Arc::default(),
+            paused: Arc::default(),
             manifest_puts: Arc::default(),
             deferred: Arc::default(),
             healed: Arc::default(),
@@ -11726,6 +11731,20 @@ impl object_store::ObjectStore for ManifestRequestFaultStore {
             ManifestFault::TransactionPut if first(transaction) => Err(ambiguous_store_error(
                 "<Code>SlowDown</Code><Message>Please reduce your request rate.</Message>",
             )),
+            ManifestFault::PauseManifest { applied } if first(numbered_manifest) => {
+                if applied {
+                    self.original.put_opts(location, payload, options).await?;
+                } else {
+                    *self.fault.deferred.lock().unwrap() = Some((
+                        Arc::clone(&self.original),
+                        location.clone(),
+                        payload,
+                        options,
+                    ));
+                }
+                self.fault.paused.notify_one();
+                std::future::pending().await
+            }
             ManifestFault::LostAcknowledgement if first(numbered_manifest || log_create) => {
                 self.original.put_opts(location, payload, options).await?;
                 Err(ambiguous_store_error("connection reset after the request"))

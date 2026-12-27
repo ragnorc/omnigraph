@@ -1608,27 +1608,37 @@ impl TableTagInventory {
     }
 }
 
+async fn inventory_main(db: &Omnigraph) -> Result<CollectorBranch> {
+    ManifestCoordinator::collector_branch_under_control_gates(
+        &db.write_queue.collection,
+        db.root_uri(),
+        None,
+        &db.control_session(),
+    )
+    .await
+}
+
 // Listing precedes cleanup's control-gate acquisition; a listed branch can
 // retire while cleanup waits for its gate. The report-only path holds no gates.
 // A missing inventory member invalidates the whole capture, just like a changed
 // identity or head. Only the matching typed branch miss proves this conflict:
 // missing manifests, malformed refs and other storage failures keep their cause.
-async fn open_inventory_branch(db: &Omnigraph, branch: Option<&str>) -> Result<CollectorBranch> {
-    ManifestCoordinator::collector_branch_under_control_gates(
-        &db.write_queue.collection,
-        db.root_uri(),
-        branch,
-        &db.control_session(),
-    )
-    .await
-    .map_err(|error| match error {
-        OmniError::BranchNotFound { branch: missing } if branch == Some(missing.as_str()) => {
-            OmniError::manifest_conflict(format!(
-                "collector branch '{missing}' disappeared during capture; retry cleanup"
-            ))
-        }
-        other => other,
-    })
+async fn open_inventory_branch(
+    db: &Omnigraph,
+    registry: &CollectorBranch,
+    branch: &str,
+) -> Result<CollectorBranch> {
+    registry
+        .registered_branch(&db.write_queue.collection, branch)
+        .await
+        .map_err(|error| match error {
+            OmniError::BranchNotFound { branch: missing } if branch == missing => {
+                OmniError::manifest_conflict(format!(
+                    "collector branch '{missing}' disappeared during capture; retry cleanup"
+                ))
+            }
+            other => other,
+        })
 }
 
 /// Plan one run over `branches` (every live graph branch), deleting nothing
@@ -1649,7 +1659,7 @@ pub(crate) async fn plan_collection(
     let mut roots = PinRoots::new();
     let mut tables = TableLocations::new();
     let mut table_tags = HashMap::new();
-    let main = open_inventory_branch(db, None).await?;
+    let main = inventory_main(db).await?;
     report.release = ReleaseInventory::capture(&main).await?;
     let tags = ManifestTagInventory::capture(main.dataset()).await?;
     let mut unattached_reader =
@@ -1661,7 +1671,7 @@ pub(crate) async fn plan_collection(
             None => main.take().ok_or_else(|| {
                 OmniError::manifest_internal("collector captured main more than once")
             })?,
-            Some(logical) => match open_inventory_branch(db, Some(logical.as_str())).await {
+            Some(logical) => match open_inventory_branch(db, &registry, logical).await {
                 Ok(opened) => opened,
                 Err(OmniError::BranchNotReady { .. }) => {
                     let fork_point = registry.fork_point_snapshot(db.root_uri(), logical).await?;
@@ -1986,8 +1996,12 @@ pub(crate) async fn plan_collection(
             "collector branch inventory changed during capture; retry cleanup",
         ));
     }
+    let fresh = inventory_main(db).await?;
     for view in &views {
-        let current = open_inventory_branch(db, view.branch.as_deref()).await?;
+        let current = match view.branch.as_deref() {
+            None => fresh.clone(),
+            Some(logical) => open_inventory_branch(db, &fresh, logical).await?,
+        };
         report.cost.manifest_rechecks += 1;
         if incarnation_key(current.identifier())? != view.identifier
             || (current.head_version() != view.manifest_version

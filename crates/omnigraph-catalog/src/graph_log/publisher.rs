@@ -9,14 +9,13 @@
 //! version, the entry standing on it, so the log is complete and no reader
 //! opens "latest". For such a record the version is the commit: it crosses the
 //! publish seams, the entry over it crosses none, and a version left with no
-//! entry is owed one, appended by the session's next load or freshness probe
-//! of the branch and before any other record of the session commits. A
-//! publication's rows name its number, so its entry is created at exactly
-//! that position: every record of a process commits under the log's one gate,
-//! which a version-first publication holds from the check of its number to
-//! its entry, and an entry that cannot take the position its version names is
-//! refused. The branch's owner holds its tail, the rows and the anchor they
-//! stand on, so its next publication loads nothing.
+//! entry is owed one. The process shares that obligation across sessions
+//! under the same gate that serializes its writes to this log. A fresh open
+//! under the gate must settle a possibly outstanding write before another
+//! record can commit. The gate cannot exclude other processes or survive a
+//! restart. A checkpoint whose position is already taken by another record
+//! is refused. The branch's owner holds its tail, the rows and the anchor
+//! they stand on, so its next publication loads nothing.
 
 use std::sync::{Arc, Mutex};
 
@@ -30,6 +29,7 @@ use super::log::{
 };
 use super::reader::newest_incarnation;
 use crate::error::{CompletionEvidence, OmniError, Result};
+use crate::manifest_request::ManifestRequestProbe;
 use crate::publisher::{
     ChainCommit, ClaimIntent, CommitPoint, Committed, ForkRows, LoadedPublishState,
     PUBLISH_POST_MERGE_PRE_ACK, PUBLISH_PRE_MERGE, PUBLISH_READ_BACK, Publication, PublicationSlot,
@@ -462,15 +462,49 @@ impl GraphLogCommit {
             .ok_or_else(|| Self::lost(at))
     }
 
-    /// Note that `native`'s anchor may hold a version with no entry over it
-    /// and let go of the branch, so this session's next load or freshness
-    /// probe of it reads the anchor and appends the entry.
-    fn owe(&self, store: &LogStore, native: Option<&str>) {
-        store.owe(native);
-        self.forget();
+    /// Keep the write under the gate until both the physical anchor and
+    /// its entry are settled. Dropping the future can lose the first reply
+    /// just as surely as an explicit storage error.
+    async fn write_anchor<F: Future<Output = Result<Committed>>>(
+        &self,
+        store: &LogStore,
+        native: Option<&str>,
+        base: u64,
+        write: impl FnOnce(ManifestRequestProbe) -> F,
+    ) -> Result<Committed> {
+        struct Pending<'a> {
+            writer: &'a GraphLogCommit,
+            store: &'a LogStore,
+            native: Option<&'a str>,
+            base: u64,
+            probe: ManifestRequestProbe,
+            unsettled: bool,
+        }
+
+        impl Drop for Pending<'_> {
+            fn drop(&mut self) {
+                if self.unsettled {
+                    let after = self.probe.outcome().may_have_landed().then_some(self.base);
+                    self.store.owe(self.native, after);
+                    self.writer.forget();
+                }
+            }
+        }
+
+        let mut pending = Pending {
+            writer: self,
+            store,
+            native,
+            base,
+            probe: ManifestRequestProbe::new(),
+            unsettled: true,
+        };
+        let result = write(pending.probe.clone()).await;
+        pending.unsettled = result.as_ref().is_err_and(|err| !published_nothing(err));
+        result
     }
 
-    /// Append the entry this session owes `native`, if it owes one, before a
+    /// Append the entry this process owes `native`, if it owes one, before a
     /// freshness probe of the branch answers: a load reads the anchor's
     /// latest version and adopts it.
     pub(crate) async fn settle_owed(
@@ -571,33 +605,6 @@ impl GraphLogCommit {
         })
     }
 
-    /// The position `named` when the entry there records `rows`'s head commit
-    /// for this branch; a refusal by name when another entry holds it.
-    async fn settled_at(
-        &self,
-        store: &LogStore,
-        landed: &Dataset,
-        rows: &ManifestRows,
-        named: u64,
-    ) -> Result<u64> {
-        let native = landed.manifest().branch.as_deref();
-        match store.entry_at(named).await? {
-            Some(back)
-                if back.head_commit_id == rows.head.graph_commit_id
-                    && back.native_branch.as_deref() == native =>
-            {
-                Ok(named)
-            }
-            _ => Err(OmniError::manifest_internal(format!(
-                "log position {named}, which `__manifest` version {} of {} names for commit '{}', \
-                 holds another entry: the version cannot be recorded in the log",
-                landed.version().version,
-                native.unwrap_or("main"),
-                rows.head.graph_commit_id
-            ))),
-        }
-    }
-
     /// The chain's open of the bound branch, adopted: the log's own tail over
     /// it, its position the number the publication is checked against. A
     /// caller that holds the log's gate says so with `gated`.
@@ -634,10 +641,10 @@ impl GraphLogCommit {
                 .then_some(rows.head.graph_manifest_version);
             let next = store.allocate_position(0).await?;
             let number = match named {
-                Some(named) if named < next => {
-                    self.settled_at(store, &opened.dataset, &rows, named)
-                        .await?
-                }
+                Some(named) if named < next => store
+                    .recorded_anchor(&opened.dataset, &rows)
+                    .await?
+                    .ok_or_else(|| Self::lost(Some(named)))?,
                 _ => match self
                     .append_over(
                         &opened.dataset,
@@ -652,10 +659,10 @@ impl GraphLogCommit {
                 {
                     Some(number) => number,
                     None => match named {
-                        Some(named) => {
-                            self.settled_at(store, &opened.dataset, &rows, named)
-                                .await?
-                        }
+                        Some(named) => store
+                            .recorded_anchor(&opened.dataset, &rows)
+                            .await?
+                            .ok_or_else(|| Self::lost(Some(named)))?,
                         None => return Err(owed(Self::lost(None))),
                     },
                 },
@@ -736,12 +743,13 @@ impl GraphLogCommit {
                 "the branch lifetime changed during log recovery",
             ));
         }
-        let state = self.adopt(opened, true).await?;
+        store.check_anchor(native, opened.dataset.version().version)?;
+        let state = Box::pin(self.adopt(opened, true)).await?;
         store.clear_owed(native);
         Ok(state)
     }
 
-    /// Append the entries this session owes before a record takes a position,
+    /// Append the entries this process owes before a record takes a position,
     /// so a version with no entry yet keeps the number its rows name.
     async fn settle_owed_entries(&self, store: &LogStore) -> Result<()> {
         for native in store.owed() {
@@ -801,26 +809,30 @@ impl GraphLogCommit {
                 })
                 .into_iter()
                 .collect();
-            let landed = match self.chain.write_version(publication, &metadata).await {
-                Ok(Some(landed)) => landed,
-                Ok(None) => {
-                    self.forget();
-                    return Ok(Committed::Lost);
-                }
-                Err(err) => {
-                    if !published_nothing(&err) {
-                        self.owe(store, native.as_deref());
-                    }
-                    return Err(err);
-                }
-            };
-            return match self.record_version(&landed, next, Some(number)).await {
-                Ok(number) => Ok(Committed::at(landed, number)),
-                Err(err) => {
-                    self.owe(store, native.as_deref());
-                    Err(err.with_completion_evidence(CompletionEvidence::Uncertain))
-                }
-            };
+            return self
+                .write_anchor(
+                    store,
+                    native.as_deref(),
+                    dataset.version().version,
+                    |probe| async move {
+                        let Some(landed) = self
+                            .chain
+                            .write_version(publication, &metadata, probe)
+                            .await?
+                        else {
+                            self.forget();
+                            return Ok(Committed::Lost);
+                        };
+                        let number = self
+                            .record_version(&landed, next, Some(number))
+                            .await
+                            .map_err(|err| {
+                                err.with_completion_evidence(CompletionEvidence::Uncertain)
+                            })?;
+                        Ok(Committed::at(landed, number))
+                    },
+                )
+                .await;
         }
         let main = self
             .held
@@ -920,23 +932,27 @@ impl GraphLogCommit {
     ) -> Result<Committed> {
         let store = self.store().await?;
         let native = dataset.manifest().branch.clone();
-        let landed = match self.chain.write_row(intent, dataset, rows, entries).await {
-            Ok(landed) => landed,
-            Err(err) => {
-                if !published_nothing(&err) {
-                    self.owe(store, native.as_deref());
-                }
-                return Err(err);
-            }
-        };
-        rows.branch_rows = Arc::new(crate::BranchRows::decode(landed.manifest())?);
-        match self.record_row(&landed, rows).await {
-            Ok(number) => Ok(Committed::at(landed, number)),
-            Err(err) => {
-                self.owe(store, native.as_deref());
-                Err(err.with_completion_evidence(CompletionEvidence::Uncertain))
-            }
-        }
+        self.write_anchor(
+            store,
+            native.as_deref(),
+            dataset.version().version,
+            |probe| async move {
+                let landed = self
+                    .chain
+                    .write_row(intent, dataset, rows, entries, probe)
+                    .await?;
+                let after_landing =
+                    |err: OmniError| err.with_completion_evidence(CompletionEvidence::Uncertain);
+                rows.branch_rows =
+                    Arc::new(crate::BranchRows::decode(landed.manifest()).map_err(after_landing)?);
+                let number = self
+                    .record_row(&landed, rows)
+                    .await
+                    .map_err(after_landing)?;
+                Ok(Committed::at(landed, number))
+            },
+        )
+        .await
     }
 
     /// A branch's start: the fork point's rows as the first entry of
@@ -1422,6 +1438,7 @@ mod tests {
                 crate::migrations::DRAINED_THROUGH_KEY.to_string(),
                 "3".to_string(),
             )],
+            crate::manifest_request::ManifestRequestProbe::new(),
         )
         .await
         .unwrap();
@@ -1442,6 +1459,24 @@ mod tests {
             Some("orphan"),
             "the version that folds the log through the tail is the head"
         );
+        assert_eq!(
+            reader.version(),
+            4,
+            "the checkpoint cannot reuse its predecessor's coordinate"
+        );
+        assert_eq!(
+            log_files(dir.path()).len(),
+            2,
+            "a read cannot publish the repair"
+        );
+        let exact = ManifestCoordinator::snapshot_at(uri, None, reader.version())
+            .await
+            .unwrap();
+        assert_eq!(head_of(&exact).as_deref(), Some("orphan"));
+        let before = ManifestCoordinator::snapshot_at(uri, None, 3)
+            .await
+            .unwrap();
+        assert_eq!(head_of(&before).as_deref(), Some("p1"));
         let next = reader
             .publisher()
             .publish(&[], &HashMap::new(), Some(&intent("after")))
@@ -1520,6 +1555,43 @@ mod tests {
             .join(format!("__log/entries/{:020}", tombstone.position));
         std::fs::rename(path, dir.path().join("parked")).unwrap();
         assert!(store.retirement_holds(&retired).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_inventory_pass_uses_one_directory_and_the_next_pass_sees_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let uri = dir.path().to_str().unwrap();
+        let main = graph_with_a_branch(uri).await;
+        let session = main.control_session();
+        let access = crate::CollectionAccess::default();
+        access.admit(uri).unwrap();
+        let capture = || {
+            ManifestCoordinator::collector_branch_under_control_gates(&access, uri, None, &session)
+        };
+        let fix = ManifestCoordinator::open_at_branch_with_session(uri, "fix", &session)
+            .await
+            .unwrap()
+            .publisher();
+        let first = fix
+            .publish(&[], &HashMap::new(), Some(&on_fix("first")))
+            .await
+            .unwrap();
+        let inventory = capture().await.unwrap();
+        let next = fix
+            .publish(&[], &HashMap::new(), Some(&on_fix("next")))
+            .await
+            .unwrap();
+        let fresh = capture().await.unwrap();
+        assert_eq!(inventory.head_version(), fresh.head_version());
+        assert_ne!(first.number, next.number);
+        for (root, cut) in [(&inventory, &first), (&fresh, &next)] {
+            let member = root.registered_branch(&access, "fix").await.unwrap();
+            assert_eq!(member.head_version(), cut.number);
+            assert_eq!(
+                member.snapshot().await.unwrap().graph_head(Some("fix")),
+                Some(cut.head.graph_commit_id.as_str())
+            );
+        }
     }
 
     #[tokio::test]
@@ -1682,8 +1754,7 @@ mod tests {
         // A missing log object does not prove a retention decision.
         let error = ManifestCoordinator::snapshot_at(uri, None, old)
             .await
-            .err()
-            .expect("a fresh session must read the missing entry");
+            .expect_err("a fresh session must read the missing entry");
         assert_eq!(
             error.storage_failure().map(|failure| failure.kind),
             Some(crate::error::StorageFailureKind::NotFound),
@@ -1814,6 +1885,7 @@ mod tests {
                 crate::migrations::DRAINED_THROUGH_KEY.to_string(),
                 tail.position.to_string(),
             )],
+            crate::manifest_request::ManifestRequestProbe::new(),
         )
         .await
         .unwrap();
@@ -1986,6 +2058,100 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancellation_after_a_manifest_write_preserves_its_entry() {
+        for independent in [true, false] {
+            for row in [false, true] {
+                for applied in [true, false] {
+                    checkpoint_recovery(row, applied, independent).await;
+                }
+            }
+        }
+    }
+
+    async fn checkpoint_recovery(row: bool, applied: bool, independent: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let uri = dir.path().to_str().unwrap();
+        graph_with_a_branch(uri).await;
+        let fault = ManifestRequestFault::new(ManifestFault::PauseManifest { applied });
+        let session = file_session_with_fault(Some(fault.clone()));
+        let mut main = ManifestCoordinator::open_with_session(uri, &session)
+            .await
+            .unwrap();
+        let sibling_session = if independent {
+            file_session_with_fault(None)
+        } else {
+            Arc::clone(&session)
+        };
+        let fix = ManifestCoordinator::open_at_branch_with_session(uri, "fix", &sibling_session)
+            .await
+            .unwrap()
+            .publisher();
+        let store = LogStore::open(uri, &session, &LOG_PREFIX).await.unwrap();
+        let body = HashMap::new();
+        let mut commit = String::new();
+        // Drop the caller before it knows whether the checkpoint or
+        // registration is on disk.
+        let write = async {
+            if row {
+                main.create_branch("paused", None).await.unwrap();
+            } else {
+                let publisher = main.publisher();
+                for i in 0..=super::SNAPSHOT_EVERY {
+                    commit = format!("commit-{i}");
+                    publisher
+                        .publish(&[], &body, Some(&intent(&commit)))
+                        .await
+                        .unwrap();
+                }
+            }
+        };
+        tokio::select! {
+            _ = fault.paused.notified() => {}
+            _ = write => panic!("no manifest write"),
+            _ = tokio::time::sleep(std::time::Duration::from_secs(10)) => panic!("no acknowledgement"),
+        }
+        let position = store.newest_position().await.unwrap().unwrap() + 1;
+        assert!(store.owes(None), "registration={row}");
+        if !applied {
+            // Seeing the old anchor again does not cancel the request.
+            let refused = fix
+                .publish(&[], &body, Some(&on_fix("too-early")))
+                .await
+                .expect_err("the first request can still land");
+            assert!(refused.to_string().contains("still pending"), "{refused}");
+            assert!(store.owes(None));
+            assert!(store.read_raw(position).await.unwrap().is_none());
+            assert!(fault.land().await);
+        }
+        let sibling = fix
+            .publish(&[], &body, Some(&on_fix("sibling")))
+            .await
+            .unwrap();
+        assert_eq!(
+            sibling.number,
+            position + 1,
+            "independent={independent}, registration={row}, landed={applied}"
+        );
+        assert!(!store.owes(None));
+        let recovered = ManifestCoordinator::snapshot_at(uri, None, position)
+            .await
+            .unwrap();
+        if row {
+            assert!(recovered.branch_rows().by_logical("paused").is_some());
+        } else {
+            assert_eq!(recovered.graph_head(None), Some(commit.as_str()));
+        }
+        let after = main
+            .publisher()
+            .publish(&[], &body, Some(&intent("after")))
+            .await
+            .unwrap();
+        if !row {
+            assert_eq!(after.parent_commit_id.as_deref(), Some(commit.as_str()));
+        }
+    }
+
+    #[tokio::test]
     async fn an_entry_owed_to_one_branch_is_appended_before_another_branch_s_record() {
         let dir = tempfile::tempdir().unwrap();
         let uri = dir.path().to_str().unwrap();
@@ -1993,7 +2159,7 @@ mod tests {
         let session = main.control_session();
         let store = LogStore::open(uri, &session, &LOG_PREFIX).await.unwrap();
         let number = version_without_its_entry(uri, &store, "owed").await;
-        store.owe(None);
+        store.owe(None, None);
         {
             // Stop recovery at its first asynchronous storage operation.
             // The next writer must still repair main before using its slot.
@@ -2041,6 +2207,7 @@ mod tests {
             .await
             .unwrap();
         let number = version_without_its_entry(uri, &store, "unrecorded").await;
+        let writer = ManifestCoordinator::open(uri).await.unwrap().publisher();
 
         let beside = ManifestCoordinator::open_at_branch(uri, "fix")
             .await
@@ -2050,10 +2217,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(beside.number, number);
-        let refused = ManifestCoordinator::open(uri)
-            .await
-            .unwrap()
-            .publisher()
+        let refused = writer
             .publish(&[], &HashMap::new(), Some(&intent("after")))
             .await
             .expect_err("the version's entry cannot take a position another branch's entry holds");
@@ -2061,6 +2225,15 @@ mod tests {
             refused.to_string().contains("holds another entry"),
             "{refused}"
         );
+
+        let Err(error) = ManifestCoordinator::open(uri).await else {
+            panic!("a reader exposed the checkpoint at a position held by another branch");
+        };
+        assert!(error.to_string().contains("holds another entry"), "{error}");
+        let sibling = ManifestCoordinator::snapshot_at(uri, Some("fix"), number)
+            .await
+            .unwrap();
+        assert_eq!(sibling.graph_head(Some("fix")), Some("beside"));
     }
 
     async fn log_with_fault(uri: &str, fault: &ManifestRequestFault) -> ManifestCoordinator {

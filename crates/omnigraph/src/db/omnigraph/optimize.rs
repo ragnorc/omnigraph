@@ -2343,9 +2343,15 @@ async fn cleanup_detached_only(
         .load_full()
         .reconcile_retirements(
             &db.write_queue.collection,
-            inventory.as_ref().map(|i| &i.retired),
+            inventory.as_ref().ok().map(|i| &i.retired),
         )
-        .await?;
+        .await;
+    // A deferred tree sweep can report an inventory failure with its stats.
+    // When release itself requires that inventory, preserve its typed refusal.
+    let holds = match holds {
+        Ok(holds) => holds,
+        Err(error) => return Err(inventory.err().unwrap_or(error)),
+    };
     let plan =
         super::collector::authorize_collection(db, keep_versions, cutoff, graph_branches).await?;
     if plan.release.is_some()

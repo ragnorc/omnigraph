@@ -4030,8 +4030,19 @@ async fn cleanup_fails_closed_when_live_lazy_branch_pin_is_unopenable() {
 /// Bound the tag inventory before opening a body or authorizing any deletion.
 #[tokio::test]
 async fn cleanup_refuses_an_oversized_native_tag_inventory_before_authorizing_issue_1589() {
+    check_oversized_native_tag_inventory(&tempfile::tempdir().unwrap()).await;
+}
+
+#[cfg(feature = "dst")]
+#[tokio::test]
+async fn log_cleanup_preserves_the_inventory_limit_issue_1589() {
     let dir = tempfile::tempdir().unwrap();
-    let db = init_and_load(&dir).await;
+    helpers::log_root(dir.path().to_str().unwrap());
+    check_oversized_native_tag_inventory(&dir).await;
+}
+
+async fn check_oversized_native_tag_inventory(dir: &tempfile::TempDir) {
+    let db = init_and_load(dir).await;
     add_person_fragments(&db).await;
     let person = node_table_uri(&db, "Person").await;
     let before = detached_versions(&person).await;

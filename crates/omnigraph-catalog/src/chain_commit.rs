@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use lance::Dataset;
 
 use crate::error::{CompletionEvidence, OmniError, Result};
+use crate::manifest_request::ManifestRequestProbe;
 use crate::publisher::{
     ChainCommit, CommitPoint, Committed, LoadedPublishState, PublicationSlot, Record,
 };
@@ -32,7 +33,10 @@ impl CommitPoint for ChainCommit {
     async fn commit(&self, record: Record<'_>) -> Result<Committed> {
         match record {
             Record::Publication(publication) => {
-                let Some(landed) = self.write_version(publication, &[]).await? else {
+                let Some(landed) = self
+                    .write_version(publication, &[], ManifestRequestProbe::new())
+                    .await?
+                else {
                     return Ok(Committed::Lost);
                 };
                 let version = landed.version().version;
@@ -51,7 +55,16 @@ impl CommitPoint for ChainCommit {
                 dataset,
                 rows,
                 cold,
-            } => match self.merge_rows(dataset.clone(), rows, cold, &[]).await {
+            } => match self
+                .merge_rows(
+                    dataset.clone(),
+                    rows,
+                    cold,
+                    &[],
+                    ManifestRequestProbe::new(),
+                )
+                .await
+            {
                 Ok(landed) => {
                     let version = landed.version().version;
                     Ok(Committed::at(landed, version))
@@ -64,7 +77,9 @@ impl CommitPoint for ChainCommit {
                 rows,
                 entries,
             } => {
-                let landed = self.write_row(intent, dataset, rows, entries).await?;
+                let landed = self
+                    .write_row(intent, dataset, rows, entries, ManifestRequestProbe::new())
+                    .await?;
                 rows.branch_rows = Arc::new(crate::BranchRows::decode(landed.manifest())?);
                 let version = landed.version().version;
                 Ok(Committed::at(landed, version))
