@@ -336,14 +336,19 @@ mod tests {
             encode_head(Some(&longest_block_head))
         );
         assert_eq!(tag.len(), 178 + slot_digits);
+        // Lance Tags::create publishes a .json object. Local put_if_absent
+        // stages under an independent name. Keep the more conservative
+        // suffix budget below for stores that stage beside the target.
+        let filename = format!("{tag}.json");
+        assert_eq!(filename.len(), 183 + slot_digits);
+        assert!(filename.len() <= 255);
         let staged = format!("{tag}.json.tmp.{}#1", "0".repeat(32));
         assert_eq!(staged.len(), 222 + slot_digits);
         let longest_counter = format!("{tag}.json.tmp.{}#{}", "0".repeat(32), u64::MAX);
         assert_eq!(longest_counter.len(), 241 + slot_digits);
         assert!(
             longest_counter.len() <= 255,
-            "the tag's real staging path (Lance's `.json.tmp.<uuid>` plus the local object \
-             store's `#<counter>`) fits a local filename"
+            "the tag still fits with a target-relative staging suffix"
         );
 
         for malformed in [
