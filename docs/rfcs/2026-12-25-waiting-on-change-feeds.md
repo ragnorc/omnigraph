@@ -23,7 +23,11 @@ blocked_on:
 
 ## Summary
 
-A consumer installs state with `changes baseline` and then reads what changed. Today `changes poll` returns immediately. The proposed `changes read` also accepts a bounded wait. Both baseline and a completed feed read produce a durable cursor. Waiting changes when a read returns. It creates no subscription and requires no new recovery procedure. A connector can already install a baseline and continue by cursor over [today's polling interface](../user/branching/changes.md). The guarded query handoff and server wait need transport changes.
+Change data capture (CDC) follows the published commits of one branch. Comparing only the first and last table versions can lose intermediate updates. A physical log entry can hold several commits or only a control change. Consumers need to resume after a complete graph commit through either storage layout.
+
+Use [`changes baseline` and `changes poll`](../user/branching/changes.md#follow-a-branch) today. A baseline pairs state with the cursor for that exact cut. `changes poll --max-commits 1` returns at most one complete commit, even if it spans pages. HTTP and MCP expose the same limit per page as `max_commits`. Only a terminal cursor can advance durable progress. A page token continues the current answer.
+
+The proposed `changes read` accepts an explicit starting point and an optional bounded wait. A query could return the branch lifetime and commit it actually read, so a consumer can start after that cut even if the branch advances before the next request. This handoff and server-side waiting still need transport changes. Waiting creates no subscription and requires no new recovery procedure.
 
 Contract ([the contract](../dev/contract.md)). Targets E1–E7, read:2, read:5–7, read:12 and write:5–7. A waiting read selects its answer at the final successful probe within the request. This needs an explicit timing rule alongside head at start in Definitions. It covers progress under existing filters. Waiting for a matching change in read:8 and G10 still requires a client loop. This draft proposes semantics for conditions over changed entities. The served language and durable write identity (G7) remain open. This revision adds an optional commit limit to immediate polls. It preserves the existing stored cursors and default behavior. The remaining changes are proposals.
 
