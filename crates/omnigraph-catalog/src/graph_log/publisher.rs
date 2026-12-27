@@ -1659,6 +1659,22 @@ mod tests {
         assert!(cached.previous > 0);
         let path = dir.path().join(format!("__log/entries/{old:020}"));
         std::fs::rename(&path, dir.path().join("missing")).unwrap();
+        // A missing log object does not prove a retention decision.
+        let error = ManifestCoordinator::snapshot_at(uri, None, old)
+            .await
+            .err()
+            .expect("a fresh session must read the missing entry");
+        assert_eq!(
+            error.storage_failure().map(|failure| failure.kind),
+            Some(crate::error::StorageFailureKind::NotFound),
+            "{error}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("__log/entries/{old:020}")),
+            "{error}"
+        );
         let refused = capture().await.err().expect("missing interior entry");
         assert!(
             refused

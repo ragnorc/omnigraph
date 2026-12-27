@@ -52,29 +52,17 @@ impl LogReader {
     pub(crate) async fn resolve(&self, branch: OnBranch<'_>, number: u64) -> Result<Resolved> {
         let store = self.store().await?;
         let Some(entry) = store.entry_at(number).await? else {
-            if store.origin().is_none() {
-                store.newest_entry().await?;
-            }
-            return match (store.origin(), store.known_newest()) {
-                (Some(origin), Some(newest)) if number >= origin && number <= newest => {
-                    Err(OmniError::HistoricalVersionReclaimed {
-                        published_dataset_version: number,
-                    })
-                }
-                _ => {
-                    let dataset = crate::layout::open_manifest_dataset_at_with_session(
-                        &self.root_uri,
-                        branch.name(),
-                        number,
-                        &self.session,
-                    )
-                    .await?;
-                    Ok(Resolved {
-                        dataset,
-                        at: number,
-                    })
-                }
-            };
+            let dataset = crate::layout::open_manifest_dataset_at_with_session(
+                &self.root_uri,
+                branch.name(),
+                number,
+                &self.session,
+            )
+            .await?;
+            return Ok(Resolved {
+                dataset,
+                at: number,
+            });
         };
         let native_logical = entry
             .native_branch
@@ -115,16 +103,8 @@ impl LogReader {
     ) -> Result<ManifestRows> {
         let store = self.store().await?;
         let Some(entry) = store.entry_at(at).await? else {
-            if store.origin().is_none() {
-                store.newest_entry().await?;
-            }
-            return match (store.origin(), store.known_newest()) {
-                (Some(origin), Some(newest)) if at >= origin && at <= newest => {
-                    Err(OmniError::HistoricalVersionReclaimed {
-                        published_dataset_version: at,
-                    })
-                }
-                (Some(origin), _) if at < origin => chain_rows(dataset, at, with_contract).await,
+            return match store.origin() {
+                Some(origin) if at < origin => chain_rows(dataset, at, with_contract).await,
                 _ => Err(OmniError::manifest_internal(format!(
                     "the graph log at '{}' holds no entry at position {at}",
                     self.root_uri

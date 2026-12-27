@@ -723,12 +723,10 @@ impl LogStore {
                 )));
             }
             let previous = last.previous;
-            let Some(earlier) = self.read_raw(previous).await? else {
-                return Err(OmniError::manifest_internal(format!(
-                    "log entry {} folds onto entry {previous}, which the log does not hold",
-                    deltas[0].position
-                )));
-            };
+            let earlier = self
+                .read_raw(previous)
+                .await?
+                .ok_or_else(|| self.missing_entry(previous))?;
             deltas.push(earlier);
         }
         let base = deltas.pop().expect("the walk ended at a snapshot");
@@ -1072,13 +1070,36 @@ impl LogStore {
         self.entry_at(position).await
     }
 
-    /// The entry at `position`: the one this writer holds when it is the
-    /// newest, else one get.
+    fn missing_entry(&self, position: u64) -> OmniError {
+        OmniError::storage(lance::Error::not_found(
+            self.entry_path(position).to_string(),
+        ))
+    }
+
+    /// A number before the log's origin may refer to a physical version.
+    /// Missing objects in the accepted prefix are storage failures. A
+    /// retention decision requires positive evidence of release.
     pub(crate) async fn entry_at(&self, position: u64) -> Result<Option<Entry>> {
         if let Some(entry) = self.held_entry(position) {
             return Ok(Some(entry));
         }
-        self.read(position).await
+        if let Some(entry) = self.read(position).await? {
+            return Ok(Some(entry));
+        }
+        if self.known_newest().is_none_or(|end| position > end) {
+            self.newest_entry().await?;
+        }
+        match (self.origin(), self.known_newest()) {
+            (Some(origin), Some(end)) if (origin..=end).contains(&position) => {
+                // A concurrent create can land between the miss and
+                // discovery. Confirm absence against that observed prefix.
+                self.read(position)
+                    .await?
+                    .map(Some)
+                    .ok_or_else(|| self.missing_entry(position))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// The newest entry, read from the store (one listing and one get), which
@@ -1087,9 +1108,10 @@ impl LogStore {
         let Some(position) = self.newest_position().await? else {
             return Ok(None);
         };
-        let Some(entry) = self.read(position).await? else {
-            return Ok(None);
-        };
+        let entry = self
+            .read(position)
+            .await?
+            .ok_or_else(|| self.missing_entry(position))?;
         self.learn(&entry);
         Ok(Some(entry))
     }
