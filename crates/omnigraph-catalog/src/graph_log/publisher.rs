@@ -1118,7 +1118,18 @@ mod tests {
 
     #[tokio::test]
     async fn a_graph_born_under_the_log_publishes_entries_and_reopens_from_them() {
-        let dir = tempfile::tempdir().unwrap();
+        for dir in [
+            tempfile::tempdir().unwrap(),
+            tempfile::Builder::new()
+                .prefix("graph #1 ")
+                .tempdir()
+                .unwrap(),
+        ] {
+            check_log_reopen(&dir).await;
+        }
+    }
+
+    async fn check_log_reopen(dir: &tempfile::TempDir) {
         let uri = dir.path().to_str().unwrap();
         crate::catalog_format::configure(uri, crate::catalog_format::CatalogFormat::Log);
         ManifestCoordinator::init(uri, &any_catalog())

@@ -523,17 +523,12 @@ impl LogStore {
             .build_object_store()
             .await
             .map_err(OmniError::storage)?;
-        let parts: Vec<String> = base_path
-            .parts()
-            .map(|part| part.as_ref().to_string())
-            .collect();
-        let root_parts = &parts[..parts.len().saturating_sub(1)];
-        let prefix_path = Path::from_iter(
-            root_parts
-                .iter()
-                .map(String::as_str)
-                .chain(prefix.iter().copied()),
-        );
+        // Keep the store's path components intact. Re-parsing their text
+        // as new path segments escapes an already encoded directory twice.
+        let mut prefix_path = base_path
+            .parent()
+            .ok_or_else(|| OmniError::manifest_internal("the manifest has no graph directory"))?;
+        prefix_path.extend(prefix.iter().copied());
         Ok(Self {
             key: state_key(root_uri, session, prefix),
             root_uri: root_uri.to_string(),
