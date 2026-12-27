@@ -13,7 +13,7 @@ use lance_table::io::commit::{ManifestLocation, ManifestNamingScheme};
 use lance_table::io::manifest::{read_manifest, read_manifest_indexes};
 use omnigraph_core::branch_base::recorded_bases;
 
-use crate::db::commit_graph::{CommitGraph, GraphCommit, Lineage, MergeBaseResolver};
+use crate::db::commit_graph::{GraphCommit, Lineage, MergeBaseResolver};
 use crate::db::manifest::cleanup_release::{CleanupRelease, ReleaseRoots, ReleaseSnapshot};
 use crate::db::manifest::retention::{ManifestTagInventory, incarnation_digest, merge_input_owner};
 use crate::db::manifest::{CatalogSnapshot, CollectorBranch, DatasetEntry, ManifestCoordinator};
@@ -1170,48 +1170,33 @@ struct BranchView {
     /// advances the version.
     cut: Vec<TablePinKey>,
     head: Option<String>,
-    commit_graph: CommitGraph,
-    /// The lineage of the captured head, read when a staging's judgement
-    /// first needs it.
-    ancestry: Option<Lineage>,
+    ancestry: Lineage,
     /// The branch's first-parent lineage strictly below the snapshot's head,
     /// walked as far as a staging's judgement needed it.
     lineage: HashSet<String>,
     lineage_cursor: Option<String>,
-    lineage_started: bool,
 }
 
 impl BranchView {
     /// Whether `commit` sits on the branch's first-parent lineage strictly
     /// below the snapshot's head. The walk starts at that head, so a commit
     /// published after the snapshot is never found.
-    async fn lineage_holds(&mut self, commit: &str) -> Result<bool> {
+    fn lineage_holds(&mut self, commit: &str) -> bool {
         if self.lineage.contains(commit) {
-            return Ok(true);
+            return true;
         }
-        if !self.lineage_started {
-            self.lineage_started = true;
-            let Some(head) = self.head.clone() else {
-                return Ok(false);
-            };
-            let ancestry = self.commit_graph.lineage().await?;
-            self.lineage_cursor = ancestry
-                .get_commit(&head)
-                .and_then(|commit| commit.parent_commit_id.clone());
-            self.ancestry = Some(ancestry);
-        }
-        let ancestry = self.ancestry.as_ref();
         while let Some(id) = self.lineage_cursor.take() {
-            self.lineage_cursor = ancestry
-                .and_then(|ancestry| ancestry.get_commit(&id))
+            self.lineage_cursor = self
+                .ancestry
+                .get_commit(&id)
                 .and_then(|commit| commit.parent_commit_id.clone())
                 .filter(|parent| !self.lineage.contains(parent));
             self.lineage.insert(id.clone());
             if id == commit {
-                return Ok(true);
+                return true;
             }
         }
-        Ok(false)
+        false
     }
 }
 
@@ -1269,7 +1254,7 @@ async fn retained_versions(
 /// floor. A fork also retains its inherited snapshot on its own tree.
 async fn released_versions(
     opened: &CollectorBranch,
-    graph: &CommitGraph,
+    lineage: &Lineage,
     keep: Option<u32>,
     cutoff: Option<chrono::DateTime<chrono::Utc>>,
     release: &mut ReleaseInventory,
@@ -1284,7 +1269,6 @@ async fn released_versions(
         .as_deref()
         .unwrap_or("main");
     let mut publications = BTreeMap::new();
-    let lineage = graph.lineage().await?;
     let mut commit = lineage.head();
     loop {
         let snapshot = ReleaseSnapshot::from_commit(commit)?;
@@ -1522,34 +1506,31 @@ pub fn unattached_release_order<'a>(
 /// heads. Retired histories supply records no lineage carries.
 async fn retained_merge_bases(
     db: &Omnigraph,
-    branches: &[(Option<String>, CommitGraph)],
+    branches: &[(Option<String>, Lineage)],
     live_count: usize,
 ) -> Result<(BTreeMap<String, (GraphCommit, bool)>, HashSet<String>)> {
     let mut bases = BTreeMap::new();
     let mut imported_owners = HashSet::new();
     let mut retired = None;
-    let mut lineages = Vec::with_capacity(branches.len());
-    for (_, graph) in branches {
-        lineages.push(graph.lineage().await?);
-    }
-    if let Some(points) = Lineage::fork_points(&lineages, live_count) {
+    let lineages = branches.iter().map(|(_, lineage)| lineage);
+    if let Some(points) = Lineage::fork_points(lineages, live_count) {
         return Ok((points, imported_owners));
     }
     for left in 0..branches.len() {
         for right in left + 1..branches.len() {
-            let (source, target) = (&lineages[left], &lineages[right]);
+            let (source, target) = (&branches[left].1, &branches[right].1);
             let source_head = source.head().graph_commit_id.as_str();
             let target_head = target.head().graph_commit_id.as_str();
             if source_head == target_head {
                 continue;
             }
             let mut resolver = MergeBaseResolver::new(source, target, source_head, target_head);
-            for (name, graph) in branches[..live_count].iter().rev() {
+            for (name, lineage) in branches[..live_count].iter().rev() {
                 if !resolver.search().needs_import() {
                     break;
                 }
                 if name != &branches[left].0 && name != &branches[right].0 {
-                    resolver.import(graph.load_commits().await?)?;
+                    resolver.import(lineage.first_parent_chain()?)?;
                 }
             }
             if resolver.search().needs_import() {
@@ -1698,7 +1679,7 @@ pub(crate) async fn plan_collection(
                         release.roots.bases.insert(coordinate);
                         // The row has admitted the fork. Finishing its tree
                         // later cannot introduce a new reachable merge base.
-                        captured_lineages.push((Some(logical.clone()), graph));
+                        captured_lineages.push((Some(logical.clone()), graph.lineage().await?));
                     }
                     report.cost.manifest_snapshots += 1;
                     report
@@ -1715,12 +1696,12 @@ pub(crate) async fn plan_collection(
             .protected_manifest_branches
             .extend(opened.dataset().manifest().branch.iter().cloned());
         let head_version = opened.head_version();
-        let graph = opened.commit_graph(&db.history).await?;
+        let lineage = opened.lineage(&db.history).await?;
         let (retained, would_prune) = match &mut report.release {
             Some(release) => {
                 released_versions(
                     &opened,
-                    &graph,
+                    &lineage,
                     keep_versions,
                     cutoff,
                     release,
@@ -1750,7 +1731,7 @@ pub(crate) async fn plan_collection(
             rows.entry(location).or_default().push(entry);
         }
         let snapshot = opened.snapshot().await?;
-        captured_lineages.push((branch.clone(), graph.clone()));
+        captured_lineages.push((branch.clone(), lineage.clone()));
         for version in &retained {
             if *version == head_version {
                 record_roots(db, &snapshot, &mut roots, &mut tables)?;
@@ -1760,17 +1741,20 @@ pub(crate) async fn plan_collection(
             report.cost.manifest_snapshots += 1;
             record_roots(db, &pinned, &mut roots, &mut tables)?;
         }
+        let head = snapshot.graph_head(branch.as_deref()).map(str::to_string);
+        let lineage_cursor = head
+            .as_deref()
+            .and_then(|id| lineage.get_commit(id))
+            .and_then(|commit| commit.parent_commit_id.clone());
         views.push(BranchView {
             branch: branch.clone(),
             identifier: incarnation_key(opened.identifier())?,
             manifest_version: head_version,
             cut,
-            head: snapshot.graph_head(branch.as_deref()).map(str::to_string),
-            commit_graph: graph,
-            ancestry: None,
+            head,
+            ancestry: lineage,
             lineage: HashSet::new(),
-            lineage_cursor: None,
-            lineage_started: false,
+            lineage_cursor,
         });
         report.branches.push(RetainedManifestVersions {
             branch: branch.clone(),
@@ -1834,7 +1818,7 @@ pub(crate) async fn plan_collection(
                 if view.head == owner.graph_head {
                     false
                 } else if let Some(head) = owner.graph_head.as_deref() {
-                    view.lineage_holds(head).await?
+                    view.lineage_holds(head)
                 } else {
                     true
                 }
@@ -1891,7 +1875,7 @@ pub(crate) async fn plan_collection(
             .iter()
             .any(|(_, previous)| previous.head().graph_commit_id == graph.head().graph_commit_id)
         {
-            captured_lineages.push((branch, graph));
+            captured_lineages.push((branch, graph.lineage().await?));
         }
     }
     let releasable: HashSet<String> = unattached_release_order(
@@ -2531,7 +2515,7 @@ async fn judge_outside(
                 "no staging witness recorded; a writer from before the witness staged it"
                     .to_string(),
             ),
-            Some(witness) => judge_staging(&witness, views, post_inventory_live).await?,
+            Some(witness) => judge_staging(&witness, views, post_inventory_live),
         };
         if !matches!(verdict, StagingVerdict::Dead(_)) {
             plan.borrowed_origins
@@ -2884,39 +2868,37 @@ async fn referenced_paths(
 
 /// Keep captured head decisions; judge absent owners only against a complete
 /// authority inventory captured after the staging list. Native IDs never recur.
-async fn judge_staging(
+fn judge_staging(
     witness: &StagingWitness,
     views: &mut [BranchView],
     post_inventory_live: &BTreeSet<String>,
-) -> Result<StagingVerdict> {
+) -> StagingVerdict {
     let Some(view) = views
         .iter_mut()
         .find(|view| view.identifier == witness.branch_incarnation())
     else {
-        return Ok(
-            if !post_inventory_live.contains(witness.branch_incarnation()) {
-                StagingVerdict::Dead(
-                    "the recorded branch incarnation is absent after the frozen staging inventory"
-                        .to_string(),
-                )
-            } else {
-                StagingVerdict::Undecidable(
-                    "the recorded branch incarnation is absent from the run's coherent snapshot"
-                        .to_string(),
-                )
-            },
-        );
+        return if !post_inventory_live.contains(witness.branch_incarnation()) {
+            StagingVerdict::Dead(
+                "the recorded branch incarnation is absent after the frozen staging inventory"
+                    .to_string(),
+            )
+        } else {
+            StagingVerdict::Undecidable(
+                "the recorded branch incarnation is absent from the run's coherent snapshot"
+                    .to_string(),
+            )
+        };
     };
     if view.head.as_deref() == witness.graph_head() {
-        return Ok(StagingVerdict::Live);
+        return StagingVerdict::Live;
     }
     let Some(recorded) = witness.graph_head() else {
-        return Ok(StagingVerdict::Dead(format!(
+        return StagingVerdict::Dead(format!(
             "the branch's head moved from none to {}",
             view.head.as_deref().unwrap_or("none")
-        )));
+        ));
     };
-    Ok(if view.lineage_holds(recorded).await? {
+    if view.lineage_holds(recorded) {
         StagingVerdict::Dead(format!(
             "the branch's head moved past {recorded} to {}",
             view.head.as_deref().unwrap_or("none")
@@ -2925,7 +2907,7 @@ async fn judge_staging(
         StagingVerdict::Undecidable(format!(
             "recorded head {recorded} is not below the snapshot's head on the branch"
         ))
-    })
+    }
 }
 
 #[cfg(test)]

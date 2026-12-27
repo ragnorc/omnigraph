@@ -1224,22 +1224,26 @@ impl CollectorBranch {
         Ok(())
     }
 
-    pub async fn commit_graph(
+    /// The complete ancestry needed by release floors, staging and merge
+    /// bases. Keeping the registry reader here would retain a copy of the
+    /// entire Lance manifest, including the branch directory, per head.
+    pub async fn lineage(
         &self,
         history: &crate::commit_graph::HistoryCache,
-    ) -> Result<crate::commit_graph::CommitGraph> {
+    ) -> Result<crate::commit_graph::Lineage> {
         let rows = self
             .reader
             .rows_projected(&self.dataset, self.number)
             .await?;
-        Ok(crate::commit_graph::CommitGraph::from_head(
+        crate::commit_graph::CommitGraph::from_head(
             &self.root_uri,
             self.dataset.session(),
             rows.head,
             rows.buffer.commits(),
             history.clone(),
         )
-        .with_registry(Arc::new(rows.registry), &self.dataset, &self.reader))
+        .lineage()
+        .await
     }
 
     /// The attached version numbers up to the opened version, ascending. `version_refs`

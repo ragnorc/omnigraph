@@ -419,8 +419,8 @@ impl Lineage {
     /// A later path (e.g. a tag) can add a physical root but never change
     /// the eligibility of one already found. Leave merges, missing records
     /// and over-budget walks to the ordinary resolver.
-    pub fn fork_points(
-        lineages: &[Self],
+    pub fn fork_points<'a>(
+        lineages: impl ExactSizeIterator<Item = &'a Self>,
         live_count: usize,
     ) -> Option<BTreeMap<String, (GraphCommit, bool)>> {
         let mut bases = BTreeMap::new();
@@ -429,7 +429,7 @@ impl Lineage {
         }
         let mut root = None;
         let mut seen = HashMap::new();
-        for (index, lineage) in lineages.iter().enumerate() {
+        for (index, lineage) in lineages.enumerate() {
             let mut commit = lineage.head();
             let mut child = None;
             loop {
@@ -2015,7 +2015,10 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(Lineage::fork_points(&live, live_count), Some(expected));
+            assert_eq!(
+                Lineage::fork_points(live.iter(), live_count),
+                Some(expected)
+            );
         }
 
         for unsupported in [
@@ -2026,7 +2029,10 @@ mod tests {
             commit("c", 11, 2, Some("b"), None),
         ] {
             let heads = [lineage(&commits[3]), lineage(&unsupported)];
-            assert!(Lineage::fork_points(&heads, 2).is_none(), "{unsupported:?}");
+            assert!(
+                Lineage::fork_points(heads.iter(), 2).is_none(),
+                "{unsupported:?}"
+            );
         }
     }
 
