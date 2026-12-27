@@ -351,8 +351,25 @@ impl GraphLogCommit {
                 true => self.pointer_shape(store, native.as_deref(), &batch, position),
                 false => self.shape(store, native.as_deref(), &batch, position)?,
             };
+            // An unpublished proposal can be much older than the operation
+            // publishing it. Stamp the write that makes this cut visible.
+            // Replaying a landed Lance version keeps its original clock.
+            let nanos = if create == Create::OverLanded {
+                dataset.manifest().timestamp_nanos
+            } else {
+                omnigraph_core::dst_clock::system_time_now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|error| {
+                        OmniError::manifest(format!("log publication clock: {error}"))
+                    })?
+                    .as_nanos()
+            };
             let entry = Entry {
                 position,
+                published_at_ns: Some(
+                    u64::try_from(nanos)
+                        .map_err(|_| OmniError::manifest("log publication time out of range"))?,
+                ),
                 base_version: dataset.version().version,
                 base_branch: dataset.manifest().branch.clone(),
                 pointer,
@@ -1502,6 +1519,70 @@ mod tests {
                 .contains("waits for the graph log's retention"),
             "{refused}"
         );
+    }
+
+    #[tokio::test]
+    async fn publication_age_uses_the_commit_point_and_survives_reopen() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let dir = tempfile::tempdir().unwrap();
+        let uri = dir.path().to_str().unwrap();
+        log_graph(uri).await;
+        let start = omnigraph_core::dst_clock::system_time_now();
+        // All intents carry the same old author timestamp. One publication
+        // lands on the chain as a checkpoint, the others in the log.
+        let outcomes = publish_many(uri, 20).await;
+        let end = omnigraph_core::dst_clock::system_time_now();
+        let access = crate::CollectionAccess::default();
+        access.admit(uri).unwrap();
+        let capture = || async {
+            let session = crate::lance_access::control_session();
+            ManifestCoordinator::collector_branch_under_control_gates(&access, uri, None, &session)
+                .await
+                .unwrap()
+        };
+        let opened = capture().await;
+        let numbers: Vec<_> = outcomes.iter().map(|x| x.number).collect();
+        let stamps = opened.publication_times(&numbers).await.unwrap();
+        assert_eq!(stamps.len(), numbers.len());
+        let session = crate::lance_access::control_session();
+        let store = LogStore::open(uri, &session, &LOG_PREFIX).await.unwrap();
+        let mut checkpoints = 0;
+        for (outcome, stamp) in outcomes.iter().zip(&stamps) {
+            assert_eq!(outcome.head.created_at, 1);
+            assert!((start..=end).contains(stamp), "{stamp:?}");
+            let anchor = outcome.dataset.version();
+            if store
+                .read_raw(outcome.number)
+                .await
+                .unwrap()
+                .unwrap()
+                .pointer
+            {
+                assert_eq!(*stamp, SystemTime::from(anchor.timestamp));
+                checkpoints += 1;
+            }
+        }
+        assert_eq!(checkpoints, 1);
+        assert_eq!(
+            capture().await.publication_times(&numbers).await.unwrap(),
+            stamps
+        );
+        assert!(opened.publication_times(&[numbers[19] + 1]).await.is_err());
+
+        let mut old = store.read_raw(numbers[0]).await.unwrap().unwrap();
+        let path = dir
+            .path()
+            .join(format!("__log/entries/{:020}", old.position));
+        old.published_at_ns = None;
+        std::fs::rename(&path, dir.path().join("dated")).unwrap();
+        store.append(&old.encode().unwrap()).await.unwrap();
+        let unknown = capture().await;
+        assert!(unknown.publication_times(&numbers[..1]).await.is_err());
+        assert_eq!(
+            unknown.publication_times(&numbers[1..]).await.unwrap(),
+            stamps[1..]
+        );
+        assert!(unknown.publication_times(&[1]).await.unwrap()[0] > UNIX_EPOCH);
     }
 
     #[tokio::test]

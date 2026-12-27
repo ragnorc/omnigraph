@@ -28,6 +28,7 @@ use lance::dataset::builder::DatasetBuilder;
 use object_store::path::Path;
 use object_store::{ObjectStore, ObjectStoreExt as _, PutMode, PutOptions};
 
+use crate::RetentionPoint;
 use crate::error::{OmniError, Result};
 use crate::layout::manifest_uri;
 use crate::state::{self, ManifestRows};
@@ -46,6 +47,7 @@ const HINT_NAME: &str = "hint.json";
 const HINT_EVERY: u64 = 32;
 
 const POSITION_KEY: &str = "omnigraph.log.position";
+const PUBLISHED_AT_KEY: &str = "omnigraph.log.published_at_ns";
 const BASE_VERSION_KEY: &str = "omnigraph.log.base_version";
 const NATIVE_BRANCH_KEY: &str = "omnigraph.log.native_branch";
 const HEAD_KEY: &str = "omnigraph.log.head";
@@ -89,6 +91,7 @@ pub(crate) fn branch_key(native_branch: Option<&str>) -> String {
 #[derive(Debug, Clone)]
 pub(crate) struct Entry {
     pub(crate) position: u64,
+    pub(crate) published_at_ns: Option<u64>,
     pub(crate) base_version: u64,
     /// The tree `base_version` is a version of: the entry's branch, or the
     /// source's for a branch's first entry.
@@ -165,6 +168,11 @@ impl Entry {
         let schema = self.batch.schema();
         let mut metadata = schema.metadata().clone();
         metadata.insert(POSITION_KEY.to_string(), self.position.to_string());
+        if let Some(time) = self.published_at_ns {
+            metadata.insert(PUBLISHED_AT_KEY.to_string(), time.to_string());
+        } else {
+            metadata.remove(PUBLISHED_AT_KEY);
+        }
         metadata.insert(BASE_VERSION_KEY.to_string(), self.base_version.to_string());
         metadata.insert(
             BASE_BRANCH_KEY.to_string(),
@@ -265,6 +273,10 @@ impl Entry {
         let pointer = metadata.contains_key(CHECKPOINT_KEY);
         let entry = Self {
             position,
+            published_at_ns: metadata
+                .get(PUBLISHED_AT_KEY)
+                .map(|_| number(PUBLISHED_AT_KEY))
+                .transpose()?,
             base_version: number(BASE_VERSION_KEY)?,
             base_branch: match metadata.get(BASE_BRANCH_KEY) {
                 Some(value) => Some(value.clone()).filter(|value| !value.is_empty()),
@@ -762,7 +774,7 @@ impl LogStore {
         &self,
         anchor: &lance::Dataset,
         head: u64,
-    ) -> Result<Vec<u64>> {
+    ) -> Result<Vec<RetentionPoint>> {
         let native = anchor.manifest().branch.as_deref();
         let key = branch_key(native);
         let mut positions = Vec::new();
@@ -826,6 +838,10 @@ impl LogStore {
             // Genesis was published by the anchor create. Its first log
             // entry repeats that cut at the next number. Keep the alias
             // while it is HEAD, and count the content publication once.
+            let point = RetentionPoint {
+                number: at,
+                published_at_ns: entry.published_at_ns,
+            };
             if first && native.is_none() {
                 let genesis = entry.rows()?.head;
                 if genesis.parent_commit_id.is_some()
@@ -836,11 +852,14 @@ impl LogStore {
                     return Err(missing());
                 }
                 if head == at {
-                    positions.push(at);
+                    positions.push(point);
                 }
-                positions.push(genesis.graph_manifest_version);
+                positions.push(RetentionPoint {
+                    number: genesis.graph_manifest_version,
+                    ..point
+                });
             } else {
-                positions.push(at);
+                positions.push(point);
             }
             if entry.previous == 0 {
                 break;

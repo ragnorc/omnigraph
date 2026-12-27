@@ -1129,6 +1129,15 @@ pub struct TableTombstone {
     pub tombstone_version: u64,
 }
 
+/// The inventory needs the commit point's clock only for age decisions.
+/// Older harness entries without that clock still support count policies.
+#[cfg(any(test, feature = "dst"))]
+#[derive(Clone, Copy)]
+pub(crate) struct RetentionPoint {
+    pub(crate) number: u64,
+    pub(crate) published_at_ns: Option<u64>,
+}
+
 /// A live branch's `__manifest` as the collector reads it. Every observation comes from
 /// one open, so a publication is visible to all of them or to none.
 #[derive(Clone)]
@@ -1139,7 +1148,7 @@ pub struct CollectorBranch {
     /// The number the opened head stands at: the dataset's version on the chain.
     number: u64,
     #[cfg(any(test, feature = "dst"))]
-    positions: Option<Arc<[u64]>>,
+    positions: Option<Arc<[RetentionPoint]>>,
     identifier: lance::dataset::refs::BranchIdentifier,
     /// The reader the open selected, which every read of this branch goes through.
     reader: Arc<dyn crate::reader_seam::ManifestRowsReader>,
@@ -1252,7 +1261,7 @@ impl CollectorBranch {
     pub async fn version_numbers(&self) -> Result<Vec<u64>> {
         #[cfg(any(test, feature = "dst"))]
         if let Some(positions) = &self.positions {
-            return Ok(positions.to_vec());
+            return Ok(positions.iter().map(|point| point.number).collect());
         }
         let head = self.head_version();
         Ok(self
@@ -1266,6 +1275,38 @@ impl CollectorBranch {
             .collect())
     }
 
+    /// Publication clocks at the exact listed cuts, in request order. Several
+    /// graph commits can share a single physical anchor.
+    pub async fn publication_times(&self, versions: &[u64]) -> Result<Vec<std::time::SystemTime>> {
+        #[cfg(any(test, feature = "dst"))]
+        if let Some(positions) = &self.positions {
+            return versions
+                .iter()
+                .map(|version| {
+                    let at = positions
+                        .binary_search_by_key(version, |point| point.number)
+                        .ok()
+                        .and_then(|index| positions[index].published_at_ns)
+                        .filter(|time| *time != 0)
+                        .and_then(|time| {
+                            std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_nanos(time))
+                        });
+                    at.ok_or_else(|| {
+                        OmniError::manifest_conflict(format!(
+                            "age-based cleanup needs a publication time at log position {version}"
+                        ))
+                    })
+                })
+                .collect();
+        }
+        Ok(self
+            .read_versions(versions)
+            .await?
+            .into_iter()
+            .map(|manifest| manifest.timestamp.into())
+            .collect())
+    }
+
     /// The manifests of the listed `versions`, in the order given, as many at once as
     /// the store's I/O parallelism allows (8 on a local store, 64 on object storage). A
     /// manifest whose body names another version than its path is refused:
@@ -1276,7 +1317,7 @@ impl CollectorBranch {
         #[cfg(any(test, feature = "dst"))]
         if self.positions.is_some() {
             return Err(OmniError::manifest(
-                "age-based cleanup needs a publication time for each log position",
+                "log positions are not physical manifest versions",
             ));
         }
         let concurrency = self

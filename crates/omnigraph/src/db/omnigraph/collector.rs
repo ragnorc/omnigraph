@@ -1214,13 +1214,10 @@ fn incarnation_key(identifier: &lance::dataset::refs::BranchIdentifier) -> Resul
 /// versions. HEAD is always among them and, with `keep_base` (a graph branch,
 /// deleting), its oldest: the fork-point merge base.
 ///
-/// Every policy takes the version numbers from the `_versions/` listing,
-/// which reads no manifest (Lance's `retain_n_versions` does the same,
-/// lance#9019). A commit time is read only where it decides: for the
-/// versions the newest-N / HEAD / base rule leaves undecided, and only under
-/// a cutoff. Manifest times are not monotonic in the version (each writer
-/// stamps its own clock), so every undecided version is read, as many at
-/// once as the store's I/O parallelism allows.
+/// The catalog enumerates publications from the chain's `_versions/` listing
+/// or the log's verified branch history. Only the newest-N / HEAD / base
+/// rule's undecided versions need a time under a cutoff. Writer clocks may
+/// disagree, so compare every undecided publication against that cutoff.
 async fn retained_versions(
     opened: &CollectorBranch,
     keep: Option<u32>,
@@ -1236,9 +1233,9 @@ async fn retained_versions(
     };
     cost.manifest_time_reads += undecided.len() as u64;
     let mut would_prune = Vec::new();
-    let read = opened.read_versions(&undecided).await?;
-    for (listed, manifest) in undecided.into_iter().zip(read) {
-        if manifest.timestamp >= cutoff {
+    let read = opened.publication_times(&undecided).await?;
+    for (listed, time) in undecided.into_iter().zip(read) {
+        if chrono::DateTime::<chrono::Utc>::from(time) >= cutoff {
             retained.push(listed);
         } else {
             would_prune.push(listed);
@@ -1323,11 +1320,11 @@ async fn released_versions(
                 .filter(|v| Some(*v) != base_version)
                 .collect();
             cost.manifest_time_reads += undecided.len() as u64;
-            for (version, manifest) in undecided
+            for (version, time) in undecided
                 .iter()
-                .zip(opened.read_versions(&undecided).await?)
+                .zip(opened.publication_times(&undecided).await?)
             {
-                if manifest.timestamp >= cutoff {
+                if chrono::DateTime::<chrono::Utc>::from(time) >= cutoff {
                     floor = floor.min(*version);
                 }
             }

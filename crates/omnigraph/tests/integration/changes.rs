@@ -4005,6 +4005,30 @@ async fn check_feed_gap(db: Session) {
     .await
     .unwrap();
 
+    // The same keep count must leave the cursor usable while the two
+    // publications are inside the explicit retention window.
+    let stats = db
+        .cleanup_as(
+            omnigraph::db::CleanupPolicyOptions {
+                keep_versions: Some(1),
+                older_than: Some(std::time::Duration::from_secs(30 * 24 * 60 * 60)),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(stats.iter().all(|row| row.error.is_none()), "{stats:?}");
+    let recent = db
+        .poll_change_feed(feed_request(None, ChangeFeedPosition::Cursor(c0.clone())))
+        .await
+        .unwrap();
+    assert_eq!(recent.blocks.len(), 2);
+    assert_eq!(
+        recent.blocks[0].cause.graph_commit_id,
+        commit_a.commit.graph_commit_id
+    );
+    assert!(boundary_cursor(&recent).1);
+
     // Reclaim the Person history commit A pins: the feed cannot continue
     // contiguously and surfaces the typed gap with the caller's cursor.
     reclaim_person_history(&db).await;
