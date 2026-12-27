@@ -495,12 +495,22 @@ pub struct GraphNamespacePublisher {
     commit: Arc<dyn CommitPoint>,
 }
 
-/// A publication as its attempt hands it to the commit point: `next` to
-/// commit at `number` over `dataset`, the loaded state's anchor.
+/// The publication owns the choice of number until it lands or is abandoned.
+/// A shared sequence holds its local turn here. Only the storage operation
+/// decides which writer won, including a race with another process.
+pub(crate) struct PublicationSlot {
+    pub(crate) number: u64,
+    #[cfg(any(test, feature = "dst"))]
+    pub(crate) gate: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+/// The next rows and their slot over the state loaded at `current`.
 pub(crate) struct Publication<'a> {
     pub(crate) dataset: &'a Dataset,
     pub(crate) next: &'a ManifestRows,
-    pub(crate) number: u64,
+    pub(crate) slot: &'a PublicationSlot,
+    #[cfg(any(test, feature = "dst"))]
+    pub(crate) current: u64,
     pub(crate) cold: Option<&'a crate::state::LineageRegistry>,
     #[cfg(any(test, feature = "dst"))]
     pub(crate) seen_contract: bool,
@@ -600,7 +610,7 @@ pub(crate) trait CommitPoint: Send + Sync {
 
     /// The number the next publication takes; `floor` is the chain's next
     /// version, which a number never falls below.
-    async fn allocate(&self, floor: u64) -> Result<u64>;
+    async fn allocate(&self, floor: u64) -> Result<PublicationSlot>;
 
     /// Commit `record`: a publication at its number, a claim, a row intent's
     /// config-only version, or a branch's start before its ref exists.
@@ -2562,7 +2572,8 @@ impl GraphNamespacePublisher {
             // surfaced as `PublishedDatasetVersionMismatch` rather than retried.
             Self::check_expected_table_versions(&tables, expected_table_versions)?;
 
-            let new_manifest_version = self.commit.allocate(dataset.version().version + 1).await?;
+            let slot = self.commit.allocate(dataset.version().version + 1).await?;
+            let new_manifest_version = slot.number;
             let (next_tables, mut wrote) =
                 Self::apply_changes(changes, &tables, new_manifest_version)?;
             let mut next_contract = schema_contract;
@@ -2729,7 +2740,9 @@ impl GraphNamespacePublisher {
                 .commit(Record::Publication(&Publication {
                     dataset: &dataset,
                     next: &next,
-                    number: new_manifest_version,
+                    slot: &slot,
+                    #[cfg(any(test, feature = "dst"))]
+                    current,
                     cold: cold.as_ref(),
                     #[cfg(any(test, feature = "dst"))]
                     seen_contract,

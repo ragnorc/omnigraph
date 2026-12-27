@@ -32,8 +32,8 @@ use super::reader::newest_incarnation;
 use crate::error::{CompletionEvidence, OmniError, Result};
 use crate::publisher::{
     ChainCommit, ClaimIntent, CommitPoint, Committed, ForkRows, LoadedPublishState,
-    PUBLISH_POST_MERGE_PRE_ACK, PUBLISH_PRE_MERGE, PUBLISH_READ_BACK, Publication, Record,
-    RowIntent, claim_outcome_in_doubt, publish_outcome_in_doubt,
+    PUBLISH_POST_MERGE_PRE_ACK, PUBLISH_PRE_MERGE, PUBLISH_READ_BACK, Publication, PublicationSlot,
+    Record, RowIntent, claim_outcome_in_doubt, publish_outcome_in_doubt,
 };
 use crate::seams::fail;
 use crate::state::{self, GraphLineageRow, ManifestRows, WriterEpochRow};
@@ -731,13 +731,24 @@ impl GraphLogCommit {
         let &Publication {
             dataset,
             next,
-            number,
+            slot,
+            current,
             cold,
             seen_contract,
             ..
         } = publication;
         let store = self.store().await?;
         let native = self.learn_native(dataset);
+        // A publisher can wait behind another attempt on its own branch.
+        // A free number alone says nothing about the parent it prepared on.
+        if store
+            .known_tail(native.as_deref())
+            .is_some_and(|tail| tail != current)
+        {
+            self.forget();
+            return Ok(Committed::Lost);
+        }
+        let number = slot.number;
         let checkpoint_due = store
             .held_tail(native.as_deref())
             .is_some_and(|tail| tail.since + 1 >= SNAPSHOT_EVERY);
@@ -928,13 +939,21 @@ impl CommitPoint for GraphLogCommit {
         Ok(adopted)
     }
 
-    async fn allocate(&self, floor: u64) -> Result<u64> {
-        self.store().await?.allocate_position(floor).await
+    async fn allocate(&self, floor: u64) -> Result<PublicationSlot> {
+        let store = self.store().await?;
+        let gate = store.gate().await;
+        Ok(PublicationSlot {
+            number: store.allocate_position(floor).await?,
+            gate: Some(gate),
+        })
     }
 
     async fn commit(&self, record: Record<'_>) -> Result<Committed> {
         let store = self.store().await?;
-        let _gate = store.gate().await;
+        let _gate = match &record {
+            Record::Publication(publication) if publication.slot.gate.is_some() => None,
+            _ => Some(store.gate().await),
+        };
         self.settle_owed_entries(store).await?;
         match record {
             Record::Publication(publication) => self.publication(publication).await,
@@ -1659,6 +1678,110 @@ mod tests {
         .await
         .unwrap();
         number
+    }
+
+    #[tokio::test]
+    async fn a_position_is_exclusive_until_the_attempt_settles() {
+        use crate::publisher::CommitPoint;
+        let dir = tempfile::tempdir().unwrap();
+        let uri = dir.path().to_str().unwrap();
+        log_graph(uri).await;
+        let coordinator = ManifestCoordinator::open(uri).await.unwrap();
+        let session = coordinator.control_session();
+        let main = GraphLogCommit::of_native(uri, &session, None);
+        let sibling = GraphLogCommit::of_native(uri, &session, Some("sibling"));
+        let slot = main.allocate(1).await.unwrap();
+        let mut other = sibling.allocate(1);
+        assert!(
+            futures::poll!(&mut other).is_pending(),
+            "allocated a position still held by another attempt"
+        );
+        drop(slot);
+        tokio::time::timeout(std::time::Duration::from_secs(10), other)
+            .await
+            .expect("abandoning a position must release the next writer")
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_waiting_publication_uses_the_winners_head() {
+        use crate::publisher::{GraphHeadExpectation, PublishPrecondition};
+
+        for same_session in [true, false] {
+            for exact in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let uri = dir.path().to_str().unwrap();
+                log_graph(uri).await;
+                let coordinator = ManifestCoordinator::open(uri).await.unwrap();
+                let publisher = coordinator.publisher();
+                let expected = HashMap::new();
+                let first = intent("first");
+                let second = intent("second");
+                let seed = publisher
+                    .publish(&[], &expected, Some(&intent("seed")))
+                    .await
+                    .unwrap();
+                let other = if same_session {
+                    Arc::clone(&publisher)
+                } else {
+                    let reopened = ManifestCoordinator::open(uri).await.unwrap();
+                    assert!(!Arc::ptr_eq(
+                        &coordinator.control_session(),
+                        &reopened.control_session()
+                    ));
+                    reopened.publisher()
+                };
+                let condition = if exact {
+                    PublishPrecondition::ExactGraphHead(GraphHeadExpectation::new(
+                        None,
+                        lance::dataset::refs::BranchIdentifier::main(),
+                        Some(seed.head.graph_commit_id.clone()),
+                    ))
+                } else {
+                    PublishPrecondition::Any
+                };
+                let store = LogStore::open(uri, &coordinator.control_session(), &LOG_PREFIX)
+                    .await
+                    .unwrap();
+                let gate = store.gate().await;
+                let mut left =
+                    publisher.publish_with_precondition(&[], &expected, Some(&first), &condition);
+                let mut right =
+                    other.publish_with_precondition(&[], &expected, Some(&second), &condition);
+                assert!(futures::poll!(&mut left).is_pending());
+                assert!(futures::poll!(&mut right).is_pending());
+                drop(gate);
+                let (left, right) =
+                    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                        tokio::join!(left, right)
+                    })
+                    .await
+                    .expect("both attempts must settle");
+                let mut results = Vec::new();
+                for outcome in [left, right] {
+                    match outcome {
+                        Ok(outcome) => results.push(outcome),
+                        Err(error) => assert!(exact && error.is_read_set_changed(), "{error}"),
+                    }
+                }
+                assert_eq!(results.len(), if exact { 1 } else { 2 });
+                results.sort_by_key(|r| r.number);
+                assert_eq!(results[0].parent_commit_id.as_deref(), Some("seed"));
+                assert_eq!(results[0].number, seed.number + 1);
+                if !exact {
+                    assert_eq!(
+                        results[1].parent_commit_id.as_ref(),
+                        Some(&results[0].head.graph_commit_id)
+                    );
+                    assert_eq!(results[1].number, seed.number + 2);
+                }
+                let reopened = ManifestCoordinator::open(uri).await.unwrap();
+                assert_eq!(
+                    reopened.known_state.graph_heads.get("main"),
+                    Some(&results.last().unwrap().head.graph_commit_id)
+                );
+            }
+        }
     }
 
     /// A new graph under the log at `uri`.

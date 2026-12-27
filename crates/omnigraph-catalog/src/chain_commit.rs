@@ -10,7 +10,9 @@ use async_trait::async_trait;
 use lance::Dataset;
 
 use crate::error::{CompletionEvidence, OmniError, Result};
-use crate::publisher::{ChainCommit, CommitPoint, Committed, LoadedPublishState, Record};
+use crate::publisher::{
+    ChainCommit, CommitPoint, Committed, LoadedPublishState, PublicationSlot, Record,
+};
 use crate::state::{GraphLineageRow, read_manifest_rows_projected};
 
 #[async_trait]
@@ -19,8 +21,12 @@ impl CommitPoint for ChainCommit {
         self.open_publish_state().await
     }
 
-    async fn allocate(&self, floor: u64) -> Result<u64> {
-        Ok(floor)
+    async fn allocate(&self, floor: u64) -> Result<PublicationSlot> {
+        Ok(PublicationSlot {
+            number: floor,
+            #[cfg(any(test, feature = "dst"))]
+            gate: None,
+        })
     }
 
     async fn commit(&self, record: Record<'_>) -> Result<Committed> {
@@ -30,11 +36,11 @@ impl CommitPoint for ChainCommit {
                     return Ok(Committed::Lost);
                 };
                 let version = landed.version().version;
-                if version != publication.number {
+                if version != publication.slot.number {
                     return Err(OmniError::manifest_internal(format!(
                         "manifest commit at version {version} is durable but its rows carry \
                          manifest version {}; the coordinator's view is stale, reopen the graph",
-                        publication.number
+                        publication.slot.number
                     ))
                     .with_completion_evidence(CompletionEvidence::Uncertain));
                 }
