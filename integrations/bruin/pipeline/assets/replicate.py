@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from replica import run_config  # noqa: E402
+from replica import run_config
 
 if __name__ == "__main__":
     config = Path(os.environ["OMNIGRAPH_REPLICA_CONFIG"])

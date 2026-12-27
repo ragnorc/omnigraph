@@ -60,6 +60,18 @@ def image(lines):
     return result
 
 
+def _payload(key, value):
+    kind, name, identifier = key
+    fields = {"id": identifier, "data": value["properties"]}
+    if kind == "edge":
+        require(set(value["endpoints"]) == {"from", "to"}, "invalid edge endpoints")
+        fields.update(value["endpoints"], edge=name)
+    else:
+        require("endpoints" not in value, "unexpected node endpoints")
+        fields["type"] = name
+    return row(fields)[1]
+
+
 def apply(before, changes):
     """Apply a whole commit. Do not collapse parallel edges or split delete cascades."""
     result = before.copy()
@@ -73,24 +85,14 @@ def apply(before, changes):
         require(key not in seen, "duplicate change identity")
         seen.add(key)
 
-        def payload(side):
-            value = change[side]
-            fields = {"id": key[2], "data": value["properties"]}
-            if kind == "edge":
-                require(
-                    set(value["endpoints"]) == {"from", "to"}, "invalid edge endpoints"
-                )
-                fields.update(value["endpoints"], edge=key[1])
-            else:
-                require("endpoints" not in value, "unexpected node endpoints")
-                fields["type"] = key[1]
-            return row(fields)[1]
-
         if op != "insert":
-            require(result.pop(key, None) == payload("before"), "before-image mismatch")
+            require(
+                result.pop(key, None) == _payload(key, change["before"]),
+                "before-image mismatch",
+            )
         if op != "delete":
             require(key not in result, "insert collides with existing entity")
-            result[key] = payload("after")
+            result[key] = _payload(key, change["after"])
     return result
 
 
@@ -158,6 +160,7 @@ class Client:
                     stdout=output,
                     stderr=errors,
                     timeout=self.timeout,
+                    check=False,
                 )
             except subprocess.TimeoutExpired:
                 raise Refused(

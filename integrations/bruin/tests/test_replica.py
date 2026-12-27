@@ -10,10 +10,11 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from graph import Client, Graph, Refused, apply, encode, image
+from replica import Replica, journal, restore
+
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from graph import Client, Graph, Refused, apply, encode, image  # noqa: E402
-from replica import Replica, journal, restore  # noqa: E402
 
 
 def person(name, number=1, note=None):
@@ -149,7 +150,7 @@ class Delivery(unittest.TestCase):
         for published in (False, True):
             self.write(self.source, person(str(published)))
 
-            def lose_reply(client, graph, *args):
+            def lose_reply(client, graph, *args, published=published):
                 if args[:2] == ("commit", "publish"):
                     if published:
                         call(client, graph, *args)
@@ -297,9 +298,8 @@ class Delivery(unittest.TestCase):
         )
         with self.assertRaisesRegex(Refused, "different replication"):
             other.run()
-        with journal(self.path):
-            with self.assertRaisesRegex(Refused, "another dispatcher"):
-                self.replica.run()
+        with journal(self.path), self.assertRaisesRegex(Refused, "another dispatcher"):
+            self.replica.run()
         self.write(self.target, person("foreign"))
         with self.assertRaisesRegex(Refused, "diverged"):
             self.replica.run(rebaseline=True)
@@ -348,6 +348,7 @@ class Delivery(unittest.TestCase):
                         operation,
                     ],
                     timeout=120,
+                    check=False,
                 )
                 self.assertEqual(p.returncode, -signal.SIGKILL)
                 pending, _ = self.state()
@@ -401,18 +402,18 @@ class Validation(unittest.TestCase):
         }
         page = {"caught_up": True, "blocks": [block], "cursor": "new"}
         for bad in [
-            dict(next_page_token="more"),
-            dict(blocks=[block, block]),
-            dict(blocks=[]),
-            dict(blocks=[dict(block, cause={"graph_commit_id": "wrong"})]),
-            dict(cursor="saved"),
+            {"next_page_token": "more"},
+            {"blocks": [block, block]},
+            {"blocks": []},
+            {"blocks": [{**block, "cause": {"graph_commit_id": "wrong"}}]},
+            {"cursor": "saved"},
         ]:
             with (
                 self.subTest(bad=bad),
                 patch.object(Client, "call", return_value={**page, **bad}),
+                self.assertRaises(Refused),
             ):
-                with self.assertRaises(Refused):
-                    Client().poll(Graph("source"), point)
+                Client().poll(Graph("source"), point)
         with patch.object(Client, "call", return_value=page):
             self.assertEqual(
                 Client().poll(Graph("source"), point),

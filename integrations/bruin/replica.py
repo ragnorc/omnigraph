@@ -68,14 +68,14 @@ def restore(db):
 
 
 class Replica:
-    def __init__(self, source, destination, path, schema, clear, client=Client()):
+    def __init__(self, source, destination, path, schema, clear, client=None):
         require(source != destination, "source and destination must differ")
         self.source = source
         self.destination = destination
         self.path = path
         self.schema = text(schema)
         self.clear = text(clear)
-        self.client = client
+        self.client = Client() if client is None else client
         self.binding = {
             "version": 1,
             "source": source.binding(),
