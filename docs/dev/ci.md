@@ -124,7 +124,7 @@ refused there; schema-and-seed datasets with zero steps are admitted.
 `--measure` refuses a selection with no DST environment.
 `GQT (dst)` runs the whole package on engine v2.
 `GQT (dst-clippy)` checks all package targets with Clippy.
-`GQT (second)` runs the case corpus alone (`--test gq_logic_tests`) a second
+`GQT (second)` runs the case corpus (`--test gq_logic_tests`) a second
 time under `OMNIGRAPH_GQ_SECOND_PUBLISHER=graph_log`, so every direct and DST
 worker tells its process the graph log before it opens a graph: every
 publication of a graph the case creates is one log entry under
@@ -140,8 +140,10 @@ reads nothing through the seam, and the scans of a free-running block follow
 its interleaving). The log writes and reads through the engine's own store, so
 a case's request counts under this cell are the log's, and a case whose counts
 hold under one implementation alone names it with `# catalog:` and runs only
-in that implementation's cell. It selects the packages `GQT (dst)` selects;
-its wall time on the forwarder it replaced was 8 min 58 s.
+in that implementation's cell. A second invocation adds the engine's
+integration and failpoint binaries. It requires each named log cleanup and
+feed recovery test to pass. These owners use `dst` to select the publisher
+per graph. The ordinary workspace test build omits that feature.
 `GQT (served)` runs `crates/omnigraph-gqt-served/tests/gqt_served_conformance.rs`:
 every corpus case that declares the `omnigraph-server` target runs again
 through an in-process server, its in-process verdict must be green and its
@@ -157,6 +159,10 @@ All three steps select the same four packages under an empty `RUSTFLAGS`, and
 the binaries are built with `cargo test --no-run` so every step resolves the
 same dev-dependency feature world (`cargo build --bins` would compile
 `omnigraph-cluster` again without `failpoints` and `test-util`).
+The same job runs the [Bruin replica tests](../../integrations/bruin/README.md#verify)
+with the CLI it just built. This covers the journal and real local graph
+operations using Python's standard library. Running Bruin itself is a
+separate end-to-end check.
 This is the one job that builds the tests-only `omnigraph-gqt-served` crate,
 so `Test Workspace` excludes it beside `omnigraph-gqt`. All
 five run from the repository root. `dst`, `dst-clippy` and `second` build under the

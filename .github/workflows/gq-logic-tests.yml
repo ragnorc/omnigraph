@@ -232,6 +232,26 @@ jobs:
           OMNIGRAPH_GQ_SECOND_PUBLISHER: graph_log
         run: cargo test -p omnigraph-gqt -p omnigraph-gqt-core --locked --timings --test gq_logic_tests -- --nocapture
 
+      - name: Verify cleanup and feed recovery on the log
+        if: needs.classify_changes.outputs.run_gqt == 'true' && matrix.mode == 'second'
+        run: |
+          set -euo pipefail
+          cargo test -p omnigraph-engine -p omnigraph-gqt -p omnigraph-gqt-core --locked \
+            --features omnigraph-engine/dst,omnigraph-engine/failpoints \
+            --test integration --test failpoints -- log_cleanup_ changes::log_retention_preserves_the_change_contract \
+            | tee target/log-retention.log
+          for test_name in \
+            changes::log_retention_preserves_the_change_contract \
+            changes::log_cleanup_keeps_retirement_across_reopen \
+            maintenance::log_cleanup_preserves_the_inventory_limit_issue_1589 \
+            log_cleanup_excludes_foreign_readers_through_the_final_range \
+            log_cleanup_keeps_a_not_ready_branch_fork_point \
+            log_cleanup_recovers_both_release_records_and_resumes_sweeping \
+            log_cleanup_refuses_a_live_tag_that_only_identifies_the_anchor
+          do
+            grep -Fx "test $test_name ... ok" target/log-retention.log
+          done
+
       - name: Clippy GQT with DST
         if: needs.classify_changes.outputs.run_gqt == 'true' && matrix.mode == 'dst-clippy'
         run: cargo clippy -p omnigraph-gqt -p omnigraph-gqt-core --all-targets --locked --timings -- -D warnings -W clippy::dbg_macro
@@ -266,6 +286,13 @@ jobs:
           set -euo pipefail
           cargo test -p omnigraph-gqt-served -p omnigraph-cli -p omnigraph-server -p omnigraph-gqt --test integration --locked --timings gqt_served_smoke::gqt_server_binary_round_trip -- --exact --include-ignored --nocapture | tee target/gqt-served-smoke.log
           grep -Fx 'test gqt_served_smoke::gqt_server_binary_round_trip ... ok' target/gqt-served-smoke.log
+
+      - name: Exercise the Bruin replica against the built CLI
+        if: needs.classify_changes.outputs.run_gqt == 'true' && matrix.mode == 'served'
+        run: |
+          set -euo pipefail
+          test -x target/debug/omnigraph
+          PATH="$PWD/target/debug:$PATH" python3 integrations/bruin/tests/test_replica.py -v
 
       - name: Retain GQT invocation reports
         if: always() && needs.classify_changes.outputs.run_gqt == 'true' && matrix.mode != 'dst-clippy' && matrix.mode != 'served'

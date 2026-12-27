@@ -154,6 +154,7 @@ cargo test -p omnigraph-engine --test writes concurrent                  # a sep
 cargo test -p omnigraph-server --test integration data_routes::
 cargo test -p omnigraph-cli --test integration cli_data::
 cargo test -p omnigraph-cluster --test failpoints --features failpoints
+cargo test -p omnigraph-engine --locked --features dst,failpoints --test integration --test failpoints -- log_cleanup_ changes::log_retention_preserves_the_change_contract
 cargo test -p omnigraph-gqt --test gq_logic_tests issue_563             # matching case names
 ```
 
