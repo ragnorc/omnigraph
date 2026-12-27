@@ -1,0 +1,97 @@
+$ cat queries.gq
+query open_tasks($owner: String?)
+    @description("Open tasks, each with its owner.")
+    @param_node("owner", "Person")
+    @row_node("t.slug", "Task")
+    @row_node("who", "Person")
+{
+    match {
+        $t: Task { done: false }
+        $t ownedBy $p
+        $p.slug = $owner
+    }
+    return { $t.slug, $t.title, $p.slug as who }
+    order { $t.slug asc }
+}
+
+query close_task($slug: String)
+    @description("Mark one task done.")
+    @param_node("slug", "Task")
+{
+    update Task set { done: true } where slug = $slug
+}
+
+$ omnigraph lint --query queries.gq --schema schema.pg
+OK    query `open_tasks` (read)
+OK    query `close_task` (mutation)
+INFO  Lint complete: 2 queries processed (0 error(s), 0 warning(s), 0 info item(s))
+
+$ omnigraph lint --query bad.gq --schema schema.pg   # @row_node("t.title","Task"): not the key
+query bad() @row_node("t.title", "Task") { match { $t: Task } return { $t.title } }
+ERROR query `bad`: type error: T63: @row_node("t.title", "Task"): column `t.title` is `$t.title`, not the key `Task.slug`
+INFO  Lint complete: 1 queries processed (1 error(s), 0 warning(s), 0 info item(s))
+
+$ omnigraph queries list --target ./cl --graph knowledge
+[knowledge] mutation  close_task($slug: String)
+    description: Mark one task done.
+    param_nodes: slug -> Task
+[knowledge] read  open_tasks($owner: String?)
+    description: Open tasks, each with its owner.
+    param_nodes: owner -> Person
+    row_nodes: t.slug -> Task, who -> Person
+
+$ omnigraph queries list --target ./cl --graph knowledge --json
+{
+  "queries": [
+    {
+      "graph_id": "knowledge",
+      "name": "close_task",
+      "mcp_expose": false,
+      "tool_name": null,
+      "mutation": true,
+      "description": "Mark one task done.",
+      "param_nodes": {
+        "slug": "Task"
+      },
+      "params": [
+        {
+          "name": "slug",
+          "type": "String",
+          "nullable": false
+        }
+      ]
+    },
+    {
+      "graph_id": "knowledge",
+      "name": "open_tasks",
+      "mcp_expose": false,
+      "tool_name": null,
+      "mutation": false,
+      "description": "Open tasks, each with its owner.",
+      "param_nodes": {
+        "owner": "Person"
+      },
+      "row_nodes": {
+        "t.slug": "Task",
+        "who": "Person"
+      },
+      "params": [
+        {
+          "name": "owner",
+          "type": "String",
+          "nullable": true
+        }
+      ]
+    }
+  ]
+}
+
+$ omnigraph query open_tasks --params {"owner":"ada"} --format json   # row_nodes: t.slug -> Task
+  "columns": [
+  "rows": [{"t.slug":"t-1","t.title":"Write the spec","who":"ada"},{"t.slug":"t-2","t.title":"Review the PR","who":"ada"}],
+
+$ omnigraph mutate close_task --params {"slug":"t-1"}   # slug taken from the t.slug column
+changed main via close_task: 1 nodes, 0 edges
+
+$ omnigraph query open_tasks ... again
+  "rows": [{"t.slug":"t-2","t.title":"Review the PR","who":"ada"}],
