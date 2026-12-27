@@ -227,7 +227,7 @@ Cleanup checks the current claim before inventory and again before deletion. A d
 
 Cleanup records which snapshots it releases on `main`. After a crash, the successor can rerun cleanup with its claim. It inventories merge pins again after preparation and resumes deletion after completion. A fork or merge that needs a released snapshot returns `snapshot_released` (HTTP 410). Choose a retained snapshot.
 
-Each native manifest tag inventory (names and stored tag bytes), cleanup proposal, and completed decision has a separate 1 MiB limit. A preparation references its previous completed decision by version. Exceeding a limit stops cleanup before it authorizes deletion.
+Each native manifest tag inventory (names and stored tag bytes), cleanup proposal, and completed decision has a separate 1 MiB limit. A preparation references its previous completed decision by version. Cleanup checks that both the preparation and the decision fit the captured inventory before publishing a new preparation. It inventories the pins again before completing. If that second inventory no longer fits, the preparation stays pending. Neither refusal authorizes deletion.
 
 Supply at least one retention option.
 

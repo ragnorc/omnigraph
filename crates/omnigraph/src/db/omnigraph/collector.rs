@@ -624,6 +624,22 @@ pub(super) struct ReleaseInventory {
 }
 
 impl ReleaseInventory {
+    fn next_release(&self) -> Result<Option<CleanupRelease>> {
+        if self.previous.unchanged(&self.roots, &self.pins)? {
+            return Ok(None);
+        }
+        let prepared = self.previous.prepare(self.roots.clone())?;
+        // A preparation restricts new forks. Check that the known merge
+        // pins fit before installing it. Only a fresh capture against this
+        // same preparation can authorize the completion.
+        let completed = prepared.complete(self.pins.clone())?;
+        Ok(Some(if self.previous == prepared {
+            completed
+        } else {
+            prepared
+        }))
+    }
+
     async fn capture(main: &CollectorBranch) -> Result<Option<Self>> {
         let dataset = main.dataset();
         crate::db::manifest::migrations::guard_stamp(dataset)?;
@@ -2046,19 +2062,12 @@ pub(super) async fn authorize_collection(
                 // a release or any destructive part of the sweep.
                 return Ok(plan);
             }
-            let previous = &inventory.previous;
-            if previous.unchanged(&inventory.roots, &inventory.pins)? {
+            let Some(next) = inventory.next_release()? else {
                 return Ok(plan);
-            }
-            let prepared = previous.prepare(inventory.roots.clone())?;
-            let finishing = previous == &prepared;
-            let next = if finishing {
-                prepared.complete(inventory.pins.clone())?
-            } else {
-                prepared
             };
+            let finishing = next.preparing.is_none();
             match coordinator
-                .publish_cleanup_release(previous, inventory.version, &next)
+                .publish_cleanup_release(&inventory.previous, inventory.version, &next)
                 .await
             {
                 Ok(()) => published = true,
@@ -4313,6 +4322,59 @@ mod orphan_clock_tests {
 #[cfg(test)]
 mod retention_tests {
     use super::retained_by_position;
+
+    #[test]
+    fn both_cleanup_publications_must_fit_the_captured_inventory() {
+        use super::{CleanupRelease, OmniError, ReleaseInventory, ReleaseRoots, ReleaseSnapshot};
+        use omnigraph_core::branch_names::MERGE_INPUT_PREFIX;
+
+        let point = |version: u64| ReleaseSnapshot {
+            native: "main".into(),
+            version,
+            commit: ulid::Ulid::from(u128::from(version)).to_string(),
+        };
+        let mut roots = ReleaseRoots::default();
+        roots.set_floor(point(12_002));
+        roots.bases.extend((2..=12_001).map(point));
+        let owner = "f".repeat(64);
+        let pins = (1..=1_500_u128)
+            .map(|id| {
+                let nonce = ulid::Ulid::from(id);
+                (format!("{MERGE_INPUT_PREFIX}{owner}_n_{nonce}"), point(1))
+            })
+            .collect();
+        let mut inventory = ReleaseInventory {
+            version: 12_002,
+            previous: CleanupRelease::default(),
+            roots,
+            pins,
+        };
+        // Neither the bases nor the exceptions exceed the budget alone.
+        // Their union must refuse before a preparation can restrict forks.
+        let assert_refused = |inventory: &ReleaseInventory| {
+            assert!(matches!(
+                inventory.next_release(),
+                Err(OmniError::ResourceLimitExceeded { resource, .. })
+                    if resource == "cleanup_release_bytes"
+            ));
+        };
+        assert_refused(&inventory);
+        let bases = std::mem::take(&mut inventory.roots.bases);
+        assert!(inventory.next_release().unwrap().is_some());
+        inventory.roots.bases = bases;
+        let pins = std::mem::take(&mut inventory.pins);
+        inventory.previous = inventory.next_release().unwrap().unwrap();
+        assert!(inventory.previous.preparing.is_some());
+        // Only the new inventory may supply the completion's exceptions.
+        inventory.pins = pins;
+        assert_refused(&inventory);
+        let (tag, input) = inventory.pins.pop_first().unwrap();
+        inventory.pins = [(tag.clone(), input.clone())].into();
+        inventory.previous = inventory.next_release().unwrap().unwrap();
+        assert!(inventory.previous.permits_pin(&input, &tag));
+        assert!(!inventory.previous.independently_retains(&input));
+        assert!(inventory.next_release().unwrap().is_none());
+    }
 
     /// HEAD always; the newest `keep` (at least one); the oldest only for a
     /// graph branch; everything else is left to the cutoff, ascending, and

@@ -1,0 +1,1 @@
+- `cleanup` now refuses before restricting new forks when the known merge pins would make the completed release exceed its size limit.

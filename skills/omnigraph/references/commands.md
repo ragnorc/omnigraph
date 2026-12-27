@@ -419,10 +419,12 @@ still owns the claim before inventory and before the sweep, even when nothing ca
 For direct cleanup on a stopped cluster, pass `--confirm --claim` together and
 use an actor with both `branch_claim` and `reclaim`. If the claim succeeded and
 cleanup was denied, retry with both permissions and `--claim`. Keep writers
-stopped until cleanup finishes. Rerunning the same
-cleanup after taking the writer claim finishes the pending release or resumes
-its sweep. A fork or merge that returns `snapshot_released` needs a retained
-snapshot.
+stopped until cleanup finishes. Cleanup checks the size of both release
+records before publishing a new preparation. If the fresh inventory exceeds
+a limit before completion, the preparation can remain pending. Once the
+inventory fits, rerun cleanup after taking the writer claim to finish the
+release or resume its sweep. A fork or merge that returns `snapshot_released`
+needs a retained snapshot.
 
 ## Stored Queries
 
