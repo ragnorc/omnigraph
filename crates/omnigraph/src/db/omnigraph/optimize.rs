@@ -2805,7 +2805,9 @@ async fn collect_manifest_trees(
         })
         .map(|native| crate::db::manifest::branch_rows::branch_entry_key(native))
         .collect();
-    if !keys.is_empty() {
+    if !keys.is_empty() && !db.coordinator.load().permits_retired_entry_removal() {
+        stats.branch_entries_deferred += keys.len() as u64;
+    } else if !keys.is_empty() {
         match remove_config_keys(&mut dataset, &keys).await {
             Ok(()) => {
                 stats.branch_entries_removed += keys.len() as u64;

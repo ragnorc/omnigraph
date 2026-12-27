@@ -3892,6 +3892,67 @@ async fn change_feed_resume_is_stateless_across_handles() {
 
 #[cfg(feature = "dst")]
 #[tokio::test]
+async fn log_cleanup_keeps_retirement_across_reopen() {
+    use omnigraph::changes::{ChangeFeedPosition, ChangeFeedStart};
+    use omnigraph::db::CleanupPolicyOptions;
+
+    let dir = tempfile::tempdir().unwrap();
+    let uri = dir.path().to_str().unwrap();
+    helpers::log_root(uri);
+    let db = init_and_load(&dir).await;
+    db.branch_create("retiring").await.unwrap();
+    db.branch_delete("retiring").await.unwrap();
+    let original = db.export_jsonl("main", &[]).await.unwrap();
+    let (cursor, _) = boundary_cursor(
+        &db.poll_change_feed(feed_request(
+            None,
+            ChangeFeedPosition::Start(ChangeFeedStart::Now),
+        ))
+        .await
+        .unwrap(),
+    );
+    drop(db);
+
+    for (keep, removed) in [(10, 1), (1, 0)] {
+        let db = Omnigraph::open(uri).await.unwrap();
+        let policy = CleanupPolicyOptions {
+            keep_versions: Some(keep),
+            older_than: None,
+        };
+        db.cleanup_plan(policy.clone()).await.unwrap();
+        let rows = db.cleanup_as(policy, None).await.unwrap();
+        assert!(rows.iter().all(|row| row.error.is_none()), "{rows:?}");
+        let manifest = rows
+            .iter()
+            .find(|row| row.type_key == "__manifest")
+            .unwrap();
+        assert_eq!(manifest.manifest_trees_removed, removed, "{manifest:?}");
+        assert_eq!(manifest.branch_entries_removed, 0);
+        assert_eq!(manifest.branch_entries_deferred, 1);
+        drop(db);
+        let db = Omnigraph::open(uri).await.unwrap();
+        assert!(
+            !db.branch_list()
+                .await
+                .unwrap()
+                .iter()
+                .any(|branch| branch == "retiring")
+        );
+        assert_eq!(db.export_jsonl("main", &[]).await.unwrap(), original);
+        let page = db
+            .poll_change_feed(feed_request(
+                None,
+                ChangeFeedPosition::Cursor(cursor.clone()),
+            ))
+            .await
+            .unwrap();
+        assert!(page.blocks.is_empty());
+        assert!(boundary_cursor(&page).1);
+    }
+}
+
+#[cfg(feature = "dst")]
+#[tokio::test]
 async fn log_retention_preserves_the_change_contract() {
     let finite = tempfile::tempdir().unwrap();
     let feed = tempfile::tempdir().unwrap();

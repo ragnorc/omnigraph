@@ -1521,6 +1521,10 @@ mod tests {
         let positions = opened.version_numbers().await.unwrap();
         assert_eq!(positions.len(), outcomes.len() + 1);
         assert_eq!(
+            positions[0], 1,
+            "the published genesis precedes its log entry"
+        );
+        assert_eq!(
             positions[1..],
             outcomes.iter().map(|item| item.number).collect::<Vec<_>>()
         );

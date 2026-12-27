@@ -2284,6 +2284,17 @@ impl ManifestCoordinator {
         snapshot
     }
 
+    /// A direct config removal is safe only when the manifest version
+    /// itself publishes the change. Other catalogs need a retirement record
+    /// before they can forget that a lifetime ended.
+    pub fn permits_retired_entry_removal(&self) -> bool {
+        #[cfg(any(test, feature = "dst"))]
+        if self.selection.log.is_some() {
+            return false;
+        }
+        true
+    }
+
     pub async fn collector_branch_under_control_gates(
         _access: &CollectionAccess,
         root_uri: &str,

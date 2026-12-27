@@ -818,9 +818,30 @@ impl LogStore {
                 && entry.base_branch.as_deref() == native
                 && entry.base_version != anchor.version().version
             {
+                if native.is_none() {
+                    crate::cleanup_release::CleanupRelease::read(anchor).await?;
+                }
                 return Err(missing());
             }
-            positions.push(at);
+            // Genesis was published by the anchor create. Its first log
+            // entry repeats that cut at the next number. Keep the alias
+            // while it is HEAD, and count the content publication once.
+            if first && native.is_none() {
+                let genesis = entry.rows()?.head;
+                if genesis.parent_commit_id.is_some()
+                    || genesis.graph_commit_id != entry.head_commit_id
+                    || genesis.graph_manifest_version != entry.base_version
+                    || genesis.graph_manifest_version >= at
+                {
+                    return Err(missing());
+                }
+                if head == at {
+                    positions.push(at);
+                }
+                positions.push(genesis.graph_manifest_version);
+            } else {
+                positions.push(at);
+            }
             if entry.previous == 0 {
                 break;
             }

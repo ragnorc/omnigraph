@@ -371,6 +371,10 @@ impl GraphCoordinator {
         self.manifest.version()
     }
 
+    pub(crate) fn permits_retired_entry_removal(&self) -> bool {
+        self.manifest.permits_retired_entry_removal()
+    }
+
     pub(crate) fn manifest_incarnation(&self) -> ManifestIncarnation {
         self.manifest.incarnation()
     }
