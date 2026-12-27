@@ -434,9 +434,6 @@ struct LogState {
     tails: BTreeMap<String, LogTail>,
     /// Entries read raw, by position, the newest [`ENTRY_CACHE`] of them.
     entries: BTreeMap<u64, Entry>,
-    /// The owning session; a dropped session's address is reused, so a
-    /// state whose session is gone is started over.
-    session: Option<Weak<lance::session::Session>>,
 }
 
 impl LogState {
@@ -466,9 +463,12 @@ impl LogState {
     }
 }
 
-fn states() -> &'static Mutex<BTreeMap<String, LogState>> {
-    static STATES: OnceLock<Mutex<BTreeMap<String, LogState>>> = OnceLock::new();
-    STATES.get_or_init(|| Mutex::new(BTreeMap::new()))
+/// Only open stores own decoded entries. The weak session keeps its address
+/// unique while any of those stores can still share this cache.
+#[derive(Debug)]
+struct SessionCache {
+    session: Weak<lance::session::Session>,
+    state: Mutex<LogState>,
 }
 
 /// A number is exclusive across all sessions in the process. A caller
@@ -480,6 +480,7 @@ struct LogGate {
     /// still land, the stored base must have a successor before adoption
     /// can discharge the obligation.
     owed: Mutex<BTreeMap<String, Option<u64>>>,
+    caches: Mutex<BTreeMap<usize, Weak<SessionCache>>>,
 }
 
 impl LogGate {
@@ -495,15 +496,21 @@ impl LogGate {
     fn pending(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Option<u64>>> {
         self.owed.lock().expect("log recovery lock poisoned")
     }
-}
 
-fn state_key(root_uri: &str, session: &Arc<lance::session::Session>, prefix: &[&str]) -> String {
-    format!(
-        "{:x}:{}:{}",
-        Arc::as_ptr(session) as usize,
-        prefix.join("/"),
-        root_uri.trim_end_matches('/')
-    )
+    fn cache(&self, session: &Arc<lance::session::Session>) -> Arc<SessionCache> {
+        let key = Arc::as_ptr(session) as usize;
+        let mut caches = self.caches.lock().expect("log caches lock poisoned");
+        if let Some(cache) = caches.get(&key).and_then(Weak::upgrade) {
+            return cache;
+        }
+        caches.retain(|_, cache| cache.strong_count() > 0);
+        let cache = Arc::new(SessionCache {
+            session: Arc::downgrade(session),
+            state: Mutex::default(),
+        });
+        caches.insert(key, Arc::downgrade(&cache));
+        cache
+    }
 }
 
 /// One graph's log store for one session, opened at its first use and shared
@@ -546,14 +553,13 @@ impl SharedLogStore {
     }
 }
 
-/// The log of one graph under one prefix: its object store, its paths and
-/// the key of the state its session's writers share.
+/// The log of one graph under one prefix. Overlapping readers and writers
+/// share the cache within a session and the commit gate across sessions.
 #[derive(Debug)]
 pub(crate) struct LogStore {
-    key: String,
+    cache: Arc<SessionCache>,
     gate: Arc<LogGate>,
     root_uri: String,
-    session: Weak<lance::session::Session>,
     store: Arc<dyn ObjectStore>,
     prefix: Path,
 }
@@ -627,11 +633,11 @@ impl LogStore {
             .parent()
             .ok_or_else(|| OmniError::manifest_internal("the manifest has no graph directory"))?;
         prefix_path.extend(prefix.iter().copied());
+        let gate = LogGate::open(&prefix_path, root_uri);
         Ok(Self {
-            key: state_key(root_uri, session, prefix),
-            gate: LogGate::open(&prefix_path, root_uri),
+            cache: gate.cache(session),
+            gate,
             root_uri: root_uri.to_string(),
-            session: Arc::downgrade(session),
             store: Arc::clone(&store.inner),
             prefix: prefix_path,
         })
@@ -654,19 +660,8 @@ impl LogStore {
     }
 
     fn with_state<T>(&self, f: impl FnOnce(&mut LogState) -> T) -> T {
-        let mut states = states().lock().expect("log states lock poisoned");
-        let state = states.entry(self.key.clone()).or_default();
-        let same_session = match &state.session {
-            Some(held) => Weak::ptr_eq(held, &self.session) && held.strong_count() > 0,
-            None => false,
-        };
-        if !same_session {
-            *state = LogState {
-                session: Some(self.session.clone()),
-                ..LogState::default()
-            };
-        }
-        f(state)
+        let mut state = self.cache.state.lock().expect("log state lock poisoned");
+        f(&mut state)
     }
 
     /// The gate a record of this log commits under: held from the check of
@@ -826,7 +821,7 @@ impl LogStore {
     /// `__manifest` version at its `base_version` on its `base_branch`, the
     /// checkpoint the chain's path wrote, read through this log's session.
     async fn checkpoint_batch(&self, pointer: &Entry) -> Result<RecordBatch> {
-        let session = self.session.upgrade().ok_or_else(|| {
+        let session = self.cache.session.upgrade().ok_or_else(|| {
             OmniError::manifest_internal(format!(
                 "log entry {} is read after its session ended",
                 pointer.position

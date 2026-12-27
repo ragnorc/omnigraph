@@ -2405,6 +2405,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn decoded_entries_live_only_with_their_readers() {
+        let dir = tempfile::tempdir().unwrap();
+        let uri = dir.path().to_str().unwrap();
+        log_graph(uri).await;
+        let position = publish_many(uri, 1).await[0].number;
+        let session = crate::lance_access::control_session();
+        let first = LogStore::open(uri, &session, &LOG_PREFIX).await.unwrap();
+        let second = LogStore::open(uri, &session, &LOG_PREFIX).await.unwrap();
+        let directory = |entry: super::Entry| Arc::downgrade(&entry.branches);
+        let shared = directory(first.read_raw(position).await.unwrap().unwrap());
+        drop(first);
+        let held = directory(second.read_raw(position).await.unwrap().unwrap());
+        assert!(shared.ptr_eq(&held));
+
+        // A named-branch poll reproves its snapshots on short-lived sessions.
+        // A per-session entry cap alone cannot bound a sequence of them.
+        for _ in 0..3 {
+            let fresh = crate::lance_access::control_session();
+            let probe = LogStore::open(uri, &fresh, &LOG_PREFIX).await.unwrap();
+            let local = directory(probe.read_raw(position).await.unwrap().unwrap());
+            assert!(!shared.ptr_eq(&local));
+            assert!(local.upgrade().is_some());
+            drop(probe);
+            drop(fresh);
+            assert!(
+                local.upgrade().is_none(),
+                "finished probe still owns its directory"
+            );
+            assert!(shared.upgrade().is_some());
+        }
+        drop(second);
+        drop(session);
+        assert!(shared.upgrade().is_none());
+    }
+
+    #[tokio::test]
     async fn read_back_checks_the_object_even_with_the_same_head_in_cache() {
         let dir = tempfile::tempdir().unwrap();
         let uri = dir.path().to_str().unwrap();
