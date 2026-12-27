@@ -1,0 +1,177 @@
+GQ 3 b0587e6c084989e2cafa81f9b136fd493c51d2d6
+Lean stack a2210e0413fc8f8eec2d98ccb73199aa6205f4c1
+GQ 2.4 388dfbe93c00d52298bdf86c22e3ab99ae30c39a
+
+Compiler, Clippy, workflow action pins and documentation
+test query::check::tests::a_qualified_insert_retains_the_chosen_namespace_issue_921 ... ok
+test query::fix::tests::a_predicate_rewrite_requires_one_target_for_each_statement_issue_921 ... ok
+test query::lint::tests::same_named_node_and_edge_mutation_keeps_the_typechecked_namespace_issue_921 ... ok
+test result::tests::a_failed_arrow_ipc_write_is_the_io_error_it_is ... ok
+test result::tests::a_sliced_message_carries_only_its_own_rows ... ok
+test result::tests::query_result_arrow_ipc_round_trips_batches ... ok
+test result::tests::query_result_arrow_ipc_round_trips_empty_schema ... ok
+test result::tests::query_result_concat_empty_batches_returns_empty_batch ... ok
+test result::tests::query_result_deserialize_decodes_rust_rows ... ok
+test result::tests::query_result_num_rows_and_concat_cover_multiple_batches ... ok
+test result::tests::query_result_to_rust_json_preserves_wide_integers ... ok
+test result::tests::write_arrow_ipc_slices_a_batch_into_messages_of_the_budget ... ok
+test result: ok. 453 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 10.69s
+    Finished `dev` profile [unoptimized] target(s) in 10.29s
+GitHub Actions refs OK (112 external uses, all commit-pinned).
+Documentation OK (902 Markdown files checked).
+
+Read-only lint for shared names
+insert Link { from: "a", to: "a" } => T62
+insert Link { @src: "a", @dst: "a" } => T62
+insert node:Link { from: "a", to: "a" } => ok
+insert edge:Link { @src: "a", @dst: "a" } => ok
+insert edge:Link { from: "a", to: "a" } => T11 @src: <endpoint>
+replace edge:Link { @src: "a", @dst: "a" } => T92 insert edge:Link { … }
+update node:Link set { label: "x" } where label = "y" => Q008 move any predicate into `match` and bind the target there: `$x: Name` for a node or `$a $x:name $b` for an edge; write `update $x set { … }` or `delete $x`
+delete Link where @id = "a" => Q008 move any predicate into `match` and bind the target there: `$x: Name` for a node or `$a $x:name $b` for an edge; write `update $x set { … }` or `delete $x`
+update Link set { label: "a" } where label = "b" => Q008 move any predicate into `match` and bind the target there: `$x: Name` for a node or `$a $x:name $b` for an edge; write `update $x set { … }` or `delete $x`
+delete Link => Q008 move any predicate into `match` and bind the target there: `$x: Name` for a node or `$a $x:name $b` for an edge; write `update $x set { … }` or `delete $x`
+delete edge:Link where @src = "a" => Q008 move any predicate into `match` and bind the target there: `$x: Name` for a node or `$a $x:name $b` for an edge; write `update $x set { … }` or `delete $x`
+match { $x: Link, $y: Link, $x $e:link $y } delete $e => ok
+match { $x: Link } delete $x => ok
+
+Shared-name fixtures, followed by comparison of the two shared fixtures
+ok issue_921_bare_mutation_on_shared_type_name 2.17s
+DST environment={"target":"omnigraph-engine-dst","storage":"in-memory-object-store","seeds":[0]} seed=Some(0) replay matched
+ok issue_921_edge_sharing_a_node_types_name 1.03s
+ok issue_921_shared_node_and_edge_mutation_target 0.95s
+3 of 3 cases passed
+cross-version: 2 cases, 31 steps compared, 7 differences, 7 sanctioned, 0 open, 0 unlisted
+store requests: 31 step totals compared
+     7 language.diagnostic
+
+Rollback, generated reads and historical migration
+test gq_compat::gq_2_full_text_rebuild_is_undone_by_the_predecessor ... ok
+test gq_compat::gq_2_names_every_one_way_schema_construct ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 420 filtered out; finished in 8.88s
+test law_refusals::every_misprinted_generated_read_is_repaired_to_the_read_at_nightly_breadth ... ignored, nightly: 50,000 misprinted generated reads; the gate runs 2,000
+test law_refusals::print_the_rows_refusals ... ignored, instrument: prints each row's refusal to restate the table
+test law_two_versions::gq_2_and_gq_3_answer_generated_reads_alike_at_nightly_breadth ... ignored, nightly: 1,500 generated reads; the gate runs 48
+test fix_gq_2::replay_keeps_settings_with_declarations_and_excludes_control_and_refused_steps ... ok
+test law_refusals::every_code_of_the_catalog_has_a_row_raising_it ... ok
+test law_refusals::a_fix_does_not_reveal_a_refusal_of_its_own_declaration ... ok
+test law_refusals::a_read_with_a_refused_return_item_is_refused_with_its_code ... ok
+test law_two_versions::the_printers_write_one_tree_in_two_versions ... ok
+test law_refusals::every_row_is_refused_with_its_code_message_fix_and_repair ... ok
+test law_refusals::the_engine_and_the_reference_raise_every_run_time_code ... ok
+test law_two_versions::gq_2_filters_cover_the_whole_numeric_zero_interval ... ok
+test law_refusals::every_refusal_reaches_a_fixed_point_within_three_passes ... ok
+test law_refusals::every_misprinted_generated_read_is_repaired_to_the_read ... ok
+50 reads compared: 24 with rows, 0 refused by both, 1 differing only by a hop range's start node (results.hop-range-self-loop)
+test law_two_versions::gq_2_and_gq_3_answer_generated_reads_alike ... ok
+GQ 2 declaration steps excluded because they expect errors: 342
+in-tree GQ 2 cases paired with their hand rewrite: 6
+GQ 2 texts: 3327; schema refused: 51; compiled as written: 922 (of which canonical forms respelled: 14); fixed and compiled: 2266 (2205 without review fixes); stuck: 139 {"Q008": 4, "T4": 1, "T42": 3, "T65": 17, "T68": 76, "T7": 1, "T75": 10, "T91": 27} (without review fixes: 200 {"Q008": 4, "T3": 2, "T4": 1, "T42": 3, "T65": 36, "T68": 76, "T69": 1, "T7": 1, "T74": 4, "T75": 2, "T81": 43, "T91": 27}); does not converge: 0
+Unfixed GQ 2 occurrences: 139 across 40 files, 77 distinct source texts (before edits, ignoring schema)
+declarations compiled: 3193; IR equal to the hand rewrite: 2964; listed differences: 214; no counterpart: 22
+texts fixed again with comments written between their tokens: 831
+Manual migrations with a compiling counterpart: 139
+test law_refusals::no_cut_or_deletion_of_a_row_panics_the_parser ... ok
+rows held to plan equality (map.test-kept-where-written): 198
+test fix_gq_2::printed_fixes_respell_the_gq_2_corpus_into_its_hand_rewrite ... ok
+test law_refusals::printed_fixes_reach_one_fixed_point_in_every_block_context ... ok
+test law_refusals::printed_fixes_keep_every_comment_where_it_was_written has been running for over 60 seconds
+test law_refusals::printed_fixes_keep_every_comment_where_it_was_written ... ok
+test result: ok. 15 passed; 0 failed; 3 ignored; 0 measured; 53 filtered out; finished in 104.22s
+
+Comparator regression before the change
+FAIL: test_missing_results_are_not_a_request_replay_warning (__main__.SelfTest.test_missing_results_are_not_a_request_replay_warning)
+AssertionError: True is not false
+Ran 21 tests in 0.033s
+FAILED (failures=1)
+
+Comparator self-tests after the change
+Ran 23 tests in 0.019s
+OK
+
+Five interrupted fixtures rerun with a stable executable
+cross-version: 5 cases, 47 steps compared, 0 differences, 0 sanctioned, 0 open, 0 unlisted
+store requests: 45 step totals compared
+
+Catalog selection regression. The prior skipped reports now fail.
+::error::not comparable: log_fold_reopens_past_a_checkpoint.gqt: GQ 2 failed: missing replay 0 trace: GQT not run
+::error::not comparable: log_fold_reopens_past_a_checkpoint.gqt: current failed: missing replay 0 trace: GQT not run
+
+The same four graph log fixtures with automatic catalog selection
+cross-version: 4 cases, 55 steps compared, 0 differences, 0 sanctioned, 0 open, 0 unlisted
+store requests: 51 step totals compared
+
+Full comparison and comparison with request measurement
+Fresh runs of both complete comparisons after the lint correction.
+575 paired fixture texts verified in both modes. All invocations ran twice, with one executable per version.
+{'gq-2': {'3bb9b81c2faad972f62d028d78ee2b4128fbeaffabd2de33bb5b712d77218826'}, 'current': {'92e2aaf2beb3643a75c7c12b42bdb26eccacd33d10266382f3b84b8e3d721179'}}
+finalrows same case count, result count, request count and difference count as before lint change
+finalcost same case count, result count, request count and difference count as before lint change
+cross-version: 575 cases, 4017 steps compared, 99 differences, 99 sanctioned, 0 open, 0 unlisted
+     1 language.accepted-block-compared
+     1 language.accepted-item-beside-aggregates
+     1 language.accepted-lexical-under-not-or
+     1 language.accepted-order-key-not-returned
+     4 language.accepted-unbound-triple
+    39 language.diagnostic
+     1 language.full-text-value
+     3 language.grouped-order-meta-field
+     1 language.integer-range
+     2 language.rrf-two-bindings
+     1 language.untyped-empty-list
+     1 results.avg-exact-integer
+     1 results.bm25-f64
+     2 results.bm25-score-rename
+     2 results.distance-rename
+     2 results.hop-range-self-loop
+     1 results.index-state
+     7 results.integer-float-comparison
+     1 results.mutation-where-lexical
+     3 results.null-order
+    12 results.signed-zero
+     1 schema.reserved-edge-renamed
+     4 settings.catalogue-operators
+     4 settings.engine-setting-removed
+     3 writes.selection
+cross-version: 575 cases, 4017 steps compared, 176 differences, 176 sanctioned, 0 open, 0 unlisted
+store requests: 3738 step totals compared
+     7 cost.accepted-refusal
+     1 cost.cold-branch
+     6 cost.cold-index-page
+     3 cost.cold-version
+    40 cost.exact-lexical-scan
+     1 cost.fusion-window-refill
+     8 cost.group-selection
+     1 cost.key-string-btree
+     1 cost.late-materialization
+     7 cost.scalar-probe
+     2 cost.signed-zero
+     1 language.accepted-block-compared
+     1 language.accepted-item-beside-aggregates
+     1 language.accepted-lexical-under-not-or
+     1 language.accepted-order-key-not-returned
+     4 language.accepted-unbound-triple
+    39 language.diagnostic
+     1 language.full-text-value
+     3 language.grouped-order-meta-field
+     1 language.integer-range
+     2 language.rrf-two-bindings
+     1 language.untyped-empty-list
+     1 results.avg-exact-integer
+     1 results.bm25-f64
+     2 results.bm25-score-rename
+     2 results.distance-rename
+     2 results.hop-range-self-loop
+     1 results.index-state
+     7 results.integer-float-comparison
+     1 results.mutation-where-lexical
+     3 results.null-order
+    12 results.signed-zero
+     1 schema.reserved-edge-renamed
+     4 settings.catalogue-operators
+     4 settings.engine-setting-removed
+     3 writes.selection
+
+Lean stack compared with the prior stack
+Harness patch identical apart from line numbers and file IDs: True
+56 files changed, 9502 insertions(+), 116 deletions(-)
