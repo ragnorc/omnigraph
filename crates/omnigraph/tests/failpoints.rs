@@ -15663,6 +15663,18 @@ async fn log_cleanup_keeps_a_not_ready_branch_fork_point() {
     let dir = tempfile::tempdir().unwrap();
     helpers::log_root(dir.path().to_str().unwrap());
     check_not_ready_fork(&dir).await;
+    // No tree ever existed. Main's retired row is the only durable record
+    // of this lifetime ending, even after the old fork pin is released.
+    let db = helpers::session(Omnigraph::open(dir.path().to_str().unwrap()).await.unwrap());
+    let rows = db.cleanup_as(keep_one(), None).await.unwrap();
+    assert!(rows.iter().all(|row| row.error.is_none()), "{rows:?}");
+    let manifest = rows
+        .iter()
+        .find(|row| row.type_key == "__manifest")
+        .unwrap();
+    assert_eq!(manifest.manifest_trees_removed, 0);
+    assert_eq!(manifest.branch_entries_removed, 0);
+    assert_eq!(manifest.branch_entries_deferred, 1);
 }
 
 async fn check_not_ready_fork(dir: &tempfile::TempDir) {

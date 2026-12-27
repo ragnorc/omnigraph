@@ -371,8 +371,20 @@ impl GraphCoordinator {
         self.manifest.version()
     }
 
-    pub(crate) fn permits_retired_entry_removal(&self) -> bool {
-        self.manifest.permits_retired_entry_removal()
+    pub(crate) async fn reconcile_retirements(
+        &self,
+        access: &super::manifest::CollectionAccess,
+        retired: std::result::Result<&std::collections::BTreeSet<String>, &OmniError>,
+    ) -> Result<std::collections::BTreeSet<String>> {
+        self.manifest.reconcile_retirements(access, retired).await
+    }
+
+    pub(crate) async fn remove_retired_entries(
+        &self,
+        access: &super::manifest::CollectionAccess,
+        update: impl std::future::Future<Output = lance::Result<()>>,
+    ) -> Result<lance::Result<()>> {
+        self.manifest.remove_retired_entries(access, update).await
     }
 
     pub(crate) fn manifest_incarnation(&self) -> ManifestIncarnation {

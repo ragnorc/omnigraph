@@ -3922,13 +3922,15 @@ async fn log_cleanup_keeps_retirement_across_reopen() {
         db.cleanup_plan(policy.clone()).await.unwrap();
         let rows = db.cleanup_as(policy, None).await.unwrap();
         assert!(rows.iter().all(|row| row.error.is_none()), "{rows:?}");
-        let manifest = rows
-            .iter()
-            .find(|row| row.type_key == "__manifest")
-            .unwrap();
-        assert_eq!(manifest.manifest_trees_removed, removed, "{manifest:?}");
-        assert_eq!(manifest.branch_entries_removed, 0);
-        assert_eq!(manifest.branch_entries_deferred, 1);
+        let manifest = rows.iter().find(|row| row.type_key == "__manifest");
+        if removed == 0 {
+            assert!(manifest.is_none(), "{manifest:?}");
+        } else {
+            let manifest = manifest.unwrap();
+            assert_eq!(manifest.manifest_trees_removed, removed, "{manifest:?}");
+            assert_eq!(manifest.branch_entries_removed, removed);
+            assert_eq!(manifest.branch_entries_deferred, 0);
+        }
         drop(db);
         let db = Omnigraph::open(uri).await.unwrap();
         assert!(

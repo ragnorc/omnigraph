@@ -2329,15 +2329,44 @@ impl ManifestCoordinator {
         snapshot
     }
 
-    /// A direct config removal is safe only when the manifest version
-    /// itself publishes the change. Other catalogs need a retirement record
-    /// before they can forget that a lifetime ended.
-    pub fn permits_retired_entry_removal(&self) -> bool {
+    /// Under the collection gates, settle any earlier physical removal
+    /// before capturing the next release. A warm tail may predate a crash.
+    pub async fn reconcile_retirements(
+        &self,
+        _access: &CollectionAccess,
+        _retired: std::result::Result<&std::collections::BTreeSet<String>, &OmniError>,
+    ) -> Result<std::collections::BTreeSet<String>> {
         #[cfg(any(test, feature = "dst"))]
-        if self.selection.log.is_some() {
-            return false;
+        if let Some(log) = &self.selection.log {
+            _access.require_local(&self.root_uri)?;
+            let retired = _retired.map_err(|error| {
+                OmniError::manifest_conflict(format!("incomplete retirement inventory: {error}"))
+            })?;
+            let store = log.get_or_open().await?;
+            store.expect_main_update();
+            self.main_publisher().refuse_if_fenced().await?;
+            return store.retirement_holds(retired).await;
         }
-        true
+        Ok(Default::default())
+    }
+
+    /// Settle the physical removal through the existing publisher even
+    /// after a lost reply. Mark it pending before the first poll so that
+    /// cancellation also leaves the next writer a recovery obligation.
+    pub async fn remove_retired_entries(
+        &self,
+        _access: &CollectionAccess,
+        update: impl std::future::Future<Output = lance::Result<()>>,
+    ) -> Result<lance::Result<()>> {
+        #[cfg(any(test, feature = "dst"))]
+        if let Some(log) = &self.selection.log {
+            _access.require_local(&self.root_uri)?;
+            log.get_or_open().await?.expect_main_update();
+            let result = update.await;
+            self.main_publisher().refuse_if_fenced().await?;
+            return Ok(result);
+        }
+        Ok(update.await)
     }
 
     pub async fn collector_branch_under_control_gates(

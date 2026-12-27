@@ -2338,6 +2338,14 @@ async fn cleanup_detached_only(
     // A concurrent publication can add protection, never a new candidate.
     let manifest_path = crate::db::manifest::manifest_uri(db.root_uri());
     let inventory = manifest_tree_inventory(db, &manifest_path).await;
+    let holds = db
+        .coordinator
+        .load_full()
+        .reconcile_retirements(
+            &db.write_queue.collection,
+            inventory.as_ref().map(|i| &i.retired),
+        )
+        .await?;
     let plan =
         super::collector::authorize_collection(db, keep_versions, cutoff, graph_branches).await?;
     if plan.release.is_some()
@@ -2491,6 +2499,7 @@ async fn cleanup_detached_only(
                 db,
                 &manifest_path,
                 inventory,
+                holds,
                 plan.protected_manifest_branches.clone(),
                 &mut reconciled,
             )
@@ -2710,6 +2719,7 @@ async fn collect_manifest_trees(
     db: &Omnigraph,
     full_path: &str,
     inventory: ManifestTreeInventory,
+    holds: std::collections::BTreeSet<String>,
     mut retained: std::collections::HashSet<String>,
     stats: &mut BranchReconcileStats,
 ) -> Result<()> {
@@ -2729,6 +2739,8 @@ async fn collect_manifest_trees(
         .object_store(None)
         .await
         .map_err(OmniError::storage)?;
+    stats.branch_entries_deferred += holds.len() as u64;
+    retained.extend(holds.iter().cloned());
     retained.extend(inventory.tagged.iter().cloned());
     for row in &inventory.live {
         retained.insert(row.native.clone());
@@ -2800,15 +2812,22 @@ async fn collect_manifest_trees(
         .retired
         .iter()
         .filter(|native| {
-            !inventory.tagged.contains(*native)
+            !holds.contains(*native)
+                && !inventory.tagged.contains(*native)
                 && (removed.contains(*native) || !inventory.trees.contains(*native))
         })
         .map(|native| crate::db::manifest::branch_rows::branch_entry_key(native))
         .collect();
-    if !keys.is_empty() && !db.coordinator.load().permits_retired_entry_removal() {
-        stats.branch_entries_deferred += keys.len() as u64;
-    } else if !keys.is_empty() {
-        match remove_config_keys(&mut dataset, &keys).await {
+    if !keys.is_empty() {
+        let removal = db
+            .coordinator
+            .load_full()
+            .remove_retired_entries(
+                &db.write_queue.collection,
+                remove_config_keys(&mut dataset, &keys),
+            )
+            .await?;
+        match removal {
             Ok(()) => {
                 stats.branch_entries_removed += keys.len() as u64;
                 if let Err(error) = db.refresh_coordinator_only().await {

@@ -1492,6 +1492,14 @@ mod tests {
             "the deleted branch keeps its key, so a read at its commits still resolves: {:?}",
             after.branches
         );
+        let retired = std::collections::BTreeSet::from([tombstone.native_branch.unwrap()]);
+        assert!(store.retirement_holds(&retired).await.unwrap().is_empty());
+        // A warm entry alone cannot justify forgetting the physical marker.
+        let path = dir
+            .path()
+            .join(format!("__log/entries/{:020}", tombstone.position));
+        std::fs::rename(path, dir.path().join("parked")).unwrap();
+        assert!(store.retirement_holds(&retired).await.is_err());
     }
 
     #[tokio::test]

@@ -767,6 +767,47 @@ impl LogStore {
         Ok(batch)
     }
 
+    /// A config write can land even if the caller never sees its result.
+    /// Make a later publisher consult the actual anchor before using main.
+    pub(crate) fn expect_main_update(&self) {
+        self.owe(None);
+        self.set_tail(None, None);
+    }
+
+    /// Main can forget a retired name only when its exact lifetime has
+    /// a durable tombstone. A fork interrupted before its tree was created
+    /// can have a retired row on main without any entry of its own.
+    pub(crate) async fn retirement_holds(
+        &self,
+        retired: &BTreeSet<String>,
+    ) -> Result<BTreeSet<String>> {
+        let mut holds = BTreeSet::new();
+        if retired.is_empty() {
+            return Ok(holds);
+        }
+        let missing = || OmniError::manifest_conflict("incomplete retirement inventory");
+        let latest = self.newest_position().await?.ok_or_else(missing)?;
+        let newest = self.read_uncached(latest).await?.ok_or_else(missing)?;
+        for native in retired {
+            let Some(&at) = newest.branches.get(native) else {
+                holds.insert(native.clone());
+                continue;
+            };
+            let entry = self.read_uncached(at).await?.ok_or_else(missing)?;
+            if at > latest
+                || entry.origin != newest.origin
+                || entry.native_branch.as_deref() != Some(native)
+                || entry.branches.get(native) != Some(&at)
+            {
+                return Err(missing());
+            }
+            if !entry.ended {
+                holds.insert(native.clone());
+            }
+        }
+        Ok(holds)
+    }
+
     /// Enumerate one native lifetime back to its first entry. A fresh read
     /// validates even the positions a session still has in its cache. An
     /// ordinary reader may stop at a checkpoint. Cleanup must see through it.
@@ -788,8 +829,7 @@ impl LogStore {
                     branch_key(native)
                 ))
             };
-            let bytes = self.read_bytes(at).await?.ok_or_else(missing)?;
-            let entry = Entry::decode(at, &bytes)?;
+            let entry = self.read_uncached(at).await?.ok_or_else(missing)?;
             // Main starts at the graph origin. A named branch starts on
             // its parent's anchor. A checkpoint never starts a lifetime.
             let first = match native {
@@ -816,8 +856,7 @@ impl LogStore {
             // Across a gap only the preceding global entry's branch map
             // can then distinguish intervening branches from a skipped cut.
             if entry.after == 0 && at > entry.origin && entry.previous != at - 1 {
-                let prior = self.read_bytes(at - 1).await?.ok_or_else(missing)?;
-                let prior = Entry::decode(at - 1, &prior)?;
+                let prior = self.read_uncached(at - 1).await?.ok_or_else(missing)?;
                 if prior.origin != entry.origin
                     || prior.branches.get(&key).copied().unwrap_or(0) != entry.previous
                 {
@@ -879,12 +918,18 @@ impl LogStore {
         if let Some(entry) = self.with_state(|state| state.entries.get(&position).cloned()) {
             return Ok(Some(entry));
         }
-        let Some(bytes) = self.read_bytes(position).await? else {
-            return Ok(None);
-        };
-        let entry = Entry::decode(position, &bytes)?;
-        self.cache(&entry);
-        Ok(Some(entry))
+        let entry = self.read_uncached(position).await?;
+        if let Some(entry) = &entry {
+            self.cache(entry);
+        }
+        Ok(entry)
+    }
+
+    async fn read_uncached(&self, position: u64) -> Result<Option<Entry>> {
+        self.read_bytes(position)
+            .await?
+            .map(|bytes| Entry::decode(position, &bytes))
+            .transpose()
     }
 
     async fn read_bytes(&self, position: u64) -> Result<Option<Bytes>> {
