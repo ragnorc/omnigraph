@@ -312,7 +312,7 @@ impl GraphLogCommit {
                 });
             }
         }
-        store.note_appended(&entry.clone().folded_over(full.clone()));
+        store.note_entry(&entry.clone().folded_over(full.clone()));
         ENTRIES_APPENDED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(true)
     }
@@ -1821,6 +1821,43 @@ mod tests {
             .await
             .expect("abandoning a position must release the next writer")
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_late_load_or_receipt_cannot_move_a_branch_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let uri = dir.path().to_str().unwrap();
+        log_graph(uri).await;
+        let main = ManifestCoordinator::open(uri).await.unwrap();
+        let publisher = main.publisher();
+        let session = main.control_session();
+        let store = LogStore::open(uri, &session, &LOG_PREFIX).await.unwrap();
+        let expected = HashMap::new();
+        publisher
+            .publish(&[], &expected, Some(&intent("seed")))
+            .await
+            .unwrap();
+        let captured = store.held_tail(None).unwrap();
+        let earlier = store.newest_entry().await.unwrap().unwrap();
+        let winner = publisher
+            .publish(&[], &expected, Some(&intent("winner")))
+            .await
+            .unwrap();
+
+        // A load may finish adopting a tail after another writer in the
+        // session has already published. A late receipt can race discovery too.
+        store.set_tail(None, Some(captured));
+        assert_eq!(store.known_tail(None), Some(winner.number));
+        store.note_entry(&earlier);
+        assert_eq!(store.known_newest(), Some(winner.number));
+        assert_eq!(store.held_tail(None).unwrap().position, winner.number);
+        let next = publisher
+            .publish(&[], &expected, Some(&intent("next")))
+            .await
+            .unwrap();
+        assert_eq!(next.parent_commit_id.as_deref(), Some("winner"));
+        let latest = store.newest_entry().await.unwrap().unwrap();
+        assert_eq!(latest.previous, winner.number);
     }
 
     #[tokio::test]

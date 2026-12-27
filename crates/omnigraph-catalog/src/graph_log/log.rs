@@ -107,7 +107,7 @@ pub(crate) struct Entry {
     /// The branch's previous entry, `0` for its first.
     pub(crate) previous: u64,
     /// Every branch's newest entry once this one is written, this one included.
-    pub(crate) branches: BTreeMap<String, u64>,
+    pub(crate) branches: Arc<BTreeMap<String, u64>>,
     /// The branch's newest snapshot entry at this one, this one's position
     /// when it is the snapshot.
     pub(crate) snapshot: u64,
@@ -193,7 +193,7 @@ impl Entry {
         metadata.insert(PREVIOUS_KEY.to_string(), self.previous.to_string());
         metadata.insert(
             BRANCHES_KEY.to_string(),
-            serde_json::to_string(&self.branches)
+            serde_json::to_string(self.branches.as_ref())
                 .map_err(|e| OmniError::manifest_internal(format!("log entry branches: {e}")))?,
         );
         metadata.insert(SNAPSHOT_KEY.to_string(), self.snapshot.to_string());
@@ -291,7 +291,7 @@ impl Entry {
             native_branch,
             head_commit_id: text(HEAD_KEY)?.clone(),
             previous: number(PREVIOUS_KEY)?,
-            branches,
+            branches: Arc::new(branches),
             snapshot,
             since: number(SINCE_KEY)?,
             covered: number(COVERED_KEY)?,
@@ -427,11 +427,8 @@ pub(crate) struct LogTail {
 #[derive(Debug, Default)]
 struct LogState {
     next_position: Option<u64>,
-    newest_seen: Option<u64>,
-    /// The log's first position, from any entry this writer read or wrote.
-    origin: Option<u64>,
-    branches: BTreeMap<String, u64>,
-    /// The newest entry itself, when this writer read or wrote it.
+    /// The only authority in the session for the observed prefix and
+    /// branch positions. Held batches are projections of this map.
     newest_entry: Option<Entry>,
     /// Per branch key, the tail a publisher of this session holds; pruned
     /// whenever the map shows the branch elsewhere.
@@ -444,6 +441,33 @@ struct LogState {
     /// The owning session; a dropped session's address is reused, so a
     /// state whose session is gone is started over.
     session: Option<Weak<lance::session::Session>>,
+}
+
+impl LogState {
+    fn tail_position(&self, key: &str) -> Option<u64> {
+        self.newest_entry.as_ref()?.branches.get(key).copied()
+    }
+
+    fn cache(&mut self, entry: &Entry) {
+        self.entries.insert(entry.position, entry.clone());
+        while self.entries.len() > ENTRY_CACHE {
+            self.entries.pop_first();
+        }
+    }
+
+    fn learn(&mut self, entry: &Entry) {
+        if self
+            .newest_entry
+            .as_ref()
+            .is_some_and(|seen| seen.position > entry.position)
+        {
+            return;
+        }
+        self.next_position = Some(entry.position + 1);
+        self.tails
+            .retain(|key, tail| entry.branches.get(key) == Some(&tail.position));
+        self.newest_entry = Some(entry.clone());
+    }
 }
 
 fn states() -> &'static Mutex<BTreeMap<String, LogState>> {
@@ -642,8 +666,7 @@ impl LogStore {
                 "log entry {position} disagrees with its folded head"
             )));
         }
-        self.cache(&winner);
-        self.learn(&winner);
+        self.note_entry(&winner);
         Ok(false)
     }
 
@@ -668,7 +691,7 @@ impl LogStore {
     /// newest this writer has seen, else after the hint, else of the whole
     /// prefix; the max is taken, since a local directory lists in no order.
     pub(crate) async fn newest_position(&self) -> Result<Option<u64>> {
-        let seen = self.with_state(|state| state.newest_seen);
+        let seen = self.known_newest();
         let from = match seen {
             Some(seen) => Some(seen),
             None => self.read_hint().await?,
@@ -918,7 +941,7 @@ impl LogStore {
         }
         let entry = self.read_uncached(position).await?;
         if let Some(entry) = &entry {
-            self.cache(entry);
+            self.with_state(|state| state.cache(entry));
         }
         Ok(entry)
     }
@@ -942,53 +965,30 @@ impl LogStore {
         }
     }
 
-    fn cache(&self, entry: &Entry) {
-        self.with_state(|state| {
-            state.entries.insert(entry.position, entry.clone());
-            while state.entries.len() > ENTRY_CACHE {
-                state.entries.pop_first();
-            }
-        });
-    }
-
-    fn learn(&self, entry: &Entry) {
-        self.with_state(|state| {
-            state.origin = Some(entry.origin);
-            if state.newest_seen.is_none_or(|seen| seen <= entry.position) {
-                state.newest_seen = Some(entry.position);
-                state.next_position = Some(entry.position + 1);
-                state.branches = entry.branches.clone();
-                state.newest_entry = Some(entry.clone());
-                prune_tails(state);
-            }
-        });
-    }
-
     /// The log's first position as this writer knows it, with no request:
     /// `None` before it read or wrote an entry.
     pub(crate) fn origin(&self) -> Option<u64> {
-        self.with_state(|state| state.origin)
+        self.with_state(|state| state.newest_entry.as_ref().map(|entry| entry.origin))
     }
 
     /// The tail a publisher of this session holds for the branch, while the
     /// map still shows the branch at its position.
     pub(crate) fn held_tail(&self, native_branch: Option<&str>) -> Option<LogTail> {
         let key = branch_key(native_branch);
-        self.with_state(|state| {
-            prune_tails(state);
-            state.tails.get(&key).cloned()
-        })
+        self.with_state(|state| state.tails.get(&key).cloned())
     }
 
     /// Hold `tail` for the branch, or drop what was held.
     pub(crate) fn set_tail(&self, native_branch: Option<&str>, tail: Option<LogTail>) {
         let key = branch_key(native_branch);
-        self.with_state(|state| match tail {
-            Some(tail) => {
-                state.branches.insert(key.clone(), tail.position);
-                state.tails.insert(key, tail);
-            }
-            None => {
+        self.with_state(|state| {
+            if let Some(tail) = tail {
+                // A concurrent observation may already have advanced the
+                // branch while this loader was folding the earlier entry.
+                if state.tail_position(&key) == Some(tail.position) {
+                    state.tails.insert(key, tail);
+                }
+            } else {
                 state.tails.remove(&key);
             }
         });
@@ -1030,20 +1030,21 @@ impl LogStore {
         self.with_state(|state| {
             state
                 .newest_entry
-                .clone()
+                .as_ref()
                 .filter(|entry| entry.position == position)
+                .cloned()
         })
     }
 
     /// The branch's newest position as this writer knows it, with no request.
     pub(crate) fn known_tail(&self, native_branch: Option<&str>) -> Option<u64> {
         let key = branch_key(native_branch);
-        self.with_state(|state| state.branches.get(&key).copied())
+        self.with_state(|state| state.tail_position(&key))
     }
 
     /// The newest position this writer has seen, with no request.
     pub(crate) fn known_newest(&self) -> Option<u64> {
-        self.with_state(|state| state.newest_seen)
+        self.with_state(|state| state.newest_entry.as_ref().map(|entry| entry.position))
     }
 
     /// The branch's newest position, asked of the store: one listing, and
@@ -1112,7 +1113,7 @@ impl LogStore {
             .read(position)
             .await?
             .ok_or_else(|| self.missing_entry(position))?;
-        self.learn(&entry);
+        self.with_state(|state| state.learn(&entry));
         Ok(Some(entry))
     }
 
@@ -1140,29 +1141,24 @@ impl LogStore {
         &self,
         native_branch: Option<&str>,
         position: u64,
-    ) -> BTreeMap<String, u64> {
-        let key = branch_key(native_branch);
-        self.with_state(|state| {
-            let mut branches = state.branches.clone();
-            branches.insert(key, position);
-            branches
-        })
+    ) -> Arc<BTreeMap<String, u64>> {
+        let current = self.with_state(|state| {
+            state
+                .newest_entry
+                .as_ref()
+                .map(|entry| Arc::clone(&entry.branches))
+        });
+        let mut branches = current.map(Arc::unwrap_or_clone).unwrap_or_default();
+        branches.insert(branch_key(native_branch), position);
+        Arc::new(branches)
     }
 
-    /// Record `entry` as written: it is the newest, its map is the truth, and
-    /// it is cached.
-    pub(crate) fn note_appended(&self, entry: &Entry) {
+    /// Keep a settled entry available for history even if another
+    /// observation has already advanced the session past it.
+    pub(crate) fn note_entry(&self, entry: &Entry) {
         self.with_state(|state| {
-            state.origin = Some(entry.origin);
-            state.newest_seen = Some(entry.position);
-            state.next_position = Some(entry.position + 1);
-            state.branches = entry.branches.clone();
-            state.newest_entry = Some(entry.clone());
-            state.entries.insert(entry.position, entry.clone());
-            while state.entries.len() > ENTRY_CACHE {
-                state.entries.pop_first();
-            }
-            prune_tails(state);
+            state.cache(entry);
+            state.learn(entry);
         });
     }
 }
@@ -1190,13 +1186,4 @@ pub(crate) fn drained_through(dataset: &lance::Dataset) -> Option<u64> {
         .metadata
         .get(crate::migrations::DRAINED_THROUGH_KEY)
         .and_then(|value| value.parse::<u64>().ok())
-}
-
-/// Drop every held tail the map no longer places at its position: a branch
-/// another writer moved is loaded again from the store.
-fn prune_tails(state: &mut LogState) {
-    let branches = state.branches.clone();
-    state
-        .tails
-        .retain(|key, tail| branches.get(key).copied() == Some(tail.position));
 }
