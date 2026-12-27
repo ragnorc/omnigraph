@@ -1,1 +1,0 @@
-- `omnigraph-server --cluster <URI> --base <URI>` serves a graph shallow clone of the cluster at the base: writes land under `--cluster` and the base is never written.

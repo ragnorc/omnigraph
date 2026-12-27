@@ -1,1 +1,0 @@
-- On a server or other long-running process, looking up one unmerged commit after another (history, review, `commit changes`) opens only the branch that holds it after the first, not every live branch.

@@ -1,1 +1,0 @@
-- A JSONL load source over `load_source_max_bytes` (32 MiB default) is now refused from its length before it is read or parsed, at every door, naming the setting and the CSV path.

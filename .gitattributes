@@ -1,3 +1,0 @@
-# ADR seals cover the exact bytes of each record on disk.
-docs/rfcs/*.md text eol=lf
-docs/adr/*.md text eol=lf

@@ -1,1 +1,0 @@
-- A reader or branch still at a table version that a write replaced reopens nothing: the cache keeps that handle until its budget (64 handles or 64 MiB) needs the room.

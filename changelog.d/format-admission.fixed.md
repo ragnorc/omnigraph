@@ -1,1 +1,0 @@
-- A cluster lock with a future version and unfamiliar fields now reports `unsupported_state_lock_version` during inspection. Supported versions still require a valid lock body.

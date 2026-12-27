@@ -1,1 +1,0 @@
-- `omnigraph studio` and local commands with a server or managed target no longer read its CA file or proxy environment, so a missing CA no longer refuses a command that sends no request.

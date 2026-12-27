@@ -1,1 +1,0 @@
-- `--- expect plan` takes `scan <Type>[ as $var]: sent <= <n>`: the rows the scan sent in the run, read from the execution report, at most `n`; a scan not drained is refused.

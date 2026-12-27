@@ -1,1 +1,0 @@
-- Integer `in` and `contains` tests now compare numeric list literals as separate equalities. Mixing large integers and floats could select, update or delete the wrong rows.

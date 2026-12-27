@@ -1,1 +1,0 @@
-- `omnigraph init --help` lists inline `s3://` addresses. `mutate --help` clarifies that a verified `--if-commit` mismatch exits 4 in either mode only when the command had no earlier effects.

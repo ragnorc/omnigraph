@@ -1,1 +1,0 @@
-- Use `omnigraph index status` or `GET /graphs/{id}/index-status` to see each declared index’s coverage and the action to take when it needs work.

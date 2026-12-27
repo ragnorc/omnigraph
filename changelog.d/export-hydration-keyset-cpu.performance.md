@@ -1,1 +1,0 @@
-- Export, the change feed, merges and key matching (`not`, `count` and `sum` blocks, bound edges, hash joins) use less CPU: one copy per chunk instead of two, and keys hashed a batch at a time.

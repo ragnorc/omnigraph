@@ -1,1 +1,0 @@
-- `omnigraph-bench run --store` keeps a frozen base under `bases/format-<n>/<key>/` and takes `--bases`, locations where its base is looked up in order and built in the last.

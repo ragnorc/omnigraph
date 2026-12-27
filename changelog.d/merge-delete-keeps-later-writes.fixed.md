@@ -1,1 +1,0 @@
-- `branch merge --delete-branch` keeps a source branch that took a write during the merge, and reports `branch_deleted: false`. It used to delete the confirmed write with the branch.
