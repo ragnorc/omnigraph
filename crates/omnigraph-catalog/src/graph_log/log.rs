@@ -792,7 +792,6 @@ impl LogStore {
     /// Make a later publisher consult the actual anchor before using main.
     pub(crate) fn expect_main_update(&self) {
         self.owe(None);
-        self.set_tail(None, None);
     }
 
     /// Main can forget a retired name only when its exact lifetime has
@@ -975,7 +974,12 @@ impl LogStore {
     /// map still shows the branch at its position.
     pub(crate) fn held_tail(&self, native_branch: Option<&str>) -> Option<LogTail> {
         let key = branch_key(native_branch);
-        self.with_state(|state| state.tails.get(&key).cloned())
+        self.with_state(|state| {
+            if state.owed.contains(&key) {
+                return None;
+            }
+            state.tails.get(&key).cloned()
+        })
     }
 
     /// Hold `tail` for the branch, or drop what was held.
@@ -999,7 +1003,10 @@ impl LogStore {
     /// its entry failed at or past that write.
     pub(crate) fn owe(&self, native_branch: Option<&str>) {
         let key = branch_key(native_branch);
-        self.with_state(|state| state.owed.insert(key));
+        self.with_state(|state| {
+            state.tails.remove(&key);
+            state.owed.insert(key);
+        });
     }
 
     /// Whether this writer may owe the branch an entry, with no request.

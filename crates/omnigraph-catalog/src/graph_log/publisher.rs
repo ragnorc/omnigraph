@@ -467,7 +467,6 @@ impl GraphLogCommit {
     /// probe of it reads the anchor and appends the entry.
     fn owe(&self, store: &LogStore, native: Option<&str>) {
         store.owe(native);
-        store.set_tail(native, None);
         self.forget();
     }
 
@@ -480,10 +479,14 @@ impl GraphLogCommit {
         store: &Arc<SharedLogStore>,
         native: Option<&str>,
     ) -> Result<()> {
-        if store.get_or_open().await?.owes(native) {
-            Self::of_native_over(root_uri, session, native, Arc::clone(store))
-                .load()
-                .await?;
+        let log = store.get_or_open().await?;
+        if log.owes(native) {
+            let _gate = log.gate().await;
+            if log.owes(native) {
+                Self::of_native_over(root_uri, session, native, Arc::clone(store))
+                    .recover_anchor(log, native)
+                    .await?;
+            }
         }
         Ok(())
     }
@@ -719,25 +722,39 @@ impl GraphLogCommit {
         Ok(!taken)
     }
 
+    /// Called under the log gate. Only a fresh open of this lifetime
+    /// followed by successful adoption can discharge the obligation. A
+    /// cancelled future and a previously started load leave it intact.
+    async fn recover_anchor(
+        &self,
+        store: &LogStore,
+        native: Option<&str>,
+    ) -> Result<LoadedPublishState> {
+        let opened = self.chain.open_publish_state().await?;
+        if opened.dataset.manifest().branch.as_deref() != native {
+            return Err(OmniError::manifest_conflict(
+                "the branch lifetime changed during log recovery",
+            ));
+        }
+        let state = self.adopt(opened, true).await?;
+        store.clear_owed(native);
+        Ok(state)
+    }
+
     /// Append the entries this session owes before a record takes a position,
     /// so a version with no entry yet keeps the number its rows name.
     async fn settle_owed_entries(&self, store: &LogStore) -> Result<()> {
         for native in store.owed() {
-            store.clear_owed(native.as_deref());
             let owing = Self::of_native_over(
                 &self.root_uri,
                 &self.session,
                 native.as_deref(),
                 Arc::clone(&self.store),
             );
-            let settled = match owing.chain.open_publish_state().await {
-                Ok(opened) => owing.adopt(opened, true).await.map(drop),
-                Err(err) => Err(err),
-            };
-            if let Err(err) = settled {
-                store.owe(native.as_deref());
-                return Err(err.before_effect());
-            }
+            owing
+                .recover_anchor(store, native.as_deref())
+                .await
+                .map_err(OmniError::before_effect)?;
         }
         Ok(())
     }
@@ -948,12 +965,15 @@ impl CommitPoint for GraphLogCommit {
         if let Some(held) = self.held_state() {
             return Ok(held);
         }
+        let store = self.store().await?;
+        if let Some(native) = self.native()
+            && store.owes(native.as_deref())
+        {
+            let _gate = store.gate().await;
+            return self.recover_anchor(store, native.as_deref()).await;
+        }
         let opened = self.chain.open_publish_state().await?;
-        let adopted = self.adopt(opened, false).await?;
-        self.store()
-            .await?
-            .clear_owed(self.native().flatten().as_deref());
-        Ok(adopted)
+        self.adopt(opened, false).await
     }
 
     async fn allocate(&self, floor: u64) -> Result<PublicationSlot> {
@@ -1974,6 +1994,15 @@ mod tests {
         let store = LogStore::open(uri, &session, &LOG_PREFIX).await.unwrap();
         let number = version_without_its_entry(uri, &store, "owed").await;
         store.owe(None);
+        {
+            // Stop recovery at its first asynchronous storage operation.
+            // The next writer must still repair main before using its slot.
+            let _gate = store.gate().await;
+            let recovery = GraphLogCommit::of_native(uri, &session, None);
+            let mut settling = Box::pin(recovery.settle_owed_entries(&store));
+            assert!(futures::poll!(&mut settling).is_pending());
+        }
+        assert!(store.owes(None));
 
         let fix = ManifestCoordinator::open_at_branch_with_session(uri, "fix", &session)
             .await
@@ -1983,6 +2012,7 @@ mod tests {
             .publish(&[], &HashMap::new(), Some(&on_fix("beside")))
             .await
             .unwrap();
+        assert!(!store.owes(None));
         assert_eq!(
             beside.number,
             number + 1,
