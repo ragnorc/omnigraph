@@ -1522,29 +1522,29 @@ pub fn unattached_release_order<'a>(
 /// heads. Retired histories supply records no lineage carries.
 async fn retained_merge_bases(
     db: &Omnigraph,
-    branches: &[(Option<String>, CommitGraph, Option<String>)],
+    branches: &[(Option<String>, CommitGraph)],
     live_count: usize,
 ) -> Result<(BTreeMap<String, (GraphCommit, bool)>, HashSet<String>)> {
     let mut bases = BTreeMap::new();
     let mut imported_owners = HashSet::new();
     let mut retired = None;
     let mut lineages = Vec::with_capacity(branches.len());
-    for (_, graph, _) in branches {
+    for (_, graph) in branches {
         lineages.push(graph.lineage().await?);
+    }
+    if let Some(points) = Lineage::fork_points(&lineages, live_count) {
+        return Ok((points, imported_owners));
     }
     for left in 0..branches.len() {
         for right in left + 1..branches.len() {
-            let (Some(source_head), Some(target_head)) =
-                (branches[left].2.as_deref(), branches[right].2.as_deref())
-            else {
-                continue;
-            };
+            let (source, target) = (&lineages[left], &lineages[right]);
+            let source_head = source.head().graph_commit_id.as_str();
+            let target_head = target.head().graph_commit_id.as_str();
             if source_head == target_head {
                 continue;
             }
-            let (source, target) = (&lineages[left], &lineages[right]);
             let mut resolver = MergeBaseResolver::new(source, target, source_head, target_head);
-            for (name, graph, _) in branches[..live_count].iter().rev() {
+            for (name, graph) in branches[..live_count].iter().rev() {
                 if !resolver.search().needs_import() {
                     break;
                 }
@@ -1695,11 +1695,10 @@ pub(crate) async fn plan_collection(
                                 "the fork point of '{logical}' was released before this branch was captured"
                             )));
                         }
-                        let head = coordinate.commit.clone();
                         release.roots.bases.insert(coordinate);
                         // The row has admitted the fork. Finishing its tree
                         // later cannot introduce a new reachable merge base.
-                        captured_lineages.push((Some(logical.clone()), graph, Some(head)));
+                        captured_lineages.push((Some(logical.clone()), graph));
                     }
                     report.cost.manifest_snapshots += 1;
                     report
@@ -1751,8 +1750,7 @@ pub(crate) async fn plan_collection(
             rows.entry(location).or_default().push(entry);
         }
         let snapshot = opened.snapshot().await?;
-        let effective_head = Some(graph.head().graph_commit_id.clone());
-        captured_lineages.push((branch.clone(), graph.clone(), effective_head));
+        captured_lineages.push((branch.clone(), graph.clone()));
         for version in &retained {
             if *version == head_version {
                 record_roots(db, &snapshot, &mut roots, &mut tables)?;
@@ -1889,12 +1887,11 @@ pub(crate) async fn plan_collection(
             .as_deref()
             .map(crate::branch_names::logical_branch_name)
             .map(str::to_string);
-        let head = Some(graph.head().graph_commit_id.clone());
         if !captured_lineages
             .iter()
-            .any(|(_, _, previous)| previous == &head)
+            .any(|(_, previous)| previous.head().graph_commit_id == graph.head().graph_commit_id)
         {
-            captured_lineages.push((branch, graph, head));
+            captured_lineages.push((branch, graph));
         }
     }
     let releasable: HashSet<String> = unattached_release_order(

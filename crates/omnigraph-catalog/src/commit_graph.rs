@@ -411,6 +411,59 @@ impl Lineage {
             .or_else(|| self.settled.get(commit_id))
     }
 
+    /// The non-endpoint bases of all pairs of heads when their ancestry
+    /// forms one tree. A vertex is such a base exactly when two different
+    /// children lead to captured heads. The bool records whether a pair in
+    /// the first `live_count` paths alone establishes the base.
+    ///
+    /// A later path (e.g. a tag) can add a physical root but never change
+    /// the eligibility of one already found. Leave merges, missing records
+    /// and over-budget walks to the ordinary resolver.
+    pub fn fork_points(
+        lineages: &[Self],
+        live_count: usize,
+    ) -> Option<BTreeMap<String, (GraphCommit, bool)>> {
+        let mut bases = BTreeMap::new();
+        if lineages.len() < 2 {
+            return Some(bases);
+        }
+        let mut root = None;
+        let mut seen = HashMap::new();
+        for (index, lineage) in lineages.iter().enumerate() {
+            let mut commit = lineage.head();
+            let mut child = None;
+            loop {
+                let id = commit.graph_commit_id.as_str();
+                let (known, first_child) = seen.entry(id).or_insert((commit, None));
+                if *known != commit || commit.merged_parent_commit_id.is_some() {
+                    return None;
+                }
+                if let Some(child) = child
+                    && *first_child.get_or_insert(child) != child
+                    && !bases.contains_key(id)
+                {
+                    bases.insert(id.to_owned(), (commit.clone(), index < live_count));
+                }
+                if seen.len() > LAZY_MERGE_VISITS {
+                    return None;
+                }
+                let Some(parent) = commit.parent_commit_id.as_deref() else {
+                    if *root.get_or_insert(id) != id {
+                        return None;
+                    }
+                    break;
+                };
+                let next = lineage.get_commit(parent)?;
+                if next.generation >= commit.generation {
+                    return None;
+                }
+                child = Some(id);
+                commit = next;
+            }
+        }
+        Some(bases)
+    }
+
     /// The head and every commit its first-parent pointers reach, oldest
     /// first: the commits of the branch.
     pub fn first_parent_chain(&self) -> Result<Vec<GraphCommit>> {
@@ -1903,6 +1956,78 @@ mod tests {
                 .graph_commit_id,
             "newer"
         );
+    }
+
+    #[test]
+    fn fork_points_match_pairwise_bases_for_live_heads_and_tags() {
+        let commits = [
+            commit("root", 1, 0, None, None),
+            commit("a", 2, 1, Some("root"), None),
+            commit("b", 3, 1, Some("root"), None),
+            commit("c", 4, 2, Some("a"), None),
+            commit("d", 5, 2, Some("a"), None),
+            commit("e", 6, 3, Some("d"), None),
+        ];
+        let settled: SettledCommits = Arc::new(
+            commits
+                .iter()
+                .map(|c| (c.graph_commit_id.clone(), c.clone()))
+                .collect(),
+        );
+        let lineage = |head: &GraphCommit| Lineage {
+            held: HeldCommits {
+                head: head.clone(),
+                buffered: Arc::default(),
+            },
+            settled: Arc::clone(&settled),
+        };
+        // Each commit can be absent, a live head, or held by a tag.
+        // Duplicate the first head to exercise inherited branch heads.
+        for mut mask in 0..3usize.pow(commits.len() as u32) {
+            let mut live = Vec::new();
+            let mut tags = Vec::new();
+            for c in &commits {
+                match mask % 3 {
+                    1 => live.push(lineage(c)),
+                    2 => tags.push(lineage(c)),
+                    _ => {}
+                }
+                mask /= 3;
+            }
+            if let Some(first) = live.first().cloned() {
+                live.push(first);
+            }
+            let live_count = live.len();
+            live.extend(tags);
+            let mut expected = BTreeMap::new();
+            for (right, target) in live.iter().enumerate() {
+                for source in &live[..right] {
+                    let left_id = &source.head().graph_commit_id;
+                    let right_id = &target.head().graph_commit_id;
+                    let base = MergeBaseResolver::new(source, target, left_id, right_id)
+                        .search()
+                        .base
+                        .unwrap();
+                    if &base.graph_commit_id != left_id && &base.graph_commit_id != right_id {
+                        expected
+                            .entry(base.graph_commit_id.clone())
+                            .or_insert((base, right < live_count));
+                    }
+                }
+            }
+            assert_eq!(Lineage::fork_points(&live, live_count), Some(expected));
+        }
+
+        for unsupported in [
+            commit("merged", 7, 3, Some("c"), Some("b")),
+            commit("missing", 8, 3, Some("lost"), None),
+            commit("cycle", 9, 2, Some("cycle"), None),
+            commit("unrelated", 10, 0, None, None),
+            commit("c", 11, 2, Some("b"), None),
+        ] {
+            let heads = [lineage(&commits[3]), lineage(&unsupported)];
+            assert!(Lineage::fork_points(&heads, 2).is_none(), "{unsupported:?}");
+        }
     }
 
     #[test]
