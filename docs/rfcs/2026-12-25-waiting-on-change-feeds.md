@@ -7,7 +7,7 @@ implementation: partial
 authors:
   - MR Engineering
 created: 2026-12-25
-updated: 2026-12-26
+updated: 2026-12-27
 discussion: null
 supersedes: []
 superseded_by: []
@@ -23,9 +23,9 @@ blocked_on:
 
 ## Summary
 
-A consumer installs state once and then reads what changed. Propose `changes baseline` and `changes read`. Both produce a durable cursor at completion. Waiting changes when a read returns. It creates no subscription and requires no new recovery procedure. A connector can already install a baseline and continue by cursor over [today's polling interface](../user/branching/changes.md). The guarded query handoff and server wait need transport changes.
+A consumer installs state with `changes baseline` and then reads what changed. Today `changes poll` returns immediately. The proposed `changes read` also accepts a bounded wait. Both baseline and a completed feed read produce a durable cursor. Waiting changes when a read returns. It creates no subscription and requires no new recovery procedure. A connector can already install a baseline and continue by cursor over [today's polling interface](../user/branching/changes.md). The guarded query handoff and server wait need transport changes.
 
-Contract ([the contract](../dev/contract.md)). Targets E1–E7, read:2, read:5–7, read:12 and write:5–7. A waiting read selects its answer at the final successful probe within the request. This needs an explicit timing rule alongside head at start in Definitions. It covers progress under existing filters. Waiting for a matching change in read:8 and G10 still requires a client loop. This draft proposes semantics for conditions over changed entities. The served language and durable write identity (G7) remain open. No storage format or shipped behavior changes in this draft.
+Contract ([the contract](../dev/contract.md)). Targets E1–E7, read:2, read:5–7, read:12 and write:5–7. A waiting read selects its answer at the final successful probe within the request. This needs an explicit timing rule alongside head at start in Definitions. It covers progress under existing filters. Waiting for a matching change in read:8 and G10 still requires a client loop. This draft proposes semantics for conditions over changed entities. The served language and durable write identity (G7) remain open. This revision adds an optional commit limit to immediate polls. It preserves the existing stored cursors and default behavior. The remaining changes are proposals.
 
 ## Motivation
 
@@ -47,7 +47,7 @@ A reader that has installed a snapshot needs the first change after that exact c
 
 Require exactly one start selector. An accidentally missing checkpoint must fail before reading. An implicit start at the current head could lose the whole backlog. A commit id selects an exact historical boundary. A cursor additionally binds the branch lifetime and projection. Verify ancestry and access for `after` and begin strictly after that commit. Use `after` alone only to deliberately select history on the branch that exists when the call starts. A recreated branch can inherit the same commit. An id alone cannot prove continuity. An explicit `now` captures its initial boundary once and returns immediately so the caller can persist it before waiting. It cannot reconstruct a previous boundary after a lost reply.
 
-Expose the [engine commit budget](../../crates/omnigraph/src/changes/model.rs) as a positive optional `max_commits` per page, independent of the number of entity changes and bytes. Count a resumed block and an empty filtered block each as one. Send the remaining budget on each continuation. It is a scheduling choice outside cursor identity. With one, a caller can assemble at most one commit across pages and receive its durable cursor. The CLI owns pagination. An explicit `--max-commits` caps the whole invocation by subtracting only complete blocks after each nonterminal page. Resetting a budget of two after a page containing A and part of B also admits C with the rest of B. A strict single-commit caller must check that every fragment belongs to one commit before applying anything, including when an older server might ignore a parameter.
+Keep the [engine commit budget](../../crates/omnigraph/src/changes/model.rs) exposed by immediate polls as a positive optional `max_commits` per page, independent of the number of entity changes and bytes. Count a resumed block and an empty filtered block each as one. Send the remaining budget on each continuation. It is a scheduling choice outside cursor identity. With one, a caller can assemble at most one commit across pages and receive its durable cursor. The CLI owns pagination. An explicit `--max-commits` caps the whole invocation by subtracting only complete blocks after each nonterminal page. Resetting a budget of two after a page containing A and part of B also admits C with the rest of B. A strict single-commit caller must check that every fragment belongs to one commit before applying anything, including when an older server might ignore a parameter.
 
 ### Query handoff
 
@@ -199,6 +199,34 @@ Immediate polling alone is deployable and simpler but spends requests while idle
 
 ## Evidence and tests
 
+### Contract comparison with the graph log
+
+The [contract definitions](../dev/contract.md#definitions) give the observable units for both proposals. The table applies them to a scheduled replica and to the [log design](2026-11-26-graph-writes-through-one-log.md#cleanup-authority). Each row describes a requirement. The experiments below distinguish the parts the engine already provides.
+
+| Contract term | Feed and replica | Publisher and recovery |
+|---|---|---|
+| Graph | Bind the journal to both endpoints. An identical copy can accept an old cursor. | Choose one authority for each writable root. |
+| Entity | Match type and id, including the id of each parallel edge. | Merge changes by logical identity across physical rewrites. |
+| Value | Check both images at the declared precision, including nulls and byte-distinct keys. | Preserve typed values across staging, reads and materialization. |
+| Schema | Stop if the mapping changes. Reinstall only at a verified cut. | Publish constraints, type identities and data together. |
+| Commit | Deliver a first-parent change block. An equal target image can need no write. | Recover each logical id, parent set and metadata, even inside a group. |
+| Branch | Reject a replacement even when it inherited the same head. | Qualify every claim, floor and retired name by its lifetime. |
+| Head | Keep the observed source head separate from the delivered prefix. | Include accepted rows that have yet to reach their table. |
+| Head at start | Keep one cut through the last page. Define when a waiting read takes it. | A new reader must see prior acknowledgements after takeover. |
+| Head at publish | Recheck the proposal against its actual target immediately before it lands. | Check each member of a group against its effective predecessor. |
+| Named head | Pair the commit condition with the branch lifetime for continuity. | Resolve a recorded retry before applying a fresh head condition. |
+| Proposal and snapshot | Neither emits a branch change while unpublished. Record the proposal id before trying to publish. | Retain still-usable inputs and distinguish an unattached snapshot from a publishable proposal. |
+| Request | Persist the captured image and source cursor together. Confirm delivery in a later transaction. | Each accepted request needs its own result even when it makes no new commit. |
+| Scope | Order progress on one branch. Two roots have separate transactions. | Preserve branch order. Sharing an entry grants no cross-branch transaction. |
+| Door | Apply the same commit limit through the engine, CLI, HTTP and MCP. | Check policy and return the same logical failures through each applicable binding. |
+| Physical state | Never checkpoint a fragment, row address, log position or temporary page token. | Preserve answers when compacting, indexing or reclaiming storage. |
+
+The review also covered [all seven operation kinds](../dev/contract.md#kinds-of-operation), three two-step operations, E1–E7, the [28 concurrent pairs](../dev/contract.md#concurrent-operations) and 42 detailed statements. The [position](../dev/contract.md#position), [gaps](../dev/contract.md#gaps), [decisions](../dev/contract.md#decisions) and [boundary](../dev/contract.md#boundary) limit the conclusions. In particular, read with reclaim must protect the current request. It does not reserve history until the next scheduled job. Write with merge must recheck the target. It cannot make a source read and destination publication atomic.
+
+At `75bf75c5d`, comparing the [operation inventory](../../crates/omnigraph-api-types/src/operations.rs) with the review revision `2ef349837` left all 107 entries unchanged, including 47 HTTP operations and 28 entries with MCP bindings. Removing the optional `max_commits` query parameter from `changesPoll` reproduced the prior [OpenAPI document](../../openapi.json). The CLI option and the MCP argument are bindings of that operation. The twelve [local delivery tests](../../integrations/bruin/tests/test_replica.py) also passed against a CLI built from this revision combined with `388dfbe93` in a disposable checkout.
+
+### Immediate reads and proposed waits
+
 At `b66557a2df45`, a served [change feed](../../crates/omnigraph-server/tests/integration/data_routes.rs) rejected each of `after`, `branch_id`, `wait_ms` and `max_commits` as an unknown parameter with HTTP 400. Omitting the selector after a write returned an empty caught-up page. The saved cursor delivered the missing commit. The existing `start=after:K` returned no block after that commit. Sending the next contract number to the existing server returned `api_contract_mismatch` with its current contract.
 
 In a separate run, retaining 128 successful feed responses exhausted the default read observers. The next read received 429 while a load committed. Releasing one response restored reads. Keeping just one response prevented a serving transition from draining until release. Dropping a result receiver with a paused read producer still held the only observer in a one-slot runtime. The observer was released when that producer finished. These probes used immediate reads and controlled pauses. They establish ownership costs. They do not qualify a waiting server.
@@ -243,7 +271,9 @@ A separate local experiment captured three source merge commits under one cursor
 
 At `1b4dc8ddb5b1` the Rust SDK ran with both the chain and test log catalogs. A page returned two of three changes from commit A, with B already visible. After C landed, a reopened reader resumed the same page token twice. Default limits returned the rest of A and B. Repeating `max_commits=1` returned just the rest of A, then separate cursor reads returned B and C in order. Only C reported caught up. A row limit cannot express this guarantee.
 
-A disposable transport prototype at `f058f13c` passed the same commit budget through the existing poll command and HTTP handler. The direct and served CLI tests agreed with one change per page and one commit per page while a second commit waited. The HTTP test split a two-row commit across requests, advanced to the next commit from the terminal cursor and counted an empty filtered block. It accepted 512 and refused zero, 513, malformed and duplicate values. OpenAPI generation passed. These checks cover the budget alone. The proposed read name, waiting and query handoff remain unimplemented.
+A disposable transport prototype at `f058f13c` passed the same commit budget through the existing poll command and HTTP handler. The direct and served CLI tests agreed with one change per page and one commit per page while a second commit waited. The HTTP test split a two-row commit across requests, advanced to the next commit from the terminal cursor and counted an empty filtered block. It accepted 512 and refused zero, 513, malformed and duplicate values. OpenAPI generation passed. These checks cover the budget alone.
+
+The [HTTP tests](../../crates/omnigraph-server/tests/integration/data_routes.rs), [MCP parity tests](../../crates/omnigraph-server/tests/integration/mcp.rs) and [CLI parity tests](../../crates/omnigraph-cli/tests/integration/parity_matrix.rs) now cover the same budget on the existing poll operation. With a two-commit allowance, a page ending inside B after all of A leaves one slot. The continuation must finish B and stop before C. The CLI now sends one and [checks the continuation](../../crates/omnigraph-cli/src/output.rs) before rendering a cursor. Use `changes poll --max-commits 1` for one durable boundary per delivery. The proposed read name, waiting and query handoff remain unimplemented.
 
 ### Recovery with a dedicated destination
 
@@ -251,7 +281,7 @@ The [Bruin asset](../../integrations/bruin/README.md) exercises E1–E6, read:5�
 
 The [replacement tests](../../integrations/bruin/tests/test_replica.py) deleted and recreated the destination at its original head. Replacement just before publication invalidated the proposal. Replacement **before preparation** let the proposal name the new lifetime and publish successfully. Checking only after publication detected the error after the wrong destination had changed. Revalidate the original cursor once the proposal has captured its target and before submitting it. On restart, check the same cursor before retrying that id. This still requires a stable deployment binding.
 
-A loopback run with Bruin v0.11.868 and a one-change page killed the CLI after a successful HTTP publication, before the dispatcher received the result. After the test server was killed, restart refused the stale admission. The fixture verified process death and released that exact admission. On restart the worker observed the recorded id and the same terminal cursor, with one two-row publication. Clearing all six rows and inserting one more produced two further destination commits. This is recovery under exclusive dispatch. A second independent journal or a writable clone would violate its assumptions.
+A loopback run with Bruin v0.11.868 and a one-change page killed the CLI after a successful HTTP publication, before the dispatcher received the result. After the test server was killed, restart refused the stale admission. The fixture verified process death and released that exact admission. On restart the worker observed the recorded id and the same terminal cursor, with one two-row publication. Clearing all six rows and inserting one more produced two further destination commits. With the source unavailable the [restart test](../../integrations/bruin/tests/test_replica.py) settled the same pending proposal both before and after a lost publication reply, then reported the source failure on the next fetch. This is recovery under exclusive dispatch. A second independent journal or a writable clone would violate its assumptions.
 
 ### Destination measurements
 
@@ -316,3 +346,4 @@ The [CLI](../../crates/omnigraph-cli/src/client.rs), [HTTP handler](../../crates
 - 2026-12-26. Bind strict continuation to an independently verified deployment and the applied graph lifetime. A copied cluster shared every tested internal identifier through its first divergent write.
 - 2026-12-26. Filter by membership on either present image. Leave general query maintenance and event-specific conditions outside the first transport.
 - 2026-12-26. Require settlement of earlier destination writes before reporting delivery even when the new projection matches. A stale conditional update succeeded after a no-op with an unchanged head.
+- 2026-12-27. Implement the commit budget on immediate polls across HTTP, CLI and MCP. A scheduled replica can resume one durable boundary at a time and finish a pending delivery with its source offline. Keep the timing contract for waiting reads separate.
