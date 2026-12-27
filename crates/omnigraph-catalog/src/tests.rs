@@ -9883,10 +9883,14 @@ async fn reads_at_a_known_manifest_version_resolve_only_that_version_issue_1380(
             (None, main_read, (4, 0, 1)),
             (Some("feature"), feature_read, (6, 0, 3)),
         ] {
-            let held =
-                ManifestCoordinator::collector_branch_under_control_gates(root, branch, &session)
-                    .await
-                    .unwrap();
+            let held = ManifestCoordinator::collector_branch_under_control_gates(
+                &crate::CollectionAccess::default(),
+                root,
+                branch,
+                &session,
+            )
+            .await
+            .unwrap();
             assert!(held.head_version() > version, "{branch:?}");
             manifest.drain();
             manifest.drain_lists();

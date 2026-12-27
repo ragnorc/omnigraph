@@ -37,10 +37,10 @@ fn configured_default() -> CatalogFormat {
     }
 }
 
-/// The format of the graph at `root_uri`: the process's, which a unit test of
-/// this crate overrides for the root it owns.
+/// The format of the graph at `root_uri`: the process's, which a test in
+/// this or a dependent crate overrides for the root it owns.
 pub(crate) fn configured(root_uri: &str) -> CatalogFormat {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     if let Some(format) = test_roots::configured(root_uri) {
         return format;
     }
@@ -48,9 +48,13 @@ pub(crate) fn configured(root_uri: &str) -> CatalogFormat {
     configured_default()
 }
 
+pub(crate) fn requires_exclusion(root_uri: &str) -> bool {
+    configured(root_uri) == CatalogFormat::Log
+}
+
 /// [`configured`] for the graph a `__manifest` dataset belongs to.
 pub(crate) fn configured_for(dataset: &lance::Dataset) -> CatalogFormat {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     if let Some(format) =
         crate::layout::graph_root_of(dataset).and_then(|root| test_roots::configured(&root))
     {
@@ -60,13 +64,13 @@ pub(crate) fn configured_for(dataset: &lance::Dataset) -> CatalogFormat {
     configured_default()
 }
 
-#[cfg(test)]
-pub(crate) use test_roots::configure;
+#[cfg(any(test, feature = "test-util"))]
+pub use test_roots::configure;
 
-/// The roots this crate's unit tests configured for themselves: they run side
+/// The roots tests configured for themselves: they run side
 /// by side in one process, each on a root of its own, so a test of the log
 /// chooses the log for its root alone.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-util"))]
 mod test_roots {
     use std::collections::BTreeMap;
     use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -82,7 +86,7 @@ mod test_roots {
     }
 
     /// Configure the format of the graph at `root_uri`, spelled as the opens spell it.
-    pub(crate) fn configure(root_uri: &str, format: CatalogFormat) {
+    pub fn configure(root_uri: &str, format: CatalogFormat) {
         roots().insert(root_uri.trim_end_matches('/').to_string(), format);
     }
 

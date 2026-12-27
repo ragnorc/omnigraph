@@ -1637,6 +1637,7 @@ impl TableTagInventory {
 // missing manifests, malformed refs and other storage failures keep their cause.
 async fn open_inventory_branch(db: &Omnigraph, branch: Option<&str>) -> Result<CollectorBranch> {
     ManifestCoordinator::collector_branch_under_control_gates(
+        &db.write_queue.collection,
         db.root_uri(),
         branch,
         &db.control_session(),
@@ -1675,18 +1676,6 @@ pub(crate) async fn plan_collection(
     let tags = ManifestTagInventory::capture(main.dataset()).await?;
     let mut unattached_reader =
         crate::db::manifest::UnattachedInventoryReader::new(&tags, db.root_uri());
-    // The sweep's clock for main's store, read before any table's manifests
-    // are listed: a detached manifest that is not yet in a listing is written
-    // after this reading, and its writer proved its objects younger than the
-    // threshold then (`verify_staged_objects`). Another store's is read
-    // before the first manifest listing on it.
-    clock
-        .reading(
-            main.dataset(),
-            &location_base(main.dataset()),
-            &mut report.cost,
-        )
-        .await?;
     let registry = main.clone();
     let mut main = Some(main);
     for branch in branches {
@@ -1857,6 +1846,11 @@ pub(crate) async fn plan_collection(
         } else {
             false
         };
+        if dead {
+            report.expired_merge_input_tags.push(name.clone());
+            continue;
+        }
+        registry.require_exact_tag_versions()?;
         let released_pin = merge_input.is_some()
             && report
                 .release
@@ -1869,7 +1863,7 @@ pub(crate) async fn plan_collection(
                         name,
                     )
                 });
-        if dead || released_pin {
+        if released_pin {
             report.expired_merge_input_tags.push(name.clone());
             continue;
         }
@@ -1962,6 +1956,18 @@ pub(crate) async fn plan_collection(
             .extend(snapshot.native_branch().map(str::to_owned));
         record_roots(db, &snapshot, &mut readers, &mut tables)?;
     }
+    // The sweep's clock for main's store, read before any table's manifests
+    // are listed: a detached manifest that is not yet in a listing is written
+    // after this reading, and its writer proved its objects younger than the
+    // threshold then (`verify_staged_objects`). Another store's is read
+    // before the first manifest listing on it.
+    clock
+        .reading(
+            registry.dataset(),
+            &location_base(registry.dataset()),
+            &mut report.cost,
+        )
+        .await?;
     fail(&CLEANUP_COLLECTOR_POST_SNAPSHOT)?;
 
     for (location, (table_key, full_path)) in tables {

@@ -1770,11 +1770,14 @@ async fn commit_changes_falls_back_for_overwrite_that_removes_an_id() {
 
 #[tokio::test]
 async fn commit_changes_are_exact_ordered_and_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    check_commit_changes(init_and_load(&dir).await).await;
+}
+
+async fn check_commit_changes(db: Session) {
     use omnigraph::changes::{ChangeEntityKind, ChangeFeedScope, ChangeOpKind};
     use omnigraph::error::OmniError;
 
-    let dir = tempfile::tempdir().unwrap();
-    let db = init_and_load(&dir).await;
     let scope = ChangeFeedScope::default();
 
     let head_before = snapshot_id(&db, "main").await.unwrap();
@@ -3887,13 +3890,36 @@ async fn change_feed_resume_is_stateless_across_handles() {
     assert!(caught_up);
 }
 
+#[cfg(feature = "dst")]
+#[tokio::test]
+async fn log_retention_preserves_the_change_contract() {
+    let finite = tempfile::tempdir().unwrap();
+    let feed = tempfile::tempdir().unwrap();
+    for dir in [&finite, &feed] {
+        helpers::log_root(dir.path().to_str().unwrap());
+    }
+    check_commit_changes(init_and_load(&finite).await).await;
+    check_feed_gap(init_and_load(&feed).await).await;
+    for dir in [&finite, &feed] {
+        assert!(
+            std::fs::read_dir(dir.path().join("__log/entries"))
+                .unwrap()
+                .count()
+                > 1
+        );
+    }
+}
+
 #[tokio::test]
 async fn change_feed_gap_then_baseline_reset() {
+    let dir = tempfile::tempdir().unwrap();
+    check_feed_gap(init_and_load(&dir).await).await;
+}
+
+async fn check_feed_gap(db: Session) {
     use omnigraph::changes::{ChangeFeedPosition, ChangeFeedScope, ChangeFeedStart};
     use omnigraph::error::OmniError;
 
-    let dir = tempfile::tempdir().unwrap();
-    let db = init_and_load(&dir).await;
     let (c0, _) = boundary_cursor(
         &db.poll_change_feed(feed_request(
             None,

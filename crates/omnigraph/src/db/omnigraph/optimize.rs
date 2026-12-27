@@ -2302,14 +2302,26 @@ pub async fn cleanup_all_datasets(
     // From the first root inventory through the last delete, no new read
     // can capture a view that this plan has not had a chance to protect.
     let _sweep = db.write_queue.acquire_sweep().await?;
-    cleanup_detached_only(
-        db,
-        options.keep_versions,
-        cutoff,
-        &graph_branches,
-        &table_tasks,
-    )
-    .await
+    db.write_queue
+        .collection
+        .sweep(
+            db.root_uri(),
+            (
+                _sweep,
+                _cleanup_table_guards,
+                _cleanup_branch_guards,
+                _cleanup_schema_permit,
+                _export_exclusion,
+            ),
+            cleanup_detached_only(
+                db,
+                options.keep_versions,
+                cutoff,
+                &graph_branches,
+                &table_tasks,
+            ),
+        )
+        .await
 }
 
 /// The detached-only `cleanup` (ADR "Detached-only tables"): plan the collector
@@ -2438,6 +2450,7 @@ async fn cleanup_detached_only(
     {
         let manifest =
             crate::db::manifest::ManifestCoordinator::collector_branch_under_control_gates(
+                &db.write_queue.collection,
                 db.root_uri(),
                 None,
                 &db.control_session(),

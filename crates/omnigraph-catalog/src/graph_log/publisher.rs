@@ -1448,7 +1448,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cleanup_of_a_graph_under_the_log_is_refused_where_the_collector_opens_a_branch() {
+    async fn log_inventory_requires_admission() {
         let dir = tempfile::tempdir().unwrap();
         let uri = dir.path().to_str().unwrap();
         crate::catalog_format::configure(uri, crate::catalog_format::CatalogFormat::Log);
@@ -1456,20 +1456,108 @@ mod tests {
             .await
             .unwrap();
         let coordinator = ManifestCoordinator::open(uri).await.unwrap();
+        let access = crate::CollectionAccess::default();
         let refused = ManifestCoordinator::collector_branch_under_control_gates(
+            &access,
             uri,
             None,
             &coordinator.control_session(),
         )
         .await
         .err()
-        .expect("the collector reads the chain's versions, and the log has no retention");
+        .expect("the collector requires explicit admission before inventory");
         assert!(
             refused
                 .to_string()
                 .contains("waits for the graph log's retention"),
             "{refused}"
         );
+    }
+
+    #[tokio::test]
+    async fn retention_requires_a_complete_log_even_with_a_warm_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let uri = dir.path().to_str().unwrap();
+        log_graph(uri).await;
+        let outcomes = publish_many(uri, 20).await;
+        let coordinator = ManifestCoordinator::open(uri).await.unwrap();
+        let session = coordinator.control_session();
+        let access = crate::CollectionAccess::default();
+        access.admit(uri).unwrap();
+        let capture = || {
+            ManifestCoordinator::collector_branch_under_control_gates(&access, uri, None, &session)
+        };
+        let opened = capture().await.unwrap();
+        let positions = opened.version_numbers().await.unwrap();
+        assert_eq!(positions.len(), outcomes.len() + 1);
+        assert_eq!(
+            positions[1..],
+            outcomes.iter().map(|item| item.number).collect::<Vec<_>>()
+        );
+        assert!(opened.read_versions(&positions).await.is_err());
+
+        let store = LogStore::open(uri, &session, &LOG_PREFIX).await.unwrap();
+        // A full snapshot resets the coverage count when the writer no
+        // longer holds a folded tail. Its link still has to be complete.
+        let at = *positions.last().unwrap();
+        let path = dir.path().join(format!("__log/entries/{at:020}"));
+        let mut restarted = store.read(at).await.unwrap().unwrap();
+        restarted.covered = at;
+        restarted.after = 0;
+        restarted.since = 0;
+        restarted.snapshot = at;
+        restarted.removed.clear();
+        assert!(!restarted.pointer);
+        let saved = dir.path().join("before-snapshot");
+        std::fs::rename(&path, &saved).unwrap();
+        store.append(&restarted.encode().unwrap()).await.unwrap();
+        assert_eq!(
+            capture().await.unwrap().version_numbers().await.unwrap(),
+            positions
+        );
+        std::fs::rename(&path, dir.path().join("valid-snapshot")).unwrap();
+        restarted.previous = positions[positions.len() - 3];
+        store.append(&restarted.encode().unwrap()).await.unwrap();
+        let refused = capture()
+            .await
+            .err()
+            .expect("a coverage reset skipped a publication");
+        assert!(
+            refused
+                .to_string()
+                .contains("incomplete retention inventory"),
+            "{refused}"
+        );
+        std::fs::rename(&path, dir.path().join("skipped-at-restart")).unwrap();
+        std::fs::rename(&saved, &path).unwrap();
+
+        let old = positions[5];
+        let mut cached = store.read_raw(old).await.unwrap().unwrap();
+        assert!(cached.previous > 0);
+        let path = dir.path().join(format!("__log/entries/{old:020}"));
+        std::fs::rename(&path, dir.path().join("missing")).unwrap();
+        let refused = capture().await.err().expect("missing interior entry");
+        assert!(
+            refused
+                .to_string()
+                .contains("incomplete retention inventory"),
+            "{refused}"
+        );
+        for (previous, fault) in [
+            (0, "invented start of this lifetime"),
+            (positions[2], "skipped publications"),
+        ] {
+            cached.previous = previous;
+            store.append(&cached.encode().unwrap()).await.unwrap();
+            let refused = capture().await.err().expect(fault);
+            assert!(
+                refused
+                    .to_string()
+                    .contains("incomplete retention inventory"),
+                "{refused}"
+            );
+            std::fs::rename(&path, dir.path().join(fault)).unwrap();
+        }
     }
 
     /// A publication on main lands between a branch row's load and its put,

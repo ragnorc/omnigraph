@@ -60,7 +60,7 @@ pub fn manifest_uri(root: &str) -> String {
 
 /// The graph root of a `__manifest` dataset: its URI less `__manifest` and,
 /// on a branch, less `tree/<native>` after it; `None` for another dataset.
-#[cfg(test)]
+#[cfg(any(test, all(feature = "dst", feature = "test-util")))]
 pub(crate) fn graph_root_of(dataset: &Dataset) -> Option<String> {
     let uri = dataset.uri().trim_end_matches('/');
     let marker = format!("/{MANIFEST_DIR}");

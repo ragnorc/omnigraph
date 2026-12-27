@@ -13,6 +13,8 @@ pub mod branch_detail;
 pub mod branch_rows;
 #[cfg(any(test, feature = "dst"))]
 pub mod catalog_format;
+mod collection;
+pub use collection::CollectionAccess;
 mod chain_commit;
 pub mod cleanup_release;
 pub mod commit_graph;
@@ -1136,6 +1138,8 @@ pub struct CollectorBranch {
     dataset: Dataset,
     /// The number the opened head stands at: the dataset's version on the chain.
     number: u64,
+    #[cfg(any(test, feature = "dst"))]
+    positions: Option<Arc<[u64]>>,
     identifier: lance::dataset::refs::BranchIdentifier,
     /// The reader the open selected, which every read of this branch goes through.
     reader: Arc<dyn crate::reader_seam::ManifestRowsReader>,
@@ -1179,21 +1183,55 @@ impl CollectorBranch {
         let row = rows.by_logical(logical).ok_or_else(|| {
             OmniError::manifest_conflict(format!("collector lost the fork point of '{logical}'"))
         })?;
-        let dataset = crate::retention::open_exact_manifest_version(
-            &self.dataset,
-            (!row.parent_is_main()).then_some(row.parent.as_str()),
-            row.parent_version,
+        let parent = (!row.parent_is_main()).then_some(row.parent.as_str());
+        let resolved = self
+            .reader
+            .resolve_with(
+                parent.map(crate::branch_names::logical_branch_name),
+                row.parent_version,
+                || {
+                    crate::retention::open_exact_manifest_version(
+                        &self.dataset,
+                        parent,
+                        row.parent_version,
+                    )
+                },
+            )
+            .await?;
+        if resolved.dataset.manifest().branch.as_deref() != parent {
+            return Err(OmniError::manifest_conflict(format!(
+                "fork point of '{logical}' resolved to a different parent"
+            )));
+        }
+        crate::retention::PinnedGraphManifest::from_resolved(
+            root_uri,
+            resolved.dataset,
+            resolved.at,
+            &self.reader,
         )
-        .await?;
-        crate::retention::PinnedGraphManifest::from_dataset(root_uri, dataset, &self.reader).await
+        .await
+    }
+
+    /// Native tags name a physical version. Only use that number in a
+    /// release if it identifies exactly one graph state.
+    pub fn require_exact_tag_versions(&self) -> Result<()> {
+        #[cfg(any(test, feature = "dst"))]
+        if self.positions.is_some() {
+            return Err(OmniError::manifest_conflict(
+                "cleanup needs an exact log position for a live manifest tag",
+            ));
+        }
+        Ok(())
     }
 
     pub async fn commit_graph(
         &self,
         history: &crate::commit_graph::HistoryCache,
     ) -> Result<crate::commit_graph::CommitGraph> {
-        let at = self.reader.opened_at(&self.dataset).await?;
-        let rows = self.reader.rows_projected(&self.dataset, at).await?;
+        let rows = self
+            .reader
+            .rows_projected(&self.dataset, self.number)
+            .await?;
         Ok(crate::commit_graph::CommitGraph::from_head(
             &self.root_uri,
             self.dataset.session(),
@@ -1208,6 +1246,10 @@ impl CollectorBranch {
     /// only lists `_versions/`, where `Dataset::versions` reads and decodes every
     /// manifest, one after another. A version published after the open is dropped here.
     pub async fn version_numbers(&self) -> Result<Vec<u64>> {
+        #[cfg(any(test, feature = "dst"))]
+        if let Some(positions) = &self.positions {
+            return Ok(positions.to_vec());
+        }
         let head = self.head_version();
         Ok(self
             .dataset
@@ -1227,6 +1269,12 @@ impl CollectorBranch {
     /// number would lose the listed version.
     pub async fn read_versions(&self, versions: &[u64]) -> Result<Vec<lance::dataset::Version>> {
         use futures::{StreamExt, TryStreamExt};
+        #[cfg(any(test, feature = "dst"))]
+        if self.positions.is_some() {
+            return Err(OmniError::manifest(
+                "age-based cleanup needs a publication time for each log position",
+            ));
+        }
         let concurrency = self
             .dataset
             .object_store(None)
@@ -1250,7 +1298,11 @@ impl CollectorBranch {
 
     /// Every pin the branch has held up to the opened version.
     pub async fn rows(&self) -> Result<Vec<DatasetEntry>> {
-        state::read_manifest_entries(&self.root_uri, &self.dataset).await
+        let rows = self
+            .reader
+            .rows_projected(&self.dataset, self.number)
+            .await?;
+        state::entries_from_rows(&self.root_uri, &self.dataset, rows).await
     }
 
     pub async fn snapshot(&self) -> Result<Snapshot> {
@@ -1273,12 +1325,17 @@ impl CollectorBranch {
         let branch = self.branch.as_deref();
         // Checked out from the opened branch, not reopened from the root: the version
         // then belongs to the incarnation this run holds.
-        let dataset = retention::open_exact_manifest_version(
-            &self.dataset,
-            self.dataset.manifest().branch.as_deref(),
-            version,
-        )
-        .await?;
+        let resolved = self
+            .reader
+            .resolve_with(branch, version, || {
+                retention::open_exact_manifest_version(
+                    &self.dataset,
+                    self.dataset.manifest().branch.as_deref(),
+                    version,
+                )
+            })
+            .await?;
+        let dataset = resolved.dataset;
         let state = self
             .reader
             .rows_projected(&dataset, version)
@@ -2228,6 +2285,7 @@ impl ManifestCoordinator {
     }
 
     pub async fn collector_branch_under_control_gates(
+        _access: &CollectionAccess,
         root_uri: &str,
         branch: Option<&str>,
         control_session: &Arc<lance::session::Session>,
@@ -2241,13 +2299,19 @@ impl ManifestCoordinator {
         let reader = selection.reader.clone();
         let number = reader.opened_at(&dataset).await?;
         #[cfg(any(test, feature = "dst"))]
-        if selection.format() == catalog_format::CatalogFormat::Log {
-            return Err(OmniError::manifest(format!(
-                "cleanup of '{}' waits for the graph log's retention: the collector reads the \
-                 chain's versions, and this process was told the log",
-                root_uri.trim_end_matches('/'),
-            )));
-        }
+        let positions = match selection.log {
+            Some(log) => {
+                _access.require_local(root_uri)?;
+                Some(
+                    log.get_or_open()
+                        .await?
+                        .retention_positions(&dataset, number)
+                        .await?
+                        .into(),
+                )
+            }
+            None => None,
+        };
         Ok(CollectorBranch {
             root_uri: root_uri.trim_end_matches('/').to_string(),
             branch: branch
@@ -2255,6 +2319,8 @@ impl ManifestCoordinator {
                 .map(str::to_string),
             dataset,
             number,
+            #[cfg(any(test, feature = "dst"))]
+            positions,
             identifier,
             reader,
         })

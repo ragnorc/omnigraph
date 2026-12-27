@@ -760,6 +760,84 @@ impl LogStore {
         Ok(batch)
     }
 
+    /// Enumerate one native lifetime back to its first entry. A fresh read
+    /// validates even the positions a session still has in its cache. An
+    /// ordinary reader may stop at a checkpoint. Cleanup must see through it.
+    pub(crate) async fn retention_positions(
+        &self,
+        anchor: &lance::Dataset,
+        head: u64,
+    ) -> Result<Vec<u64>> {
+        let native = anchor.manifest().branch.as_deref();
+        let key = branch_key(native);
+        let mut positions = Vec::new();
+        let mut origin = None;
+        let mut expected = None;
+        let mut at = head;
+        loop {
+            let missing = || {
+                OmniError::manifest_conflict(format!(
+                    "incomplete retention inventory for '{}' at log position {at}",
+                    branch_key(native)
+                ))
+            };
+            let bytes = self.read_bytes(at).await?.ok_or_else(missing)?;
+            let entry = Entry::decode(at, &bytes)?;
+            // Main starts at the graph origin. A named branch starts on
+            // its parent's anchor. A checkpoint never starts a lifetime.
+            let first = match native {
+                None => entry.origin == at,
+                Some(_) => entry.base_branch.as_deref() != native,
+            };
+            if entry.native_branch.as_deref() != native
+                || entry.ended
+                || entry.origin == 0
+                || entry.origin > at
+                || *origin.get_or_insert(entry.origin) != entry.origin
+                || (entry.previous == 0) != first
+                || entry.previous >= at
+                || entry.covered < entry.origin
+                || entry.after > at.saturating_sub(entry.covered)
+                || expected.is_some_and(|pair| pair != (entry.covered, entry.after))
+                || (entry.after == 0 && entry.covered != at)
+                || (entry.after != 0 && entry.previous < entry.covered)
+                || entry.branches.get(&key) != Some(&at)
+            {
+                return Err(missing());
+            }
+            // Without a held tail a writer starts a new coverage count.
+            // Across a gap only the preceding global entry's branch map
+            // can then distinguish intervening branches from a skipped cut.
+            if entry.after == 0 && at > entry.origin && entry.previous != at - 1 {
+                let prior = self.read_bytes(at - 1).await?.ok_or_else(missing)?;
+                let prior = Entry::decode(at - 1, &prior)?;
+                if prior.origin != entry.origin
+                    || prior.branches.get(&key).copied().unwrap_or(0) != entry.previous
+                {
+                    return Err(missing());
+                }
+            }
+            // A version-first publication without its entry must settle
+            // before the collector is allowed to authorize a release.
+            if at == head
+                && entry.base_branch.as_deref() == native
+                && entry.base_version != anchor.version().version
+            {
+                return Err(missing());
+            }
+            positions.push(at);
+            if entry.previous == 0 {
+                break;
+            }
+            // Other branches can occupy gaps in global positions. Count
+            // local publications back to each writer's coverage boundary.
+            expected = entry.after.checked_sub(1).map(|n| (entry.covered, n));
+            at = entry.previous;
+        }
+        positions.reverse();
+        Ok(positions)
+    }
+
     /// The entry at `position` as the store holds it, a delta's own rows
     /// unfolded; cached per session.
     pub(crate) async fn read_raw(&self, position: u64) -> Result<Option<Entry>> {

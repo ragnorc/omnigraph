@@ -1800,11 +1800,22 @@ pub(crate) async fn read_manifest_state_and_rows(
 /// Every pin the branch `dataset` is checked out on has held: the pins of its
 /// `__manifest` version, of the commits that version buffers, and the pins
 /// recorded with each older commit of its lineage, which `__history` holds.
+#[cfg(any(test, feature = "test-util"))]
 pub(crate) async fn read_manifest_entries(
     root_uri: &str,
     dataset: &Dataset,
 ) -> Result<Vec<DatasetEntry>> {
     let (rows, _) = rows_where_opened(dataset).await?;
+    entries_from_rows(root_uri, dataset, rows).await
+}
+
+/// Walk the exact rows the catalog reader captured, including changes since
+/// the last manifest checkpoint.
+pub(crate) async fn entries_from_rows(
+    root_uri: &str,
+    dataset: &Dataset,
+    rows: ManifestRows,
+) -> Result<Vec<DatasetEntry>> {
     let oldest = rows.buffer.commits.first().unwrap_or(&rows.head);
     let mut parent = oldest.parent_commit_id.clone();
     let mut records = match parent {

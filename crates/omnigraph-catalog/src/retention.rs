@@ -79,7 +79,7 @@ impl PinnedGraphManifest {
 
     /// [`Self::from_dataset`] at the number `at` a commit resolved to: under
     /// the log its position, read over `dataset`, the entry's anchor.
-    async fn from_resolved(
+    pub(crate) async fn from_resolved(
         root_uri: &str,
         dataset: Dataset,
         at: u64,

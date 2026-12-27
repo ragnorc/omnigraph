@@ -528,6 +528,7 @@ impl Drop for ReadPin {
 /// URI share it too.
 #[derive(Default)]
 pub(crate) struct WriteQueueManager {
+    pub(super) collection: omnigraph_catalog::CollectionAccess,
     /// Never locked across an await.
     queues: Mutex<HashMap<TableQueueKey, Arc<QueueSlot>>>,
     /// Separate from `queues`: a branch is not a table key.

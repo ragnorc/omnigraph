@@ -260,10 +260,38 @@ fn rfc023_external_writer_process() {
         .build()
         .unwrap()
         .block_on(async move {
-            let db = helpers::session(Omnigraph::open(&uri).await.unwrap());
             let action =
                 std::env::var(RFC023_EXTERNAL_ACTION_ENV).unwrap_or_else(|_| "load".to_string());
+            #[cfg(feature = "dst")]
+            let action = if let Some(action) = action.strip_prefix("log:") {
+                use omnigraph_catalog::catalog_format::{CatalogFormat, configure_default};
+                configure_default(CatalogFormat::Log);
+                if action == "read_during_cleanup" {
+                    let error = Omnigraph::open_read_only(&uri)
+                        .await
+                        .err()
+                        .expect("the sweep holds the root");
+                    assert!(error.to_string().contains("exclusive access"), "{error}");
+                    return;
+                }
+                action.to_owned()
+            } else {
+                action
+            };
+            let db = helpers::session(Omnigraph::open(&uri).await.unwrap());
             match action.as_str() {
+                #[cfg(feature = "dst")]
+                "replace_during_read" => {
+                    assert_eq!(db.claim_branch_writer("main").await.unwrap(), 2);
+                    db.load_jsonl(
+                        r#"{"type":"Document","data":{"title":"replacement"}}"#,
+                        LoadMode::Overwrite,
+                    )
+                    .await
+                    .unwrap();
+                    let error = db.cleanup_as(keep_one(), None).await.unwrap_err();
+                    assert!(error.to_string().contains("exclusive access"), "{error}");
+                }
                 "load" => {
                     db.load("main", &payload, mode).await.unwrap();
                 }
@@ -13836,13 +13864,7 @@ async fn cleanup_releases_expired_unattached_tags_descendants_first() {
     assert!(rows.iter().all(|row| row.error.is_none()), "{rows:?}");
 }
 
-/// Cancellation preserves accepted inputs until the target's exact publication
-/// witness changes. A later cleanup then releases the abandoned protection.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial]
-async fn abandoned_merge_input_tags_expire_after_target_advances_issue_1589() {
-    let _scenario = FailScenario::setup();
-    let dir = tempfile::tempdir().unwrap();
+async fn cancel_after_merge_capture(dir: &tempfile::TempDir) -> (Session, std::path::PathBuf) {
     let uri = dir.path().to_str().unwrap().to_string();
     let db = helpers::session(
         Omnigraph::init(
@@ -13889,6 +13911,62 @@ async fn abandoned_merge_input_tags_expire_after_target_advances_issue_1589() {
     merge.abort();
     parked.release();
     assert!(merge.await.unwrap_err().is_cancelled());
+    (db, captured_path)
+}
+
+#[cfg(all(feature = "dst", unix))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial]
+async fn log_cleanup_refuses_a_live_tag_that_only_identifies_the_anchor() {
+    let _scenario = FailScenario::setup();
+    let dir = tempfile::tempdir().unwrap();
+    let uri = dir.path().to_str().unwrap();
+    helpers::log_root(uri);
+    let (db, captured_path) = cancel_after_merge_capture(&dir).await;
+    db.load(
+        "source",
+        r#"{"type":"Person","data":{"name":"p","age":3}}"#,
+        LoadMode::Replace,
+    )
+    .await
+    .unwrap();
+    let before = helpers::files_under(dir.path());
+    let refused = db
+        .cleanup_as(keep_one(), None)
+        .await
+        .expect_err("the source moved but the merge still owns its pin");
+    assert!(
+        refused.to_string().contains("exact log position"),
+        "{refused}"
+    );
+    assert_eq!(helpers::files_under(dir.path()), before);
+    assert!(captured_path.is_file());
+
+    db.load(
+        "target",
+        r#"{"type":"Person","data":{"name":"q","age":4}}"#,
+        LoadMode::Replace,
+    )
+    .await
+    .unwrap();
+    let rows = db.cleanup_as(keep_one(), None).await.unwrap();
+    assert!(rows.iter().all(|row| row.error.is_none()), "{rows:?}");
+    assert!(!captured_path.exists());
+    let native = helpers::open_dataset_head_exact(&format!("{uri}/__manifest"), None).await;
+    assert!(native.tags().list().await.unwrap().is_empty());
+}
+
+/// Cancellation preserves accepted inputs until the target's exact publication
+/// witness changes. A later cleanup then releases the abandoned protection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial]
+async fn abandoned_merge_input_tags_expire_after_target_advances_issue_1589() {
+    let _scenario = FailScenario::setup();
+    let dir = tempfile::tempdir().unwrap();
+    let uri = dir.path().to_str().unwrap().to_string();
+    let (db, captured_path) = cancel_after_merge_capture(&dir).await;
+    let native = helpers::open_dataset_head_exact(&format!("{uri}/__manifest"), None).await;
+    let tags = native.tags().list().await.unwrap();
     // A second invocation has the same inputs and witness, but its PUTs do
     // not reach storage until after cleanup records the first one's nonces.
     let delayed = helpers::session(Omnigraph::open(&uri).await.unwrap());
@@ -13992,6 +14070,138 @@ async fn abandoned_merge_input_tags_expire_after_target_advances_issue_1589() {
     );
 }
 
+/// An idle handle may disappear before the final range read. Its pin still
+/// holds a reservation, even when the writer is replaced in another process.
+#[cfg(all(feature = "dst", unix))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial]
+async fn log_cleanup_excludes_foreign_readers_through_the_final_range() {
+    let _scenario = FailScenario::setup();
+    let dir = tempfile::tempdir().unwrap();
+    let uri = dir.path().to_str().unwrap();
+    helpers::log_root(uri);
+    let db = seed_blob_write_graph(uri).await;
+    assert_eq!(db.claim_branch_writer("main").await.unwrap(), 1);
+    let table = table_uri(&db, "Document").await;
+    let pin = pinned_version(&db, "main", "node:Document").await;
+    let BlobContent::Managed { reader, .. } = db
+        .read_blob_at(ReadTarget::branch("main"), readme("content"))
+        .await
+        .unwrap()
+        .content
+    else {
+        panic!("expected a managed blob")
+    };
+    drop(db);
+
+    let aliases = tempfile::tempdir().unwrap();
+    let alias = aliases.path().join("alias");
+    std::os::unix::fs::symlink(dir.path(), &alias).unwrap();
+    second_process(alias.to_str().unwrap(), "log:replace_during_read", "")
+        .await
+        .unwrap();
+    assert!(detached_versions(&table).await.contains(&pin));
+    assert_eq!(
+        reader.read_range(0..reader.len()).await.unwrap().as_ref(),
+        b"Hello"
+    );
+    drop(reader);
+
+    let successor = helpers::session(Omnigraph::open(uri).await.unwrap());
+    assert_eq!(successor.claim_branch_writer("main").await.unwrap(), 3);
+    let park =
+        helpers::failpoint::Rendezvous::park_first(&catalog::CLEANUP_COLLECTOR_POST_SNAPSHOT);
+    let task = tokio::spawn(async move { successor.cleanup_as(keep_one(), None).await });
+    park.wait_until_reached().await;
+    let attempt = second_process(uri, "log:read_during_cleanup", "").await;
+    park.release();
+    assert!(!park.timed_out());
+    attempt.unwrap();
+    let rows = task.await.unwrap().unwrap();
+    assert!(rows.iter().all(|row| row.error.is_none()), "{rows:?}");
+    assert!(!detached_versions(&table).await.contains(&pin));
+    let fresh = helpers::session(Omnigraph::open_read_only(uri).await.unwrap());
+    assert_eq!(helpers::count_rows(&fresh, "node:Document").await, 1);
+}
+
+/// Retain the previous decision through preparation. The successor must
+/// recover it after an actual process exit, even beyond a log checkpoint.
+#[cfg(all(feature = "dst", unix))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial]
+async fn log_cleanup_recovers_both_release_records_and_resumes_sweeping() {
+    use omnigraph_catalog::cleanup_release::CleanupRelease;
+
+    for (boundary, preparing) in [
+        ("cleanup.post_release_preparation", true),
+        ("cleanup.post_release_completion", false),
+        ("cleanup.sweep_between_manifests", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let uri = dir.path().to_str().unwrap();
+        helpers::log_root(uri);
+        let db = helpers::init_and_load(&dir).await;
+        assert_eq!(db.claim_branch_writer("main").await.unwrap(), 1);
+        let manifest = format!("{uri}/__manifest");
+        let decision = || async {
+            CleanupRelease::read(&helpers::open_dataset_head_exact(&manifest, None).await)
+                .await
+                .unwrap()
+        };
+        let rows = db.cleanup_as(keep_one(), None).await.unwrap();
+        assert!(rows.iter().all(|row| row.error.is_none()), "{rows:?}");
+        let previous = decision().await;
+        assert!(previous.completed.is_some());
+        let table = node_table_uri(&db, "Person").await;
+        let obsolete = pinned_version(&db, "main", "node:Person").await;
+        for n in 0..20 {
+            insert_person(&db, "main", &format!("p{n}")).await;
+        }
+        let head = branch_head_commit_id(dir.path(), "main").await.unwrap();
+        let count = helpers::count_rows(&db, "node:Person").await;
+        let pins = detached_versions(&table).await;
+        assert!(pins.contains(&obsolete));
+        drop(db);
+        second_process(uri, "log:crash_during_cleanup", boundary)
+            .await
+            .unwrap();
+        let pending = decision().await;
+        assert_eq!(pending.preparing.is_some(), preparing, "{boundary}");
+        assert_eq!(
+            pending.completed == previous.completed,
+            preparing,
+            "{boundary}"
+        );
+        if boundary.starts_with("cleanup.post_release") {
+            assert_eq!(detached_versions(&table).await, pins);
+        }
+
+        let successor = helpers::session(Omnigraph::open(uri).await.unwrap());
+        assert_eq!(successor.claim_branch_writer("main").await.unwrap(), 3);
+        assert_eq!(decision().await, pending);
+        let rows = successor.cleanup_as(keep_one(), None).await.unwrap();
+        assert!(
+            rows.iter().all(|row| row.error.is_none()),
+            "{boundary}: {rows:?}"
+        );
+        let completed = decision().await;
+        assert!(completed.preparing.is_none());
+        assert!(completed.completed.is_some());
+        if !preparing {
+            assert_eq!(completed, pending, "completion must be reusable");
+        }
+        assert!(!detached_versions(&table).await.contains(&obsolete));
+        assert_eq!(helpers::count_rows(&successor, "node:Person").await, count);
+        assert_eq!(
+            branch_head_commit_id(dir.path(), "main").await.unwrap(),
+            head
+        );
+        let before = omnigraph_catalog::graph_log::entries_appended();
+        successor.cleanup_as(keep_one(), None).await.unwrap();
+        assert_eq!(decision().await, completed);
+        assert_eq!(omnigraph_catalog::graph_log::entries_appended(), before);
+    }
+}
 /// A successor inventories a prepared release again. A completed release lets
 /// it resume the same sweep without publishing another retention decision.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -15443,9 +15653,21 @@ async fn branch_row_not_ready_child_keeps_its_deleted_sources_tree() {
 #[tokio::test]
 #[serial]
 async fn branch_row_not_ready_branch_keeps_its_fork_point_a_root() {
-    let _scenario = FailScenario::setup();
+    check_not_ready_fork(&tempfile::tempdir().unwrap()).await;
+}
+
+#[cfg(all(feature = "dst", unix))]
+#[tokio::test]
+#[serial]
+async fn log_cleanup_keeps_a_not_ready_branch_fork_point() {
     let dir = tempfile::tempdir().unwrap();
-    let db = init_and_load(&dir).await;
+    helpers::log_root(dir.path().to_str().unwrap());
+    check_not_ready_fork(&dir).await;
+}
+
+async fn check_not_ready_fork(dir: &tempfile::TempDir) {
+    let _scenario = FailScenario::setup();
+    let db = init_and_load(dir).await;
     let person_uri = node_table_uri(&db, "Person").await;
     let before = detached_versions(&person_uri).await;
     insert_person(&db, "main", "Eve").await;

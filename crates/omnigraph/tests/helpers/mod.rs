@@ -347,6 +347,14 @@ pub fn with_traversal(db: &Session, mode: Traversal) -> Session {
     Session::from_defaults(Arc::clone(db.db()), settings)
 }
 
+/// Select the experimental publisher only for this fixture. The rest of the
+/// test binary may run concurrently on the chain.
+#[cfg(feature = "dst")]
+pub fn log_root(uri: &str) {
+    use omnigraph_catalog::catalog_format::{CatalogFormat, configure};
+    configure(uri, CatalogFormat::Log);
+}
+
 /// Init a graph and load the standard test data.
 pub async fn init_and_load(dir: &tempfile::TempDir) -> Session {
     init_and_load_with_schema(dir, TEST_SCHEMA).await

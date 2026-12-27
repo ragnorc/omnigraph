@@ -640,6 +640,12 @@ impl Omnigraph {
             }
         };
 
+        write_queue.collection.admit(&root).map_err(|source| {
+            OmniError::InitializationCommitted {
+                uri: root.clone(),
+                source: Box::new(source),
+            }
+        })?;
         let session = lance_access.data_session();
         let catalog = Arc::new(catalog);
         let read_caches = Arc::new(crate::runtime_cache::ReadCaches {
@@ -808,6 +814,7 @@ impl Omnigraph {
         let write_queue_identity = write_queue_root_identity(&root)?;
         let write_queue =
             crate::db::write_queue::WriteQueueManager::for_root(&write_queue_identity);
+        write_queue.collection.admit(&root)?;
         // Refuses a storage format this binary cannot serve, before any branch state is
         // read. The check only reads, so a read-only open makes it too.
         let control_session = lance_access.control_session();

@@ -3100,7 +3100,8 @@ impl RowIntent {
                 // Readback after a lost acknowledgement is conclusive at the
                 // attempted version. Later versions require a new root capture.
                 let key = crate::cleanup_release::RELEASE_KEY;
-                let expected = successor.descriptor(main, target, &digest)?;
+                // Compare catalog numbers, but point to the physical version
+                // that will actually carry the body in its transaction.
                 if loaded.version == version && loaded.release == &predecessor {
                     let value = if loaded.release == &successor {
                         main.config().get(key).cloned().ok_or_else(|| {
@@ -3109,15 +3110,18 @@ impl RowIntent {
                             )
                         })?
                     } else {
-                        expected
+                        let physical = main.version().version.checked_add(1).ok_or_else(|| {
+                            OmniError::manifest_conflict("cleanup release version overflow")
+                        })?;
+                        successor.descriptor(main, physical, &digest)?
                     };
                     return Ok(vec![(key.to_owned(), value)]);
                 }
-                if loaded.version == target
-                    && loaded.release == &successor
-                    && main.config().get(key) == Some(&expected)
-                {
-                    return Ok(vec![(key.to_owned(), expected)]);
+                if loaded.version == target && loaded.release == &successor {
+                    let expected = successor.descriptor(main, main.version().version, &digest)?;
+                    if main.config().get(key) == Some(&expected) {
+                        return Ok(vec![(key.to_owned(), expected)]);
+                    }
                 }
                 Err(OmniError::manifest_read_set_changed(
                     "cleanup_release",
