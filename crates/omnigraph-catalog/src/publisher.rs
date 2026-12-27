@@ -534,6 +534,8 @@ pub(crate) enum Record<'a> {
     /// `cold` is the registry's cold push.
     Claim {
         claim: &'a ClaimIntent,
+        #[cfg(any(test, feature = "dst"))]
+        current: u64,
         dataset: Dataset,
         rows: &'a ManifestRows,
         cold: Option<&'a crate::state::LineageRegistry>,
@@ -2910,7 +2912,9 @@ impl GraphNamespacePublisher {
             native: native.clone(),
             attempt_id: claim.attempt_id.clone(),
         });
-        let known_state = rows.state(version + 1, native.as_deref())?;
+        // Keep the observed position until publication supplies the actual
+        // successor. Another branch can take any intervening positions.
+        let known_state = rows.state(version, native.as_deref())?;
         Ok(PreparedClaim::Put {
             dataset,
             rows,
@@ -2947,6 +2951,8 @@ impl GraphNamespacePublisher {
             .commit
             .commit(Record::Claim {
                 claim,
+                #[cfg(any(test, feature = "dst"))]
+                current: known_state.version,
                 dataset,
                 rows: &rows,
                 cold: cold.as_ref(),

@@ -50,9 +50,9 @@ const CONTROL_ATTEMPTS: u32 = 5;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Create<'a> {
     /// A new graph commit at its assigned position.
-    Publication,
+    Publication { parent: u64 },
     /// A claim leaves the graph head unchanged. Its attempt names the effect.
-    Claim(&'a str),
+    Claim { parent: u64, attempt: &'a str },
     /// A branch starts on its source's existing head.
     BranchStart,
     /// The entry over a `__manifest` version that landed: that version is
@@ -302,10 +302,12 @@ impl GraphLogCommit {
             };
             if let Some(cause) = cause {
                 return Err(match create {
-                    Create::Publication => {
+                    Create::Publication { .. } => {
                         publish_outcome_in_doubt(&unanswered, &entry.head_commit_id, cause)
                     }
-                    Create::Claim(attempt) => claim_outcome_in_doubt(&unanswered, attempt, &cause),
+                    Create::Claim { attempt, .. } => {
+                        claim_outcome_in_doubt(&unanswered, attempt, &cause)
+                    }
                     Create::BranchStart | Create::OverLanded => {
                         cause.with_completion_evidence(CompletionEvidence::Uncertain)
                     }
@@ -335,7 +337,12 @@ impl GraphLogCommit {
         let epoch = WriterEpochRow::resolved(rows.writer_epoch.as_ref(), native.as_deref());
         self.refuse_moved_epoch(store, native.as_deref(), epoch)
             .await?;
-        let branch_tail = store.known_tail(native.as_deref());
+        // Both content and a claim carry rows prepared at an exact branch
+        // position. A free global position cannot validate those rows.
+        let parent = match create {
+            Create::Publication { parent } | Create::Claim { parent, .. } => Some(parent),
+            Create::BranchStart | Create::OverLanded => store.known_tail(native.as_deref()),
+        };
         let named = position.is_some();
         let mut attempts = 0;
         loop {
@@ -347,6 +354,10 @@ impl GraphLogCommit {
                         .await?
                 }
             };
+            if store.known_tail(native.as_deref()) != parent {
+                self.forget();
+                return Ok(None);
+            }
             let shape = match pointer {
                 true => self.pointer_shape(store, native.as_deref(), &batch, position),
                 false => self.shape(store, native.as_deref(), &batch, position)?,
@@ -377,7 +388,7 @@ impl GraphLogCommit {
                 epoch,
                 native_branch: native.clone(),
                 head_commit_id: rows.head.graph_commit_id.clone(),
-                previous: store.known_tail(native.as_deref()).unwrap_or(0),
+                previous: parent.unwrap_or(0),
                 branches: store.branches_after(native.as_deref(), position),
                 snapshot: shape.snapshot,
                 since: shape.since,
@@ -405,10 +416,7 @@ impl GraphLogCommit {
                 self.hold(dataset, main);
                 return Ok(Some(position));
             }
-            if named
-                || attempts >= CONTROL_ATTEMPTS
-                || store.known_tail(native.as_deref()) != branch_tail
-            {
+            if named || attempts >= CONTROL_ATTEMPTS {
                 return Ok(None);
             }
             attempts += 1;
@@ -846,7 +854,7 @@ impl GraphLogCommit {
                 main.as_ref(),
                 next,
                 Some(number),
-                Create::Publication,
+                Create::Publication { parent: current },
                 false,
             )
             .await?
@@ -860,6 +868,7 @@ impl GraphLogCommit {
     async fn claim(
         &self,
         claim: &ClaimIntent,
+        current: u64,
         dataset: Dataset,
         rows: &ManifestRows,
     ) -> Result<Committed> {
@@ -875,7 +884,10 @@ impl GraphLogCommit {
                 main.as_ref(),
                 rows,
                 None,
-                Create::Claim(&claim.attempt_id),
+                Create::Claim {
+                    parent: current,
+                    attempt: &claim.attempt_id,
+                },
                 false,
             )
             .await?
@@ -1012,10 +1024,11 @@ impl CommitPoint for GraphLogCommit {
             Record::Publication(publication) => self.publication(publication).await,
             Record::Claim {
                 claim,
+                current,
                 dataset,
                 rows,
                 ..
-            } => self.claim(claim, dataset, rows).await,
+            } => self.claim(claim, current, dataset, rows).await,
             Record::Row {
                 intent,
                 dataset,
@@ -2048,6 +2061,87 @@ mod tests {
         let mut main = ManifestCoordinator::open(uri).await.unwrap();
         main.create_branch("fix", None).await.unwrap();
         main
+    }
+
+    #[tokio::test]
+    async fn a_claim_interleaved_with_content_keeps_the_committed_parent() {
+        use crate::publisher::{GraphNamespacePublisher, ManifestBatchPublisher};
+
+        for branch in [None, Some("fix")] {
+            for independent in [true, false] {
+                let dir = tempfile::tempdir().unwrap();
+                let uri = dir.path().to_str().unwrap();
+                graph_with_a_branch(uri).await;
+                let name = branch.unwrap_or("main");
+                let root = ManifestCoordinator::open_at_branch(uri, name)
+                    .await
+                    .unwrap();
+                let id = root.branch_identifier().await.unwrap();
+                let session = file_session_with_fault(None);
+                let other = if independent {
+                    file_session_with_fault(None)
+                } else {
+                    Arc::clone(&session)
+                };
+                let writer = |session: &Arc<lance::session::Session>| {
+                    let mut publisher =
+                        GraphNamespacePublisher::new_holding(uri, branch, Arc::default());
+                    publisher.captured_native = root.native_branch().map(str::to_owned);
+                    let commit = GraphLogCommit::new(
+                        uri,
+                        Arc::clone(session),
+                        branch.is_none(),
+                        publisher.chain(),
+                        Arc::new(SharedLogStore::new(uri, session, &LOG_PREFIX)),
+                    );
+                    publisher.with_commit_point(Arc::new(commit))
+                };
+                let change = |id| LineageIntent {
+                    branch: branch.map(str::to_owned),
+                    ..intent(id)
+                };
+                let first = writer(&session);
+                let second = writer(&other);
+
+                // A second claim changes the epoch. Retry must retain the
+                // original observed epoch and refuse the stale claim.
+                let mut base = 0;
+                let refused = second
+                    .claim_writer_epoch_interleaved(&id, async {
+                        let initial = first.claim_writer_epoch(&id).await.unwrap();
+                        assert_eq!(initial.epoch, 1);
+                        base = initial.published.number;
+                    })
+                    .await
+                    .expect_err("two claims of the same epoch landed");
+                assert_eq!(crate::tests::writer_fenced(&refused), (None, Some(0), 1));
+
+                // A content write keeps the epoch. Retry must pick up its
+                // rows even when the shared session already saw the new tail.
+                let claimed = second
+                    .claim_writer_epoch_interleaved(&id, async {
+                        let landed = first
+                            .publish(&[], &HashMap::new(), Some(&change("between")))
+                            .await
+                            .unwrap();
+                        assert_eq!(landed.number, base + 1);
+                    })
+                    .await
+                    .unwrap();
+                let reopened = ManifestCoordinator::open_at_branch(uri, name)
+                    .await
+                    .unwrap();
+                assert_eq!((claimed.epoch, claimed.published.number), (2, base + 2));
+                assert_eq!(claimed.published.head.graph_commit_id, "between");
+                assert_eq!(reopened.head().graph_commit_id, "between");
+                let next = second
+                    .publish(&[], &HashMap::new(), Some(&change("next")))
+                    .await
+                    .unwrap();
+                assert_eq!(next.parent_commit_id.as_deref(), Some("between"));
+                assert_eq!(next.number, base + 3);
+            }
+        }
     }
 
     fn on_fix(graph_commit_id: &str) -> LineageIntent {

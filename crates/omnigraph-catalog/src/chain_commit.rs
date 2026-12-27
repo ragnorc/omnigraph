@@ -55,6 +55,7 @@ impl CommitPoint for ChainCommit {
                 dataset,
                 rows,
                 cold,
+                ..
             } => match self
                 .merge_rows(
                     dataset.clone(),

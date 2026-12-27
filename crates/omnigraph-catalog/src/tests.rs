@@ -13243,7 +13243,7 @@ async fn live_identifier(
 }
 
 /// The `(held, read, current)` of a `WriterFenced` refusal.
-fn writer_fenced(error: &OmniError) -> (Option<u64>, Option<u64>, u64) {
+pub(super) fn writer_fenced(error: &OmniError) -> (Option<u64>, Option<u64>, u64) {
     match error {
         OmniError::Manifest(ManifestError {
             details:
