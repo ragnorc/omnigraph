@@ -1,0 +1,11 @@
+$ grep UpdateStagedKey cost_table.txt   # regenerated on the engine of main
+UpdateStagedKeyBlob1M        l.get        calls=15
+UpdateStagedKeyBlob1M        l.list       calls=2
+UpdateStagedKeyBlob1M        l.put        calls=8
+UpdateStagedKeyFragments17   l.get        calls=134
+UpdateStagedKeyFragments17   l.list       calls=2
+UpdateStagedKeyFragments17   l.put        calls=7
+
+$ cargo test --test scenarios dst_bench_cost_count_golden   # this PR's golden, engine of main
+assertion `left == right` failed: COST REGRESSION: the per-op storage-action table drifted from the golden — every changed line is a named cost change; review, then regen deliberately with DST_REGEN
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 88 filtered out; finished in 28.05s

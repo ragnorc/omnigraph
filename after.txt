@@ -1,0 +1,10 @@
+$ grep UpdateStagedKey cost_table.txt   # this branch
+UpdateStagedKeyBlob1M        l.get        calls=13
+UpdateStagedKeyBlob1M        l.list       calls=2
+UpdateStagedKeyBlob1M        l.put        calls=8
+UpdateStagedKeyFragments17   l.get        calls=116
+UpdateStagedKeyFragments17   l.list       calls=2
+UpdateStagedKeyFragments17   l.put        calls=7
+
+$ cargo test --test scenarios dst_bench_cost_count_golden   # this branch
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 88 filtered out; finished in 21.77s
