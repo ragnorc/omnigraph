@@ -1,0 +1,44 @@
+main 6d2d2de0
+node Doc {
+    slug: String @key
+    text: String
+    v: Vector(4) @embed(text)
+}
+query add($slug: String, $text: String) {
+    insert Doc { slug: $slug, text: $text }
+}
+$ omnigraph lint --schema s.pg --query q.gq
+OK    query `add` (mutation)
+INFO  Lint complete: 1 queries processed (0 error(s), 0 warning(s), 0 info item(s))
+exit 0
+$ omnigraph mutate --target ./g.omni --query q.gq --params '{"slug":"a","text":"hello"}'
+target ./g.omni (inline): direct graph /tmp/a/g.omni; requested=/tmp/a/g.omni; provider=Local
+target write scope: branch=main
+missing required property 'v'
+disposition: {"effects":"none","action":"fix"}
+hint: `omnigraph skill show` prints the guide to Omnigraph's query language, commands and errors
+exit 1
+
+$ cargo test -p omnigraph-compiler --lib embed   # new test, old checker
+test query::typecheck::tests::a_required_embed_vector_must_be_assigned_beside_its_source ... FAILED
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 472 filtered out; finished in 0.01s
+
+======== after: fix/required-embed-vector-t12
+$ omnigraph lint --schema s.pg --query q.gq
+ERROR query `add`: type error: T12: insert for `Doc` must provide non-nullable property `v`; assigning its @embed source `text` does not provide it
+INFO  Lint complete: 1 queries processed (1 error(s), 0 warning(s), 0 info item(s))
+hint: `omnigraph skill show` prints the guide to Omnigraph's query language, commands and errors
+exit 1
+$ omnigraph mutate --target ./g.omni --query q.gq --params '{"slug":"a","text":"hello"}'
+target ./g.omni (inline): direct graph /tmp/a/g.omni; requested=/tmp/a/g.omni; provider=Local
+target write scope: branch=main
+error[T12]: type error: T12: insert for `Doc` must provide non-nullable property `v`; assigning its @embed source `text` does not provide it
+  --> typecheck
+disposition: {"effects":"none","action":"fix"}
+hint: `omnigraph skill show` prints the guide to Omnigraph's query language, commands and errors
+exit 1
+
+$ cargo test -p omnigraph-compiler
+test query::typecheck::tests::a_required_embed_vector_must_be_assigned_beside_its_source ... ok
+test result: ok. 488 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
