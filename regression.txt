@@ -1,0 +1,69 @@
+$ cargo test -p omnigraph-gqt --test gq_logic_tests <case>
+
+======== before: main 6d2d2de0, each step of the new case run as its own case
+test case::zzstep_distinct_lists.gqt                     ... ok
+test case::zzstep_distinct_wide.gqt                      ... FAILED
+test case::zzstep_extrema_of_the_whole_read.gqt          ... ok
+test case::zzstep_distinct_narrow_beside_another_key.gqt ... FAILED
+test case::zzstep_extrema_of_a_group.gqt                 ... FAILED
+test case::zzstep_group_key_keeps_its_sign.gqt           ... FAILED
+test case::zzstep_extrema_of_a_block.gqt                 ... FAILED
+test result: FAILED. 2 passed; 5 failed; 0 ignored; 0 measured; 574 filtered out; finished in 1.07s
+
+"step 1 (query): row mismatch: expected 3 rows, got 2
+expected:
+  {"p.wide":0}
+  {"p.wide":0}
+  {}
+actual:
+  {"p.wide":0}
+  {}
+"
+
+"step 1 (query): row mismatch: expected 2 rows, got 1
+expected:
+  {"p.narrow":0,"p.team":"a"}
+  {"p.narrow":0,"p.team":"a"}
+actual:
+  {"p.narrow":0,"p.team":"a"}
+"
+
+"step 1 (query): row mismatch (3 rows)
+expected:
+  {"narrow_max_zero":true,"narrow_min_below":true,"team":"a","wide_max_zero":true,"wide_min_below":true,"zeros":2}
+  {"narrow_max_zero":true,"narrow_min_below":true,"team":"b","wide_max_zero":true,"wide_min_below":true,"zeros":2}
+  {"team":"c","zeros":0}
+actual:
+  {"narrow_max_zero":false,"narrow_min_below":true,"team":"a","wide_max_zero":false,"wide_min_below":true,"zeros":2}
+  {"narrow_max_zero":true,"narrow_min_below":false,"team":"b","wide_max_zero":true,"wide_min_below":false,"zeros":2}
+  {"team":"c","zeros":0}
+"
+
+"step 1 (query): row mismatch: expected 3 rows, got 2
+expected:
+  {"below_zero":false,"narrow":1,"rows":2,"wide":0}
+  {"below_zero":true,"narrow":1,"rows":2,"wide":0}
+  {"narrow":0,"rows":1}
+actual:
+  {"below_zero":true,"narrow":2,"rows":4,"wide":0}
+  {"narrow":0,"rows":1}
+"
+
+"step 1 (query): row mismatch: expected 2 rows, got 0
+expected:
+  {"p.team":"a"}
+  {"p.team":"b"}
+actual:
+"
+
+======== after: fix/signed-zero-groups
+test case::signed_zero_groups_and_extrema.gqt                                                      ... ok
+test case::signed_zero_comparisons.gqt                                                             ... ok
+test result: ok. 76 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.19s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 574 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.44s
+test result_evidence::regression_gate_skeleton_executes_with_the_current_parser ... ok
+test result_evidence::unexpected_branch_list_success_retains_actual_rows_and_schema ... ok
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.37s
+test result: ok. 62 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.47s
