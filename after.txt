@@ -1,0 +1,1 @@
+ok bm25_scores_count_live_rows_only 0.67s

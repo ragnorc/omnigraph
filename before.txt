@@ -1,0 +1,13 @@
+FAIL bm25_scores_count_live_rows_only 1.57s
+step 3 (query): row mismatch (4 rows)
+expected:
+  {"d.slug":"b","score":0.9530774}
+  {"d.slug":"e","score":0.9530774}
+  {"d.slug":"c","score":0.87138504}
+  {"d.slug":"a","score":0.57544297}
+actual:
+  {"d.slug":"b","score":0.8285012}
+  {"d.slug":"e","score":0.8285012}
+  {"d.slug":"c","score":0.7499082}
+  {"d.slug":"a","score":0.55313927}
+; environment={"target":"omnigraph-engine","storage":"local-filesystem"} seed=None replay=0
