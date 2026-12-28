@@ -1,0 +1,15 @@
+$ cargo test -p omnigraph-gqt --test gq_logic_tests cross_join_scattered   # main 6d2d2de0
+"step 1 (query): query failed: resource limit exceeded for query_memory_bytes: actual 1049037, limit 1048576; the limit is the `query_memory_bytes` setting (default 150 MiB): the figure above is a floor, set it to at least 1573555 with OMNIGRAPH_QUERY_MEMORY_BYTES or `--set query_memory_bytes=1573555` (a served request only up to its server's ceiling); environment={\"target\":\"omnigraph-engine\",\"storage\":\"local-filesystem\"} seed=None replay=0"
+
+$ cargo test -p omnigraph-engine --lib one_row_batches_gather   # new test, old measure
+thread 'engine::operators::scan::pipelined::tests::one_row_batches_gather_no_further_than_the_byte_target' (19320) panicked at crates/omnigraph/src/engine/operators/scan/pipelined.rs:256:9:
+64320 bytes held under a target of 32768
+test engine::operators::scan::pipelined::tests::one_row_batches_gather_no_further_than_the_byte_target ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 574 filtered out; finished in 0.01s
+
+======== after: fix/gather-by-charge
+test case::rrf_cross_join_batch_order_preserves_rank.gqt   ... ok
+test case::cross_join_scattered_pairs_fit_their_budget.gqt ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 572 filtered out; finished in 0.90s
+test engine::operators::scan::pipelined::tests::one_row_batches_gather_no_further_than_the_byte_target ... ok
+test result: ok. 99 passed; 0 failed; 2 ignored; 0 measured; 474 filtered out; finished in 1.84s
