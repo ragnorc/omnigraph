@@ -1,0 +1,7 @@
+$ cargo test -p omnigraph-gqt --test gq_logic_tests issue_1430   # this branch
+running 1 test
+ok issue_1430_unchanged_update_publishes_no_commit 1.01s
+test case::issue_1430_unchanged_update_publishes_no_commit.gqt ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 573 filtered out; finished in 1.02s
+
