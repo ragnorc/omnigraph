@@ -1,0 +1,13 @@
+$ cargo test -p omnigraph-engine --features failpoints --test integration tree_reads::
+test tree_reads::a_tree_that_cannot_be_split_is_refused_by_name ... ok
+test tree_reads::a_root_ordered_by_a_search_reports_it ... ok
+test tree_reads::a_node_under_two_parents_has_its_lists_under_each ... ok
+test tree_reads::lists_beside_each_other_do_not_multiply_or_cut_each_other ... ok
+test tree_reads::a_tree_reads_one_commit_and_an_empty_root_has_empty_lists ... ok
+test tree_reads::the_levels_of_a_tree_share_one_memory_budget ... ok
+test tree_reads::the_number_of_reads_follows_the_levels_and_not_the_rows ... ok
+test tree_reads::each_list_is_what_its_parent_alone_would_read ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 757 filtered out; finished in 2.75s
+
+TreeReadParents4             l.get        calls=14
+TreeReadParents64            l.get        calls=14
