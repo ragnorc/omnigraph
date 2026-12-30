@@ -1,0 +1,15 @@
+# Temporary mismatch 2 (restored): index_params() with .ascii_folding(false)
+$ cargo dev-nextest -E 'package(omnigraph-core) and test(/index_and_fuzzy/)'
+        FAIL [   0.023s] (1/1) omnigraph-core fts_fuzzy::tests::index_and_fuzzy_analyzers_emit_the_recorded_terms
+    thread 'fts_fuzzy::tests::index_and_fuzzy_analyzers_emit_the_recorded_terms' panicked at crates/omnigraph-core/src/fts_fuzzy.rs:338:9:
+    the analyzer no longer emits the recorded terms:
+    index writer document: ["ÉCOLE École école",["école","école","école"]]
+    index writer document: ["STRASSE Straße straße",["strass","straße","straße"]]
+    index writer document: ["café crème brûlée",["café","crème","brûlée"]]
+    index writer document: ["naïve façade coöperate",["naïv","façad","coöper"]]
+    index writer document: ["Æsir æther Œuvre œuvre",["æsir","æther","œuvr","œuvr"]]
+    index writer document: ["Ångström smörgåsbord",["ångström","smörgåsbord"]]
+    index writer document: ["Ørsted Łódź Đakovo",["ørsted","łódź","đakovo"]]
+    index writer document: ["résumé résumés resumes",["résumé","résumé","resum"]]
+    ... 258 differences: 43 inputs x 3 paths x document and query
+     Summary [   0.025s] 1 test run: 0 passed, 1 failed, 107 skipped

@@ -1,0 +1,15 @@
+$ git log --oneline -1
+0c8c2282 test(core): record the English analyzer's terms for every full-text path
+$ cargo dev-nextest -E 'package(omnigraph-core) and test(/fts_/)'
+    Starting 8 tests across 2 binaries (100 tests and 50 binaries skipped)
+        PASS [   0.037s] (1/8) omnigraph-core fts_compat::tests::artifact_proof_tracks_immutable_details_not_coverage_or_location
+        PASS [   0.037s] (2/8) omnigraph-core fts_compat::tests::incomplete_or_ambiguous_inventory_cannot_certify_an_index
+        PASS [   0.037s] (3/8) omnigraph-core fts_fuzzy::tests::an_edit_is_one_scalar_value_and_a_swap_is_two
+        PASS [   0.038s] (4/8) omnigraph-core fts_fuzzy::tests::a_query_is_its_distinct_analyzed_terms_and_too_many_are_refused
+        PASS [   0.037s] (5/8) omnigraph-core fts_compat::tests::certificate_requires_exact_uuid_generation_artifact_and_known_format
+        PASS [   0.039s] (6/8) omnigraph-core fts_fuzzy::tests::index_and_fuzzy_analyzers_emit_the_recorded_terms
+        PASS [   0.052s] (7/8) omnigraph-core fts_compat::tests::analyzer_generation_requires_the_audited_resolved_dependency_set
+        PASS [   0.087s] (8/8) omnigraph-core fts_fuzzy::tests::the_table_and_its_shortcuts_agree_with_the_definition
+     Summary [   0.088s] 8 tests run: 8 passed, 100 skipped
+$ typos   # pinned 1.50.1, from the repository root
+(no findings)

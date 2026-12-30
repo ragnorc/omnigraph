@@ -1,0 +1,12 @@
+# Temporary mismatch 1 (restored): the fixture records "yourselves" for the input "yourselves"
+$ cargo dev-nextest -E 'package(omnigraph-core) and test(/index_and_fuzzy/)'
+        FAIL [   0.023s] (1/1) omnigraph-core fts_fuzzy::tests::index_and_fuzzy_analyzers_emit_the_recorded_terms
+    thread 'fts_fuzzy::tests::index_and_fuzzy_analyzers_emit_the_recorded_terms' panicked at crates/omnigraph-core/src/fts_fuzzy.rs:338:9:
+    the analyzer no longer emits the recorded terms:
+    index writer document: ["yourselves",["yourselv"]]
+    index writer query: ["yourselves",["yourselv"]]
+    index reader document: ["yourselves",["yourselv"]]
+    index reader query: ["yourselves",["yourselv"]]
+    fuzzy document: ["yourselves",["yourselv"]]
+    fuzzy query: ["yourselves",["yourselv"]]
+     Summary [   0.025s] 1 test run: 0 passed, 1 failed, 107 skipped
