@@ -16,3 +16,13 @@ test result: ok. 39 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 test case::v2/bm25_scores_count_live_rows_only.gqt                       ... ok
 test case::issue_634_blob_property_keeps_search_ranking.gqt ... ok
 test dst_bench_cost_count_golden ... ok
+
+Empty corpus regression (excerpts)
+Before
+step 1 (query): query failed: no row full-text index for 'text'
+After handling a fresh table, before allowing projections above an empty scan
+step 4 (query): query failed: storage: Internal error: unsupported BM25 scoring plan at EmptyExec.
+After both fixes
+ok bm25_over_empty_corpus 0.54s
+test case::v2/bm25_over_empty_corpus.gqt                                 ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 585 filtered out; finished in 0.82s
