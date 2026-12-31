@@ -1,0 +1,53 @@
+# Before: PR 1832 as published (head b93c111b), merged with main aa017ec2 (7c7b1179)
+#
+# One graph root, three builds. Main aa017ec2 created the root, ran four queries and saved each
+# run's replay envelope and rows. The build below then opened the same root.
+
+$ # on main aa017ec2: create the graph, run each query, save its envelope and rows
+$ OG_SCRATCH_MODE=capture cargo test -p omnigraph-engine --features failpoints --locked --test integration scratch_semantics_gate -- --nocapture
+build: main aa017ec28194c63413a16ead006d9394a52d08d1
+grouped: saved envelope (replay_version=2 rules_version=2 semantics_version=4), rows [{"wide":0.0,"rows":4}]
+distinct_keys: saved envelope (replay_version=2 rules_version=2 semantics_version=4), rows [{"p.wide":0.0}]
+extrema: saved envelope (replay_version=2 rules_version=2 semantics_version=4), rows [{"team":"a","low":-0.0,"high":-0.0},{"team":"b","low":0.0,"high":0.0}]
+block: saved envelope (replay_version=2 rules_version=2 semantics_version=4), rows [{"p.team":"a"}]
+test scratch_semantics_gate::scratch_semantics_gate ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 765 filtered out; finished in 0.12s
+
+$ # on the PR as published: replay the saved envelopes on the same root
+$ OG_SCRATCH_MODE=read cargo test -p omnigraph-engine --features failpoints --locked --test integration scratch_semantics_gate -- --nocapture
+build: PR 1832 head b93c111b merged with main aa017ec2 (7c7b1179), before the follow-up
+grouped
+  rows its writer returned:        [{"wide":0.0,"rows":4}]
+  replay of the saved envelope:    [{"wide":-0.0,"rows":2},{"wide":0.0,"rows":2}] (replay_version=2 rules_version=2 semantics_version=4)
+  the query run again:             [{"wide":-0.0,"rows":2},{"wide":0.0,"rows":2}] (replay_version=2 rules_version=2 semantics_version=4)
+  replay of the new envelope:      [{"wide":-0.0,"rows":2},{"wide":0.0,"rows":2}]
+distinct_keys
+  rows its writer returned:        [{"p.wide":0.0}]
+  replay of the saved envelope:    [{"p.wide":-0.0},{"p.wide":0.0}] (replay_version=2 rules_version=2 semantics_version=4)
+  the query run again:             [{"p.wide":-0.0},{"p.wide":0.0}] (replay_version=2 rules_version=2 semantics_version=4)
+  replay of the new envelope:      [{"p.wide":-0.0},{"p.wide":0.0}]
+extrema
+  rows its writer returned:        [{"team":"a","low":-0.0,"high":-0.0},{"team":"b","low":0.0,"high":0.0}]
+  replay of the saved envelope:    [{"team":"a","low":-0.0,"high":0.0},{"team":"b","low":-0.0,"high":0.0}] (replay_version=2 rules_version=2 semantics_version=4)
+  the query run again:             [{"team":"a","low":-0.0,"high":0.0},{"team":"b","low":-0.0,"high":0.0}] (replay_version=2 rules_version=2 semantics_version=4)
+  replay of the new envelope:      [{"team":"a","low":-0.0,"high":0.0},{"team":"b","low":-0.0,"high":0.0}]
+block
+  rows its writer returned:        [{"p.team":"a"}]
+  replay of the saved envelope:    [{"p.team":"a"},{"p.team":"b"}] (replay_version=2 rules_version=2 semantics_version=4)
+  the query run again:             [{"p.team":"a"},{"p.team":"b"}] (replay_version=2 rules_version=2 semantics_version=4)
+  replay of the new envelope:      [{"p.team":"a"},{"p.team":"b"}]
+test scratch_semantics_gate::scratch_semantics_gate ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 765 filtered out; finished in 0.11s
+
+# A plan saved under semantics version 4 is accepted and answers with other rows than its
+# writer returned: two groups for one, two distinct values for one, other extrema, one more team.
+# The envelope the PR build writes still says semantics_version=4.
+
+$ # the regression test, added first, on the same tree. It loads the seed into a fresh graph, so the
+$ # version 4 envelope gets past the version gate and is stopped only by a pin check:
+$ cargo test -p omnigraph-engine --features failpoints --locked --test integration engine_v2_plan_replay::a_semantics_4 -- --exact engine_v2_plan_replay::a_semantics_4_envelope_asks_for_the_query_again_and_the_new_run_replays
+running 1 test
+test engine_v2_plan_replay::a_semantics_4_envelope_asks_for_the_query_again_and_the_new_run_replays ... FAILED
+thread 'engine_v2_plan_replay::a_semantics_4_envelope_asks_for_the_query_again_and_the_new_run_replays' panicked at crates/omnigraph/tests/integration/engine_v2_plan_replay.rs:2379:13:
+grouped as saved: `node:P` was planned at dataset version 10784950653722569658 of `nodes/0000000000000001-0000000000000006`; the snapshot holds version 14298455319226086645 of `nodes/0000000000000001-0000000000000006`
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 765 filtered out; finished in 0.07s

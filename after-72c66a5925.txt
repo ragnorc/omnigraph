@@ -1,0 +1,43 @@
+# After: the follow-up (72c66a59) on PR 1832 head b93c111b merged with main aa017ec2
+#
+# The same graph root and the same envelope bytes as in before.txt.
+
+$ OG_SCRATCH_MODE=read cargo test -p omnigraph-engine --features failpoints --locked --test integration scratch_semantics_gate -- --nocapture
+build: follow-up 72c66a59 on PR 1832 head b93c111b merged with main aa017ec2
+grouped
+  rows its writer returned:        [{"wide":0.0,"rows":4}]
+  replay of the saved envelope:    refused: the saved plan cannot be replayed: semantics_version plan.semantics version 4 is unsupported for replay. This operation reads 6. Please resubmit the query
+  the query run again:             [{"wide":-0.0,"rows":2},{"wide":0.0,"rows":2}] (replay_version=2 rules_version=2 semantics_version=6)
+  replay of the new envelope:      [{"wide":-0.0,"rows":2},{"wide":0.0,"rows":2}]
+distinct_keys
+  rows its writer returned:        [{"p.wide":0.0}]
+  replay of the saved envelope:    refused: the saved plan cannot be replayed: semantics_version plan.semantics version 4 is unsupported for replay. This operation reads 6. Please resubmit the query
+  the query run again:             [{"p.wide":-0.0},{"p.wide":0.0}] (replay_version=2 rules_version=2 semantics_version=6)
+  replay of the new envelope:      [{"p.wide":-0.0},{"p.wide":0.0}]
+extrema
+  rows its writer returned:        [{"team":"a","low":-0.0,"high":-0.0},{"team":"b","low":0.0,"high":0.0}]
+  replay of the saved envelope:    refused: the saved plan cannot be replayed: semantics_version plan.semantics version 4 is unsupported for replay. This operation reads 6. Please resubmit the query
+  the query run again:             [{"team":"a","low":-0.0,"high":0.0},{"team":"b","low":-0.0,"high":0.0}] (replay_version=2 rules_version=2 semantics_version=6)
+  replay of the new envelope:      [{"team":"a","low":-0.0,"high":0.0},{"team":"b","low":-0.0,"high":0.0}]
+block
+  rows its writer returned:        [{"p.team":"a"}]
+  replay of the saved envelope:    refused: the saved plan cannot be replayed: semantics_version plan.semantics version 4 is unsupported for replay. This operation reads 6. Please resubmit the query
+  the query run again:             [{"p.team":"a"},{"p.team":"b"}] (replay_version=2 rules_version=2 semantics_version=6)
+  replay of the new envelope:      [{"p.team":"a"},{"p.team":"b"}]
+test scratch_semantics_gate::scratch_semantics_gate ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 766 filtered out; finished in 0.11s
+
+# Each saved envelope is refused on its semantics version. The query run again writes
+# semantics_version=6, and that envelope replays to the rows of its own run.
+
+$ # the committed tree 72c66a59, canonical workspace graph
+$ cargo dev-nextest --no-fail-fast
+PASS [   0.152s] omnigraph-engine::integration engine_v2_plan_replay::an_envelope_of_another_version_asks_for_the_query_again
+PASS [   0.291s] omnigraph-engine::integration engine_v2_plan_replay::a_semantics_4_envelope_asks_for_the_query_again_and_the_new_run_replays
+PASS [   0.076s] omnigraph-planner validate::replay::tests::versions_are_checked_before_the_body
+PASS [   0.054s] omnigraph-planner validate::tests::stored_writer_specimens
+PASS [   0.178s] omnigraph-formats::integration specimens::every_capture_is_registered_and_every_registered_byte_is_intact
+# all 39 tests of engine_v2_plan_replay passed
+Summary [ 212.633s] 5831 tests run: 5827 passed, 4 failed, 52 skipped
+# the 4 failures (omnigraph-bench machine identity and page-cache eviction, omnigraph-catalog scanner
+# limits) fail the same way on main aa017ec2 in this box
