@@ -1,0 +1,12 @@
+# fuzzy predicate constructions per GQT case (temporary probe, not committed)
+case                                                 main   branch
+issue_748_fuzzy_keeps_every_match_of_every_word         6        3
+anti_join_exists_lookup_switch                          2        1
+fuzzy_id_lookup_keeps_every_pair_across_slices      error        2
+fuzzy_after_a_traversal                             error       19
+
+# supplied controls on this branch
+ok one_term 0.58s
+ok many_combined 0.85s
+ok many_fuzzy 0.46s
+2 of 2 cases passed
