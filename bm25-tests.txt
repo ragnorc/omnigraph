@@ -1,0 +1,18 @@
+Focused test output excerpts from the implementation worktree before rebase
+
+Before the plan guard change
+
+test engine::live_statistics::tests::empty_branch_does_not_certify_other_outputs ... FAILED
+assertion failed: statistics.apply(mixed).is_err()
+
+After
+
+test engine::live_statistics::tests::distinct_terms_keep_the_first_appearance_of_each ... ok
+test engine::live_statistics::tests::empty_branch_does_not_certify_other_outputs ... ok
+test engine::live_statistics::tests::counts_only_the_selected_indexes_live_documents ... ok
+
+test result: ok. 39 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.76s
+
+test case::v2/bm25_scores_count_live_rows_only.gqt                       ... ok
+test case::issue_634_blob_property_keeps_search_ranking.gqt ... ok
+test dst_bench_cost_count_golden ... ok
