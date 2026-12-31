@@ -1,0 +1,33 @@
+BEFORE: pull request head 6e9e041f merged on main aa017ec ('new'). 'old' is 0.18.1 (the released v0.18.1).
+
+# The original failure, on the earlier release: accepted when checked, refused on every run
+$ sed -n 1,3p bundle/docs.gq
+query add_doc($slug: String, $body: String) {
+  insert Doc { slug: $slug, body: $body }
+}
+$ old/omnigraph lint --schema bundle/docs.pg --query bundle/docs.gq
+OK    query `add_doc` (mutation)
+$ old/omnigraph mutate add_doc --target ./g.omni --query bundle/docs.gq --params '{"slug":"a","body":"hello"}'
+missing required property 'embedding'
+[exit 1]
+
+# The message speaks of an assignment this statement never made
+$ cat no-source.gq
+query add($slug: String) { insert Doc { slug: $slug } }
+$ new/omnigraph lint --schema nullable-source.pg --query no-source.gq
+ERROR query `add`: type error: T12: insert for `Doc` must provide non-nullable property `embedding`; assigning its @embed source `body` does not provide it
+
+# The upgrade note as written: validate, correct the file, start the new server
+$ new/omnigraph queries validate --target ./root
+ERROR  query 'add_doc': type error: T12: insert for `Doc` must provide non-nullable property `embedding`; assigning its @embed source `body` does not provide it
+[exit 1]
+(docs.gq corrected in the bundle; the note does not say which release deploys it)
+$ new/omnigraph-server --cluster file://$PWD/root --require-all-graphs
+0: strict multi-graph startup requires every graph to open (2 configured, 1 failed); first failure: docs: graph 'docs': 1 stored query failed the sche
+[exit 1]
+$ new/omnigraph cluster apply --target ./root --config ./bundle --as act-op
+ERROR state_lock_held __cluster/lock.json: cluster state lock already exists (lock id <ID>)
+[exit 1]
+$ old/omnigraph-server --cluster file://$PWD/root        # rolling back
+[state_lock_held] __cluster/lock.json: cluster state lock already exists (lock id <ID>)
+[exit 1]

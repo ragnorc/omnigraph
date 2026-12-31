@@ -1,0 +1,30 @@
+AFTER: this branch with the follow-up ('new'). 'old' is 0.18.1 (the released v0.18.1).
+
+# The message is true whether or not the source is assigned
+$ new/omnigraph lint --schema nullable-source.pg --query no-source.gq
+ERROR query `add`: type error: T12: insert for `Doc` must provide non-nullable property `embedding`; its @embed source `body` does not provide it
+
+# The upgrade guide's sequence. 1: check with the new CLI while the earlier server serves
+$ new/omnigraph queries validate --target ./root
+ERROR  query 'add_doc': type error: T12: insert for `Doc` must provide non-nullable property `embedding`; its @embed source `body` does not provide it
+[exit 1]
+
+# 2: correct the bundle and check it with the new CLI
+$ sed -n 1,3p bundle/docs.gq
+query add_doc($slug: String, $body: String, $v: Vector(2)) {
+  insert Doc { slug: $slug, body: $body, embedding: $v }
+}
+$ new/omnigraph cluster validate --config ./bundle
+cluster config valid: 11 resource(s), 14 dependency edge(s)
+
+# 3: the earlier release accepts the correction, so deploy it through the running server
+$ old/omnigraph cluster apply --target prod --config ./bundle --json | jq -c '{status: .deployment.status, converged: .deployment.result.converged, active}'
+{"status":"complete","converged":true,"active":true}
+
+# 4: check again, then switch binaries, with strict startup
+$ new/omnigraph queries validate --target ./root
+OK  5 stored queries type-check against the schema
+$ new/omnigraph-server --cluster file://$PWD/root --require-all-graphs
+$ GET /graphs
+  docs    ready    
+  people  ready    
