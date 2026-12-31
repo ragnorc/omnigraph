@@ -1,0 +1,44 @@
+$ git log --oneline -3
+7f82fc39 test(dst): re-measure the staged-key update costs on main and list their cases apart
+18da87d3 Merge commit 'aa017ec28194c63413a16ead006d9394a52d08d1' into perf/staged-key-update-reads
+aa017ec2 perf(planner): make a match chain's join order a plan decision (#1851)
+
+$ # 1. The cost golden on this branch (7f82fc39)
+$ cd crates/omnigraph-dst && cargo test --locked --test scenarios dst_bench_cost_count_golden
+test dst_bench_cost_count_golden ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 88 filtered out; finished in 18.96s
+$ git diff aa017ec2 HEAD -- crates/omnigraph-dst/cost_table.txt | grep "^[-+]Update"
++UpdateStagedKeyBlob1M        l.get        calls=14
++UpdateStagedKeyBlob1M        l.list       calls=2
++UpdateStagedKeyBlob1M        l.put        calls=8
++UpdateStagedKeyFragments17   l.get        calls=117
++UpdateStagedKeyFragments17   l.list       calls=1
++UpdateStagedKeyFragments17   l.put        calls=7
+
+$ # 2. Against #1825 (e67ca19c), in every landing order: no conflict, one tree
+$ # each line is `git merge-tree --write-tree --name-only <ours> <theirs>`: its exit code and the tree it wrote
+S1 (squash of this branch on main)=5c6ddd6d3b4e9bbba62f514e7b3022cc9b4a3690
+S2 (squash of #1825 on main)=4b022b6821d2b832ce93c0851cf5be027f130a22
+== this branch x #1825 head (base 6d2d2de0): exit=0 tree=da49793b560ad426d37521a887ddb4a04145d93b
+== this branch x (main + #1825 merge): exit=0 tree=da49793b560ad426d37521a887ddb4a04145d93b
+== order A: this squashed first, then #1825 merged: exit=0 tree=da49793b560ad426d37521a887ddb4a04145d93b
+== order B: #1825 squashed first, then this merged: exit=0 tree=da49793b560ad426d37521a887ddb4a04145d93b
+
+$ # 3. That auto-merged tree (da49793b), no manual edit
+$ cargo test --locked --test scenarios dst_bench_cost_count_golden
+test dst_bench_cost_count_golden ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 88 filtered out; finished in 21.31s
+$ sed -n 181,193p crates/omnigraph-dst/cost_table.txt
+UpdateRowsBlob1M             l.get        calls=15
+UpdateRowsBlob1M             l.list       calls=2
+UpdateRowsBlob1M             l.put        calls=8
+UpdateUnchangedBlob1M        l.get        calls=5
+UpdateRowsOverBudget         l.get        calls=20
+UpdateRowsOverBudget         l.list       calls=1
+UpdateRowsOverBudget         l.put        calls=6
+UpdateStagedKeyBlob1M        l.get        calls=14
+UpdateStagedKeyBlob1M        l.list       calls=2
+UpdateStagedKeyBlob1M        l.put        calls=8
+UpdateStagedKeyFragments17   l.get        calls=117
+UpdateStagedKeyFragments17   l.list       calls=1
+UpdateStagedKeyFragments17   l.put        calls=7

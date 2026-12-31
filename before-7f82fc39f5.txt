@@ -1,0 +1,29 @@
+$ # 1. This branch's cost golden on main's engine (aa017ec2): what the staged-key read costs today
+$ cd crates/omnigraph-dst && cargo test --locked --test scenarios dst_bench_cost_count_golden
+test dst_bench_cost_count_golden ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 88 filtered out; finished in 19.61s
+golden (-) against measured (+):
+-UpdateStagedKeyBlob1M        l.get        calls=14
++UpdateStagedKeyBlob1M        l.get        calls=16
+-UpdateStagedKeyFragments17   l.get        calls=117
++UpdateStagedKeyFragments17   l.get        calls=135
+
+$ # 2. PR head f541ecb5 merged with main aa017ec2 (18da87d3), before the follow-up: three lines are stale
+$ cargo test --locked --test scenarios dst_bench_cost_count_golden
+test dst_bench_cost_count_golden ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 88 filtered out; finished in 18.22s
+golden (-) against measured (+):
+-UpdateStagedKeyBlob1M        l.get        calls=13
++UpdateStagedKeyBlob1M        l.get        calls=14
+-UpdateStagedKeyFragments17   l.get        calls=116
+-UpdateStagedKeyFragments17   l.list       calls=2
++UpdateStagedKeyFragments17   l.get        calls=117
++UpdateStagedKeyFragments17   l.list       calls=1
+
+$ # 3. The same merge against #1825 (e67ca19c)
+$ git merge-tree --write-tree --name-only 18da87d3 pr/1825
+CONFLICT (content): Merge conflict in crates/omnigraph-dst/cost_table.txt
+CONFLICT (content): Merge conflict in crates/omnigraph-dst/tests/scenarios.rs
+$ # and the scenario table, which git merges without a conflict, does not compile (cargo test --no-run, review run):
+error[E0308]: mismatched types
+     | |_________^ expected a tuple with 7 elements, found one with 6 elements
