@@ -1,4 +1,4 @@
-# main f57abf60 (engine and planner source of main, this branch's cases)
+# main aa017ec2 (#1851) with this branch's three cases, no engine or planner change
 $ cargo test -p omnigraph-gqt -p omnigraph-gqt-core --locked --test gq_logic_tests fuzzy_
 test case::fuzzy_after_a_traversal.gqt                           ... FAILED
 test case::fuzzy_query_term_limit_holds_on_every_access_path.gqt ... FAILED
@@ -7,6 +7,6 @@ test case::fuzzy_id_lookup_keeps_every_pair_across_slices.gqt    ... FAILED
 "step 5 (query): query failed: unsupported expression in filter: fuzzy($d.body, $q, 1)
 "step 1 (query): query failed: unsupported expression in filter: fuzzy($d.body, $q, 1)
 
-# planner change alone (main engine): the empty id lookup never builds the predicate
+# planner change alone, merged with aa017ec2: the empty id lookup never builds the predicate
 test case::fuzzy_query_term_limit_holds_on_every_access_path.gqt ... FAILED
 "step 8 (query): expected an error containing \"resource limit exceeded for fuzzy_query_terms\", but the query succeeded
