@@ -8,5 +8,5 @@ test case::fuzzy_id_lookup_keeps_every_pair_across_slices.gqt    ... FAILED
 "step 1 (query): query failed: unsupported expression in filter: fuzzy($d.body, $q, 1)
 
 # planner change alone (main engine): the empty id lookup never builds the predicate
-FAIL fuzzy_query_term_limit_holds_on_every_access_path 0.70s
+test case::fuzzy_query_term_limit_holds_on_every_access_path.gqt ... FAILED
 "step 8 (query): expected an error containing \"resource limit exceeded for fuzzy_query_terms\", but the query succeeded

@@ -1,12 +1,13 @@
-$ git log --oneline -1
+$ git log --oneline -2
+1afcb924 test(gqt): pin the access paths the fuzzy cases are about
 7788059f fix(search): answer fuzzy after a traversal and check its term bound before any row
-$ cargo test -p omnigraph-gqt -p omnigraph-gqt-core --locked --test gq_logic_tests fuzzy_
+$ cargo test -p omnigraph-gqt -p omnigraph-gqt-core --locked --test gq_logic_tests fuzzy_   # DST, ordinary (RUSTFLAGS="") and second publisher alike
 test case::fuzzy_query_term_limit_holds_on_every_access_path.gqt ... ok
 test case::fuzzy_after_a_traversal.gqt                           ... ok
 test case::fuzzy_id_lookup_keeps_every_pair_across_slices.gqt    ... ok
-test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 588 filtered out; finished in 1.01s
-$ cargo test -p omnigraph-gqt -p omnigraph-gqt-core --locked   # complete corpus
-test result: ok. 594 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.98s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 588 filtered out; finished in 1.07s
+$ cargo test -p omnigraph-gqt -p omnigraph-gqt-core --locked --test gq_logic_tests   # complete corpus
+test result: ok. 594 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.55s
 $ cargo dev-nextest -E 'package(omnigraph-engine)'
 Summary [  73.772s] 1931 tests run: 1931 passed, 23 skipped
 $ cargo dev-nextest -E 'package(omnigraph-planner) or package(omnigraph-skill)'
