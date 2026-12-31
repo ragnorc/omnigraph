@@ -1,0 +1,46 @@
+# after: candidate 7511cb94fa2b0e9510800d6e541d107ad1204dd3 (binaries built at e6d52589; the last commit changes one test comment)
+# local graph: 100 Person, 2000 Artifact, 40 Mentions edges into Person p0
+
+$ omnigraph query -e 'explain query degree() { match { $n: Person { slug: "p0" } $m mentions $n } return { count($m) as n } }' --target ./graph.omni | grep datafusion
+datafusion      | 0     | AggregateExec   | mode=Single, gby=[], aggr=[n]
+datafusion      | 1     | ExpandExec      | $n named [Mentions in] $m: Artifact, hops=1..1, mode=indexed_scan, estimate=1, …
+datafusion      | 2     | ScanExec        | $n: Person, filters=[$n.slug = "p0"], projection=[__id, slug]
+
+$ omnigraph query degree --query degree.gq --params '{"who":"p0"}' --target ./graph.omni
+1 rows from branch main via degree
+n 
+--
+40
+
+$ omnigraph schema apply --schema schema-renamed.pg --target ./graph.omni   # Artifact -> Document, slug -> code
+$ omnigraph query degree --query degree.gq --params '{"who":"p0"}' --snapshot <the commit before the rename> --target ./graph.omni
+1 rows from snapshot hb1.01MB5WEZ2KKJF68D4Z0CRHSQB2.1.01MB5WEZ2KKJF68D4Z0CRHSQB2 via degree
+n 
+--
+40
+
+# store requests of the same count (2000 Artifact rows in 4 fragments; in-memory object store)
+$ per_table.py <trace of count($m), cold handle, after a restart>
+step 2 (line 68): requests=12 bytes=74960
+    Mentions                          table_meta.head        n=1   bytes=0
+    Mentions                          table_meta.get         n=1   bytes=33521
+    Artifact                          table_meta.head        n=1   bytes=0
+    Artifact                          table_meta.get         n=1   bytes=34250
+    Person                            table_meta.head        n=1   bytes=0
+    Person                            table_meta.get         n=1   bytes=997
+    Person                            table_data.get         n=2   bytes=1446
+    Mentions                          table_data.get         n=2   bytes=4746
+$ per_table.py <trace of count($m), warm handle>
+step 1 (line 62): requests=6 bytes=6192
+    Person                            table_data.get         n=2   bytes=1446
+    Mentions                          table_data.get         n=2   bytes=4746
+
+# replay of saved plans (SELF: this build's own envelope; CROSS: the other build's;
+# the harness's labels old/new are shown as main/candidate)
+$ CASE_DIR=<shared graph> CANDIDATE=<this build> cargo test --test parent_endpoint_plans -- --nocapture | grep -E 'SELF|CROSS'
+SELF candidate endpoints versions rules=5,semantics=4, result=[{"n":2}]
+CROSS main -> candidate endpoints error=the saved plan cannot be replayed: rules_version plan.rules version 2 is unsupported for replay. This operation reads 5. Please resubmit the query
+SELF candidate edge_rows versions rules=5,semantics=4, result=[{"edges":3,"ends":3}]
+CROSS main -> candidate edge_rows error=the saved plan cannot be replayed: rules_version plan.rules version 2 is unsupported for replay. This operation reads 5. Please resubmit the query
+SELF candidate with_property versions rules=5,semantics=4, result=[{"n":1}]
+CROSS main -> candidate with_property error=the saved plan cannot be replayed: rules_version plan.rules version 2 is unsupported for replay. This operation reads 5. Please resubmit the query
