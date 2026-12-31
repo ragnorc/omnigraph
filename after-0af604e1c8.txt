@@ -1,0 +1,20 @@
+# After. 1: the join regression on this branch
+$ git rev-parse HEAD
+0af604e1c8193e3a9502003f6d354ef191661908
+$ cargo test -p omnigraph-gqt --locked --test gq_logic_tests cross_join_scattered_pairs_fit_their_budget
+running 1 test
+test case::cross_join_scattered_pairs_fit_their_budget.gqt ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 593 filtered out; finished in 1.10s
+
+# After. 2: the same 2,500-fragment read on this branch, where the scan measures as on main
+# (same scratch test and the same reduction of its lines)
+$ git rev-parse HEAD
+0af604e1c8193e3a9502003f6d354ef191661908
+$ REVIEW_FRAGMENTS=2500 RUST_MIN_STACK=16777216 cargo dev-test --test integration review_1833 -- --ignored --nocapture
+fragments=2500 limit_kib=288  REFUSED actual 306964, limit 294912 
+fragments=2500 limit_kib=320  ok rows=1 scan batches=79
+fragments=2500 limit_kib=352  ok rows=1 scan batches=70
+fragments=2500 limit_kib=384  ok rows=1 scan batches=65
+fragments=2500 limit_kib=416  ok rows=1 scan batches=60
+fragments=2500 limit_kib=448  ok rows=1 scan batches=56
+fragments=2500 limit_kib=1024 ok rows=1 scan batches=25

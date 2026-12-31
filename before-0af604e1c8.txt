@@ -1,0 +1,36 @@
+# Before. 1: the join regression on pinned main (the case file of this branch copied onto it;
+# the error line is cut at 200 characters)
+$ git rev-parse HEAD
+aa017ec28194c63413a16ead006d9394a52d08d1
+$ cargo test -p omnigraph-gqt --locked --test gq_logic_tests cross_join_scattered_pairs_fit_their_budget
+running 1 test
+test case::cross_join_scattered_pairs_fit_their_budget.gqt ... FAILED
+step 1 (query): query failed: resource limit exceeded for query_memory_bytes: actual 1049037, limit 1048576; the limit is the `query_memory_bytes` setting (default 150 MiB): the figure above is a floo
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 593 filtered out; finished in 0.75s
+
+# Before. 2: the first form of this pull request, which also measured the scan by its
+# charge (0f68e289 merged with main), on a table of 2,500 one-row fragments:
+#   match { $a: P  $b: P  $a.slug = $b.body }  return { count($a) as pairs }
+# review_1833 is a scratch test kept beside this file (collected_scan_budgets.rs), not part of
+# the branch. One line per budget, reduced to the budget, the outcome and the scan's batches.
+$ git rev-parse HEAD
+58fe4ae1d08c6a6bb8c4e3f35d8a759be3de4c84
+$ REVIEW_FRAGMENTS=2500 RUST_MIN_STACK=16777216 cargo dev-test --test integration review_1833 -- --ignored --nocapture
+fragments=2500 limit_kib=288  REFUSED actual 295188, limit 294912 
+fragments=2500 limit_kib=320  REFUSED actual 470948, limit 327680 
+fragments=2500 limit_kib=352  REFUSED actual 454100, limit 360448 
+fragments=2500 limit_kib=384  REFUSED actual 440060, limit 393216 
+fragments=2500 limit_kib=416  REFUSED actual 427476, limit 425984 
+fragments=2500 limit_kib=448  ok rows=1 scan batches=132
+fragments=2500 limit_kib=1024 ok rows=1 scan batches=60
+
+# The same on pinned main, for comparison
+$ git rev-parse HEAD
+aa017ec28194c63413a16ead006d9394a52d08d1
+fragments=2500 limit_kib=288  REFUSED actual 306964, limit 294912 
+fragments=2500 limit_kib=320  ok rows=1 scan batches=79
+fragments=2500 limit_kib=352  ok rows=1 scan batches=70
+fragments=2500 limit_kib=384  ok rows=1 scan batches=65
+fragments=2500 limit_kib=416  ok rows=1 scan batches=60
+fragments=2500 limit_kib=448  ok rows=1 scan batches=56
+fragments=2500 limit_kib=1024 ok rows=1 scan batches=25
