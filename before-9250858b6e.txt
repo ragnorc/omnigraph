@@ -1,0 +1,28 @@
+# BEFORE
+#
+# 1. Rows on pinned main (aggregate source at aa017ec28194c63413a16ead006d9394a52d08d1).
+#    Case: three Amount rows 9007199254740993, -9007199254740992, 0 and the query
+#      match { $a: Amount } return { avg($a.amount) as mean, sum($a.amount) as total, count($a) as n }
+#    The exact total is 1 over 3 rows, so the mean is 1/3. (The runner prints 12 decimals.)
+
+$ cargo test -p omnigraph-gqt --locked --test gq_logic_tests -- zz_demo_integer_mean
+test case::zz_demo_integer_mean.gqt ... FAILED
+"step 1 (query): row mismatch (1 rows)
+expected:
+  {"mean":0.333333333333,"n":3,"total":1}
+actual:
+  {"mean":0,"n":3,"total":1}
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 594 filtered out; finished in 0.52s
+
+# 2. A real semantics-4 envelope of `avg($d.year)`, saved by main, handed to a reader that has the
+#    integer avg change but still semantics version 4 (the first extraction): it is admitted, then
+#    its plan check reports invalid evidence instead of asking for the query again.
+
+decode_replay(real v4 envelope) -> Ok(semantics_version 4)
+accept_replay -> Err(InvalidEvidence { reason: "aggregate spec: planner internal error: aggregate specification differs from its signature: expected Some(AggregateSpec { accumulator: ExactInteger, overflow: RoundToNearest }), got Some(AggregateSpec { accumulator: Float64, overflow: RoundToNearest })" })
+
+# 3. The same envelope at the engine replay door with the number at 4: the door reads into the plan.
+
+test engine_v2_plan_replay::an_envelope_of_another_version_asks_for_the_query_again ... FAILED
+integer mean: `node:Doc` was planned at dataset version 1 of `node/Doc`; the snapshot holds version 14241945180139020408 of `nodes/0000000000000001-0000000000000007`
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 765 filtered out; finished in 0.10s

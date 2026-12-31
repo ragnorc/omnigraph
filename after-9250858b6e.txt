@@ -1,0 +1,36 @@
+# AFTER  (candidate HEAD 87c3fee4d54bf71901dd197d3e023a3de4b72028 on aa017ec28194c63413a16ead006d9394a52d08d1)
+#
+# 1. The same case as before.txt: 9007199254740993, -9007199254740992, 0, expecting mean 0.3333333333333333.
+
+$ cargo test -p omnigraph-gqt --locked --test gq_logic_tests -- zz_demo_integer_mean
+ok zz_demo_integer_mean 0.55s
+test case::zz_demo_integer_mean.gqt ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 594 filtered out; finished in 0.56s
+
+# 2. Two real semantics-4 envelopes (an integer mean saved by main; an unrelated filter saved by
+#    373d745a) at the new reader: both ask for the query again, at the header.
+
+decode_replay(semantics-v4-integer-mean.json) -> ReplanRequired { reason: "semantics_version plan.semantics version 4 is unsupported for replay. This operation reads 7. Please resubmit the query" }
+decode_replay(semantics-v4-filtered.json) -> ReplanRequired { reason: "semantics_version plan.semantics version 4 is unsupported for replay. This operation reads 7. Please resubmit the query" }
+
+# 3. The committed tests: old envelopes at the planner and at the engine door, and a fresh integer
+#    mean (ungrouped, grouped, in a block) replayed to the rows of its run.
+
+$ cargo test -p omnigraph-planner --locked --lib -- a_semantics_4_envelope versions_are_checked_before_the_body stored_writer_specimens
+test validate::replay::tests::versions_are_checked_before_the_body ... ok
+test validate::tests::stored_writer_specimens ... ok
+test validate::tests::a_semantics_4_envelope_asks_for_the_query_again_whatever_its_plan ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 82 filtered out; finished in 0.01s
+$ cargo test -p omnigraph-engine --locked --features failpoints --test integration -- engine_v2_plan_replay::an_envelope_of_another_version engine_v2_plan_replay::an_integer_mean engine_v2_plan_replay::the_skip_shapes
+test engine_v2_plan_replay::an_envelope_of_another_version_asks_for_the_query_again ... ok
+test engine_v2_plan_replay::an_integer_mean_replays_to_its_exact_quotient ... ok
+test engine_v2_plan_replay::the_skip_shapes_and_the_aggregate_replay ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 763 filtered out; finished in 0.16s
+
+# 3. Additional historical-header checks on the same implementation
+# Applied tree 99de4acba057aab55305ae5aa12e58945bea47d1. The temporary mismatched fixture failed as expected.
+# Restored both samples from the original writers before running these two suites.
+$ cargo test -p omnigraph-planner --locked --lib validate::
+test result: ok. 47 passed; 0 failed; 1 ignored; 0 measured; 36 filtered out; finished in 0.05s
+$ cargo test -p omnigraph-formats --locked
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
