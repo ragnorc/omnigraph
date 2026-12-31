@@ -1,0 +1,46 @@
+# c0 already has size 5: one row matches and no value changes
+$ omnigraph mutate --target ./graph -e 'query same() { update Company set { size: 5 } where name = "c0" }'
+same on main: affected nodes=1, edges=0
+commit: none
+
+$ omnigraph mutate --target ./graph -e 'query same() { update Company set { size: 5 } where name = "c0" }' --json   # affected_nodes and commit only
+  "affected_nodes": 1,
+  "commit": null,
+
+# no row matches
+$ omnigraph mutate --target ./graph -e 'query none() { update Company set { size: 5 } where name = "nobody" }'
+none on main: affected nodes=0, edges=0
+commit: none
+
+# two rows match and one changes (c1: 7 to 5)
+$ omnigraph mutate --target ./graph -e 'query some() { update Company set { size: 5 } where size >= 5 }'
+some on main: affected nodes=2, edges=0
+commit: <commit 2>
+
+# an explicit Blob assignment publishes, even with the bytes the cell holds
+$ omnigraph mutate --target ./graph -e 'query logo($b: Blob) { update Company set { logo: $b } where name = "c0" }' --params '{"b":"base64:AAEC"}'
+logo on main: affected nodes=1, edges=0
+commit: <commit 3>
+
+# a proposal (as commit) is stored and not published
+$ omnigraph mutate --target ./graph -e 'query propose() as commit { update Company set { size: 9 } where name = "c1" }'
+propose on main: affected nodes=1, edges=0
+commit: <commit 4> (unpublished)
+
+# an unattached write is a commit on no branch
+$ omnigraph mutate --target ./graph -e 'query detach() as unattached branch { update Company set { size: 9 } where name = "c1" }'
+detach on main: affected nodes=1, edges=0
+commit: <commit id> (unattached)
+
+# --from creates the branch, and the mutation then makes no commit
+$ omnigraph mutate --target ./graph --branch review --from main -e 'query same() { update Company set { size: 5 } where name = "c0" }'
+branch review created from main
+same on review: affected nodes=1, edges=0
+commit: none
+
+$ omnigraph branch list --target ./graph
+main
+review
+
+# commits on main after all of the above (init, load, and the two that published)
+commit count: 4
