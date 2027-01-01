@@ -1,22 +1,22 @@
-# Independent reference on Lance 15
-136 inputs, 118 with terms, plus one null
-Each query runs search, fuzzy at 0, 1 and 2 edits, and BM25.
-2,040 reads across missing, partial and full index coverage
-Summary [  21.324s] 40 tests run: 40 passed, 0 skipped
+# Omnigraph   |   lexical reference   |   Lance 15
+137 inputs x 5 reads x 4 index states = 2,740 reads
+search, fuzzy at 0 / 1 / 2 edits, BM25
+untrained / full / partial after update / rebuilt after update
+Summary [  15.203s] 51 tests run: 51 passed
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured
 
-# Negative controls, one deliberate error per run
-Discard repeated terms                  caught by BM25
-Count substitutions as two edits        caught by fuzzy
-Split query terms on spaces             caught by search
-Split a recorded term into two          caught by BM25
+# Deliberate errors caught by the reference
+Drop repeated query terms               bm25 d0
+Charge two edits for substitution       fuzzy 2
+Change a recorded term                  bm25 d0
+Split a term at a space                 search Missing
+Reverse score ordering                  bm25 rank
+Reverse the key order on ties           bm25 rank
 
-# Dropping a query term changes the first result
-Control query   "graph databases"
-FAIL distinct_control 0.54s
-step 4 (query): row mismatch (1 rows)
+# Incorrect winner for fox olive pear at LIMIT 1
+row mismatch (1 rows)
 expected:
-  {"d.slug":"e","score":1.9061548}
+  {"d.slug":"a","score":0.6153354}
 actual:
-  {"d.slug":"b","score":0.9530774}
-Recorded query  "graph databases database"
-ok repeated 0.59s
+  {"d.slug":"b","score":0.6153354}
+ok bm25_orders_by_the_projected_score 0.64s
