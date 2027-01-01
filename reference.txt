@@ -1,0 +1,22 @@
+# Independent reference on Lance 15
+136 inputs, 118 with terms, plus one null
+Each query runs search, fuzzy at 0, 1 and 2 edits, and BM25.
+2,040 reads across missing, partial and full index coverage
+Summary [  21.324s] 40 tests run: 40 passed, 0 skipped
+
+# Negative controls, one deliberate error per run
+Discard repeated terms                  caught by BM25
+Count substitutions as two edits        caught by fuzzy
+Split query terms on spaces             caught by search
+Split a recorded term into two          caught by BM25
+
+# Dropping a query term changes the first result
+Control query   "graph databases"
+FAIL distinct_control 0.54s
+step 4 (query): row mismatch (1 rows)
+expected:
+  {"d.slug":"e","score":1.9061548}
+actual:
+  {"d.slug":"b","score":0.9530774}
+Recorded query  "graph databases database"
+ok repeated 0.59s
