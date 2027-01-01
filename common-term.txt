@@ -1,0 +1,17 @@
+# Omnigraph 0.19.0    Every document contains only fox
+built N=df 8388607 coverage [8388607, 0]
+built d8388606 search [{'d.slug': 'd8388606'}]
+built d8388606 rank [{'d.slug': 'd8388606', 'score': 1.1920928e-07}]
+partial N=df 8388608 coverage [8388607, 1]
+partial d8388606 search []
+partial tail search []
+partial tail fuzzy0 [{'d.slug': 'tail'}]
+rebuilt N=df 8388608 coverage [8388608, 0]
+rebuilt tail search []
+rebuilt tail fuzzy0 [{'d.slug': 'tail'}]
+rebuilt tail rank []
+
+# Same mathematical score, different first row
+Mathematical score for either document 0.6153352541795968
+built 2 fox olive pear [('b', 0.6153354, '3f1d869f'), ('a', 0.61533535, '3f1d869e')] winner b
+built 2 pear olive fox [('a', 0.6153354, '3f1d869f'), ('b', 0.61533535, '3f1d869e')] winner a
