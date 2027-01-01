@@ -1,0 +1,9 @@
+omnigraph 0.19.0
+a = fox fox    b = olive
+untrained  fox olive         a 0.8713850  b 0.8025914
+untrained  fox olive olive   b 1.6051829  a 0.8713850
+built      fox olive         a 0.8713850  b 0.8025914
+built      fox olive olive   b 1.6051829  a 0.8713850
+rebuilt    fox olive         a 0.8713850  b 0.8025914
+rebuilt    fox olive olive   b 1.6051829  a 0.8713850
+18 reads passed. The two queries pick different winners.

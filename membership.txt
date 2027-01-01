@@ -1,0 +1,19 @@
+136 fixture inputs, each used as a document and as a query
+Query results that differ from direct term intersection
+
+Index state       Lance 15  17 beta    query   joined  escaped
+untrained                0       10       34       20        0
+full                     0       10       34       20        0
+reopen                   0       10       34       20        0
+tail                     0       10       34       20        0
+tail_reopen              0       10       34       20        0
+optimize_append          0       10       34       20        0
+rebuild                  0       10       34       20        0
+deleted                  0        8       32       19        0
+compacted                0        8       32       19        0
+compacted_reopen         0        8       32       19        0
+
+17 beta   Lance 17.0.0-beta.8 with the default analyzer
+query     Apply the release analyzer on the query side only
+joined    Join terms on both sides with spaces
+escaped   Also escape whitespace and the escape character
